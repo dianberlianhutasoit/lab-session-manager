@@ -72,10 +72,14 @@ function formatSessionTiming(
   return `${dayName || 'Mendatang'}, ${time}`.trim();
 }
 
+function formatRupiah(amount: number) {
+  return `Rp${amount.toLocaleString('id-ID')}`;
+}
+
 export default function PraktikanHomeScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
-  const { schedules, sessions, attendance, permissions, loading } = useSessionContext();
+  const { schedules, sessions, attendance, leaveRequests, fines, loading } = useSessionContext();
   const { profile } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
 
@@ -89,39 +93,88 @@ export default function PraktikanHomeScreen() {
   // Sesi Aktif Hari Ini: Sesi dengan status OPEN atau dijadwalkan hari ini
   const todaySessions = useMemo(() => {
     const todayStr = new Date().toISOString().slice(0, 10);
-    const active = scheduledSessions.filter(
+    return scheduledSessions.filter(
       (s) => s.session.status === 'OPEN' || s.schedule.date === todayStr
     );
-    if (active.length > 0) return active;
-    // Fallback data representatif agar tampilan mockup terisi
-    return scheduledSessions.slice(0, 2);
   }, [scheduledSessions]);
 
-  // Sesi Berikutnya: Sesi terjadwal mendatang
+  // Sesi Berikutnya: Sesi terjadwal mendatang (tanpa fallback dummy)
   const upcomingSessions = useMemo(() => {
+    const todayStr = new Date().toISOString().slice(0, 10);
     const todayIds = new Set(todaySessions.map((s) => s.session.id));
-    const remaining = scheduledSessions.filter((s) => !todayIds.has(s.session.id));
-    if (remaining.length > 0) return remaining.slice(0, 2);
-    return scheduledSessions.slice(2, 4);
+    return scheduledSessions.filter(
+      (s) => !todayIds.has(s.session.id) && s.schedule.date >= todayStr
+    );
   }, [scheduledSessions, todaySessions]);
 
-  // Ringkasan Presensi Praktikan
+  // Ringkasan Presensi Praktikan (100% Real-time dari Database / Context)
   const myAttendances = useMemo(() => {
     if (!profile) return [];
     return attendance.filter((a) => a.userId === profile.id);
   }, [attendance, profile]);
 
-  const myPermissions = useMemo(() => {
+  const myApprovedLeaves = useMemo(() => {
     if (!profile) return [];
-    return permissions.filter((p) => p.userId === profile.id);
-  }, [permissions, profile]);
+    return leaveRequests.filter(
+      (l) => l.userId === profile.id && l.status === 'APPROVED'
+    );
+  }, [leaveRequests, profile]);
 
-  const hadirCount = myAttendances.length > 0 ? myAttendances.length : 8;
-  const terlambatCount = 1;
-  const izinCount = myPermissions.length > 0 ? myPermissions.length : 1;
+  const attendanceSummary = useMemo(() => {
+    let hadir = 0;
+    let terlambat = 0;
 
-  // Status denda belum dibayar (jika tidak ada / 0, banner tidak akan ditampilkan)
-  const unpaidFineCount = 1;
+    myAttendances.forEach((record) => {
+      const session = sessions.find((s) => s.id === record.sessionId);
+      const schedule = session
+        ? schedules.find((sch) => sch.id === session.scheduleId)
+        : undefined;
+
+      let isLate = false;
+      try {
+        if (schedule?.startTime && record.recordedAt) {
+          const recDate = new Date(record.recordedAt);
+          if (!isNaN(recDate.getTime())) {
+            const [startHour, startMin] = schedule.startTime.split(':').map(Number);
+            const scheduledStart = new Date(recDate);
+            scheduledStart.setHours(startHour, startMin, 0, 0);
+            const toleranceMs = 10 * 60 * 1000;
+            if (recDate.getTime() > scheduledStart.getTime() + toleranceMs) {
+              isLate = true;
+            }
+          }
+        }
+      } catch {}
+
+      if (isLate) {
+        terlambat += 1;
+      } else {
+        hadir += 1;
+      }
+    });
+
+    const izin = myApprovedLeaves.length;
+    return { hadir, terlambat, izin };
+  }, [myAttendances, sessions, schedules, myApprovedLeaves]);
+
+  const hadirCount = attendanceSummary.hadir;
+  const terlambatCount = attendanceSummary.terlambat;
+  const izinCount = attendanceSummary.izin;
+
+  // Status denda belum dibayar dari database (jika 0, banner tidak muncul)
+  const myUnpaidFines = useMemo(() => {
+    if (!profile) return [];
+    return fines.filter(
+      (f) =>
+        (!f.userId || f.userId === profile.id) &&
+        (f.status === 'BELUM_DIBAYAR' || f.status === 'MENUNGGU')
+    );
+  }, [fines, profile]);
+
+  const unpaidFineCount = myUnpaidFines.length;
+  const totalUnpaidFineAmount = useMemo(() => {
+    return myUnpaidFines.reduce((sum, f) => sum + f.amount, 0);
+  }, [myUnpaidFines]);
   const hasUnpaidFines = unpaidFineCount > 0;
 
   const onRefresh = () => {
@@ -204,7 +257,7 @@ export default function PraktikanHomeScreen() {
             <View style={styles.penaltyTextCol}>
               <Text style={styles.penaltyTitle}>Ada tagihan denda belum dibayar</Text>
               <Text style={styles.penaltySubtitle}>
-                <Text style={styles.penaltyAmount}>Rp50.000</Text> ({unpaidFineCount} denda)
+                <Text style={styles.penaltyAmount}>{formatRupiah(totalUnpaidFineAmount)}</Text> ({unpaidFineCount} denda)
               </Text>
             </View>
 
