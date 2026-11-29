@@ -100,7 +100,7 @@ export default function PraktikanDetailScreen() {
         <Ionicons name="alert-circle-outline" size={54} color={COLOR_MAROON} />
         <Text style={styles.errorTitle}>Data tidak ditemukan</Text>
         <Text style={styles.errorSubtitle}>
-          Informasi sesi praktikum ini tidak tersedia atau sudah dihapus.
+          Informasi sesi praktikum ini tidak tersedia atau sudah dihapus
         </Text>
         <TouchableOpacity
           style={styles.errorBackButton}
@@ -267,8 +267,8 @@ export default function PraktikanDetailScreen() {
               </View>
               <Text style={styles.statusSubtext}>
                 {isOpen
-                  ? 'Sesi presensi sedang berlangsung.'
-                  : 'Sesi presensi telah ditutup atau belum dibuka.'}
+                  ? 'Sesi presensi sedang berlangsung'
+                  : 'Sesi presensi telah ditutup atau belum dibuka'}
               </Text>
             </View>
           </View>
@@ -297,8 +297,8 @@ export default function PraktikanDetailScreen() {
             </View>
             <Text style={styles.attendanceBoxSubtext}>
               {hasAttended
-                ? 'Presensi Anda telah berhasil tercatat pada sesi ini.'
-                : 'Anda belum melakukan presensi pada sesi ini.'}
+                ? 'Presensi Anda telah berhasil tercatat pada sesi ini'
+                : 'Anda belum melakukan presensi pada sesi ini'}
             </Text>
           </View>
         </View>
