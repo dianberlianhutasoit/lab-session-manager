@@ -4,7 +4,6 @@ import {
   Alert,
   Dimensions,
   Image,
-  Modal,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -59,7 +58,7 @@ export default function PraktikanRiwayatScreen() {
   const safeAreaInsets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<TabType>('kehadiran');
   const [statusFilter, setStatusFilter] = useState<AttendanceFilter>('ALL');
-  const [filterModalVisible, setFilterModalVisible] = useState(false);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const { attendance, sessions, schedules, leaveRequests, loading } = useSessionContext();
@@ -310,6 +309,7 @@ export default function PraktikanRiwayatScreen() {
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        onScrollBeginDrag={() => setDropdownOpen(false)}
         refreshControl={
           <RefreshControl
             refreshing={refreshing || loading}
@@ -321,6 +321,15 @@ export default function PraktikanRiwayatScreen() {
         {/* ================= 3. TAB CONTENT: RIWAYAT KEHADIRAN ================= */}
         {activeTab === 'kehadiran' && (
           <View style={styles.sectionContainer}>
+            {/* Backdrop untuk menutup dropdown saat klik di luar */}
+            {dropdownOpen && (
+              <TouchableOpacity
+                style={styles.dropdownBackdrop}
+                activeOpacity={1}
+                onPress={() => setDropdownOpen(false)}
+              />
+            )}
+
             {/* Header Bagian Kehadiran */}
             <View style={styles.sectionHeaderRow}>
               <View style={styles.sectionTitleLeft}>
@@ -328,22 +337,69 @@ export default function PraktikanRiwayatScreen() {
                 <Text style={styles.sectionTitle}>Riwayat Kehadiran</Text>
               </View>
 
-              <TouchableOpacity
-                style={styles.statusFilterDropdownBtn}
-                onPress={() => setFilterModalVisible(true)}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.statusFilterDropdownText}>
-                  {statusFilter === 'ALL'
-                    ? 'Semua'
-                    : statusFilter === 'HADIR'
-                    ? 'Hadir'
-                    : statusFilter === 'IZIN'
-                    ? 'Izin'
-                    : 'Terlambat'}
-                </Text>
-                <Ionicons name="chevron-down" size={14} color={COLOR_MAROON} />
-              </TouchableOpacity>
+              {/* Anchor Dropdown: Opsinya muncul langsung di dropdown-nya */}
+              <View style={styles.dropdownAnchorContainer}>
+                <TouchableOpacity
+                  style={[
+                    styles.statusFilterDropdownBtn,
+                    dropdownOpen && styles.statusFilterDropdownBtnOpen,
+                  ]}
+                  onPress={() => setDropdownOpen((prev) => !prev)}
+                  activeOpacity={0.7}
+                >
+                  <Text style={styles.statusFilterDropdownText}>
+                    {statusFilter === 'ALL'
+                      ? 'Semua'
+                      : statusFilter === 'HADIR'
+                      ? 'Hadir'
+                      : statusFilter === 'IZIN'
+                      ? 'Izin'
+                      : 'Terlambat'}
+                  </Text>
+                  <Ionicons
+                    name={dropdownOpen ? 'chevron-up' : 'chevron-down'}
+                    size={14}
+                    color={COLOR_MAROON}
+                  />
+                </TouchableOpacity>
+
+                {/* Dropdown Menu Popup - Langsung di bawah tombol dropdown */}
+                {dropdownOpen && (
+                  <View style={styles.dropdownMenu}>
+                    {[
+                      { key: 'ALL', label: 'Semua' },
+                      { key: 'HADIR', label: 'Hadir' },
+                      { key: 'IZIN', label: 'Izin' },
+                      { key: 'TERLAMBAT', label: 'Terlambat' },
+                    ].map((opt) => {
+                      const isSelected = statusFilter === opt.key;
+                      return (
+                        <TouchableOpacity
+                          key={opt.key}
+                          style={[
+                            styles.dropdownMenuItem,
+                            isSelected && styles.dropdownMenuItemSelected,
+                          ]}
+                          onPress={() => {
+                            setStatusFilter(opt.key as AttendanceFilter);
+                            setDropdownOpen(false);
+                          }}
+                          activeOpacity={0.7}
+                        >
+                          <Text
+                            style={[
+                              styles.dropdownMenuText,
+                              isSelected && styles.dropdownMenuTextSelected,
+                            ]}
+                          >
+                            {opt.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                )}
+              </View>
             </View>
 
             {/* List Kartu Kehadiran */}
@@ -549,67 +605,6 @@ export default function PraktikanRiwayatScreen() {
           </View>
         )}
       </ScrollView>
-
-      {/* ================= 5. MODAL FILTER STATUS KEHADIRAN ================= */}
-      <Modal
-        visible={filterModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setFilterModalVisible(false)}
-      >
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setFilterModalVisible(false)}
-        >
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeaderRow}>
-              <Text style={styles.modalTitle}>Filter Kehadiran</Text>
-              <TouchableOpacity
-                onPress={() => setFilterModalVisible(false)}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <Ionicons name="close" size={20} color={COLOR_TEXT_MUTED} />
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.modalSubtitle}>
-              Pilih status kehadiran yang ingin Anda tampilkan:
-            </Text>
-
-            {[
-              { key: 'ALL', label: 'Semua' },
-              { key: 'HADIR', label: 'Hadir' },
-              { key: 'IZIN', label: 'Izin' },
-              { key: 'TERLAMBAT', label: 'Terlambat' },
-            ].map((opt) => {
-              const isSelected = statusFilter === opt.key;
-              return (
-                <TouchableOpacity
-                  key={opt.key}
-                  style={[styles.modalOption, isSelected && styles.modalOptionSelected]}
-                  onPress={() => {
-                    setStatusFilter(opt.key as AttendanceFilter);
-                    setFilterModalVisible(false);
-                  }}
-                  activeOpacity={0.7}
-                >
-                  <Text
-                    style={[
-                      styles.modalOptionText,
-                      isSelected && styles.modalOptionTextSelected,
-                    ]}
-                  >
-                    {opt.label}
-                  </Text>
-                  {isSelected && (
-                    <Ionicons name="checkmark-circle" size={18} color={COLOR_MAROON} />
-                  )}
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </TouchableOpacity>
-      </Modal>
     </View>
   );
 }
@@ -691,6 +686,8 @@ const styles = StyleSheet.create({
   sectionContainer: {
     marginTop: s(12),
     paddingHorizontal: s(16),
+    position: 'relative',
+    zIndex: 10,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
@@ -698,6 +695,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: s(12),
     paddingHorizontal: s(2),
+    position: 'relative',
+    zIndex: 50,
   },
   sectionTitleLeft: {
     flexDirection: 'row',
@@ -897,64 +896,59 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
 
-  /* ================= MODAL FILTER ================= */
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: s(24),
+  /* ================= DROPDOWN MENU INLINE ================= */
+  dropdownAnchorContainer: {
+    position: 'relative',
+    zIndex: 100,
   },
-  modalCard: {
-    width: '100%',
+  statusFilterDropdownBtnOpen: {
+    borderColor: COLOR_MAROON,
+    backgroundColor: '#FDF2F4',
+  },
+  dropdownMenu: {
+    position: 'absolute',
+    top: '100%',
+    right: 0,
+    marginTop: s(4),
     backgroundColor: '#FFFFFF',
-    borderRadius: s(16),
-    padding: s(20),
+    borderRadius: s(12),
+    paddingVertical: s(4),
+    minWidth: s(130),
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
-    shadowRadius: 12,
-    elevation: 8,
+    shadowRadius: 10,
+    elevation: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    zIndex: 999,
   },
-  modalHeaderRow: {
+  dropdownMenuItem: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: s(4),
+    paddingVertical: s(8),
+    paddingHorizontal: s(12),
   },
-  modalTitle: {
-    fontSize: s(16),
-    fontWeight: '700',
-    color: COLOR_TEXT_DARK,
-    includeFontPadding: false,
-  },
-  modalSubtitle: {
-    fontSize: s(12),
-    color: COLOR_TEXT_MUTED,
-    marginBottom: s(14),
-    includeFontPadding: false,
-  },
-  modalOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: s(12),
-    paddingHorizontal: s(14),
-    borderRadius: s(10),
-    marginBottom: s(6),
-    backgroundColor: '#F8FAFC',
-  },
-  modalOptionSelected: {
+  dropdownMenuItemSelected: {
     backgroundColor: '#FDF2F4',
   },
-  modalOptionText: {
-    fontSize: s(13.5),
-    fontWeight: '500',
+  dropdownMenuText: {
+    fontSize: s(12.5),
     color: COLOR_TEXT_DARK,
+    fontWeight: '500',
     includeFontPadding: false,
   },
-  modalOptionTextSelected: {
-    fontWeight: '700',
+  dropdownMenuTextSelected: {
     color: COLOR_MAROON,
+    fontWeight: '700',
+  },
+  dropdownBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 40,
   },
 });
