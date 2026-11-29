@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  Modal,
   StyleSheet,
   Text,
   TextInput,
@@ -116,6 +117,7 @@ export default function AttendanceMonitoringScreen() {
   const [selectedFilter, setSelectedFilter] = useState<
     "SEMUA" | "HADIR" | "TERLAMBAT" | "IZIN" | "BELUM"
   >("SEMUA");
+  const [showFilterModal, setShowFilterModal] = useState(false);
 
   // Temukan sesi dan jadwal terkait (dengan fallback jika sessionId belum siap)
   const session = useMemo(() => {
@@ -386,10 +388,10 @@ export default function AttendanceMonitoringScreen() {
                 <Text style={styles.statNumberBlack}>{izinCount}</Text>
               </View>
 
-              {/* 5. Belum Check-in */}
+              {/* 5. Belum Presensi */}
               <View style={styles.statBox}>
                 <Ionicons name="close-circle" size={20} color="#DC2626" />
-                <Text style={styles.statLabelMultiLine}>Belum Check-in</Text>
+                <Text style={styles.statLabelMultiLine}>Belum Presensi</Text>
                 <Text style={styles.statNumberRed}>{belumCount}</Text>
               </View>
             </View>
@@ -415,129 +417,52 @@ export default function AttendanceMonitoringScreen() {
               </View>
             </View>
 
-            {/* SEARCH INPUT */}
-            <View style={styles.searchBarContainer}>
-              <Ionicons name="search-outline" size={19} color="#94A3B8" />
-              <TextInput
-                style={styles.searchInput}
-                placeholder="Cari nama atau NIM..."
-                placeholderTextColor="#94A3B8"
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                autoCapitalize="none"
-              />
-              {searchQuery.trim().length > 0 ? (
-                <TouchableOpacity
-                  onPress={() => setSearchQuery("")}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                >
-                  <Ionicons name="close-circle" size={18} color="#94A3B8" />
-                </TouchableOpacity>
-              ) : null}
-            </View>
+            {/* SEARCH INPUT & FILTER BUTTON */}
+            <View style={styles.searchAndFilterRow}>
+              <View style={styles.searchBarContainer}>
+                <Ionicons name="search-outline" size={19} color="#94A3B8" />
+                <TextInput
+                  style={styles.searchInput}
+                  placeholder="Cari nama atau NIM..."
+                  placeholderTextColor="#94A3B8"
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  autoCapitalize="none"
+                />
+                {searchQuery.trim().length > 0 ? (
+                  <TouchableOpacity
+                    onPress={() => setSearchQuery("")}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Ionicons name="close-circle" size={18} color="#94A3B8" />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
 
-            {/* FILTER PILLS */}
-            <View style={styles.filterPillsRow}>
-              {/* Semua */}
+              {/* Tombol Icon Filter di Kanan Search Bar */}
               <TouchableOpacity
                 style={[
-                  styles.filterPill,
-                  selectedFilter === "SEMUA" && styles.filterPillActive,
+                  styles.filterIconButton,
+                  selectedFilter !== "SEMUA" && styles.filterIconButtonActive,
                 ]}
-                onPress={() => setSelectedFilter("SEMUA")}
-                activeOpacity={0.7}
+                onPress={() => setShowFilterModal(true)}
+                activeOpacity={0.75}
               >
-                <Text
-                  style={[
-                    styles.filterPillText,
-                    selectedFilter === "SEMUA" && styles.filterPillTextActive,
-                  ]}
-                >
-                  Semua ({totalCount})
-                </Text>
-              </TouchableOpacity>
-
-              {/* Hadir */}
-              <TouchableOpacity
-                style={[
-                  styles.filterPill,
-                  selectedFilter === "HADIR" && styles.filterPillActive,
-                ]}
-                onPress={() => setSelectedFilter("HADIR")}
-                activeOpacity={0.7}
-              >
-                <Text
-                  style={[
-                    styles.filterPillText,
-                    selectedFilter === "HADIR" && styles.filterPillTextActive,
-                  ]}
-                >
-                  Hadir ({hadirCount})
-                </Text>
-              </TouchableOpacity>
-
-              {/* Terlambat */}
-              <TouchableOpacity
-                style={[
-                  styles.filterPill,
-                  selectedFilter === "TERLAMBAT" && styles.filterPillActive,
-                ]}
-                onPress={() => setSelectedFilter("TERLAMBAT")}
-                activeOpacity={0.7}
-              >
-                <Text
-                  style={[
-                    styles.filterPillText,
-                    selectedFilter === "TERLAMBAT" && styles.filterPillTextActive,
-                  ]}
-                >
-                  Terlambat ({terlambatCount})
-                </Text>
-              </TouchableOpacity>
-
-              {/* Izin */}
-              <TouchableOpacity
-                style={[
-                  styles.filterPill,
-                  selectedFilter === "IZIN" && styles.filterPillActive,
-                ]}
-                onPress={() => setSelectedFilter("IZIN")}
-                activeOpacity={0.7}
-              >
-                <Text
-                  style={[
-                    styles.filterPillText,
-                    selectedFilter === "IZIN" && styles.filterPillTextActive,
-                  ]}
-                >
-                  Izin ({izinCount})
-                </Text>
-              </TouchableOpacity>
-
-              {/* Belum Check-in */}
-              <TouchableOpacity
-                style={[
-                  styles.filterPill,
-                  selectedFilter === "BELUM" && styles.filterPillActive,
-                ]}
-                onPress={() => setSelectedFilter("BELUM")}
-                activeOpacity={0.7}
-              >
-                <Text
-                  style={[
-                    styles.filterPillText,
-                    selectedFilter === "BELUM" && styles.filterPillTextActive,
-                  ]}
-                >
-                  Belum Check-in ({belumCount})
-                </Text>
+                <Ionicons
+                  name="options-outline"
+                  size={20}
+                  color={selectedFilter !== "SEMUA" ? "#FFFFFF" : COLOR_MAROON}
+                />
+                {selectedFilter !== "SEMUA" ? (
+                  <View style={styles.filterActiveDot} />
+                ) : null}
               </TouchableOpacity>
             </View>
 
             {/* HEADER TABEL MAHASISWA */}
             <View style={styles.tableHeaderRow}>
               <Text style={styles.colHeaderName}>Nama & NIM</Text>
-              <Text style={styles.colHeaderCheckIn}>Check-in</Text>
+              <Text style={styles.colHeaderCheckIn}>Presensi</Text>
               <Text style={styles.colHeaderStatus}>Status</Text>
             </View>
           </View>
@@ -591,7 +516,7 @@ export default function AttendanceMonitoringScreen() {
 
               {item.status === "BELUM" ? (
                 <View style={styles.badgeBelum}>
-                  <Text style={styles.badgeBelumText}>Belum Check-in</Text>
+                  <Text style={styles.badgeBelumText}>Belum Presensi</Text>
                 </View>
               ) : null}
             </View>
@@ -604,6 +529,76 @@ export default function AttendanceMonitoringScreen() {
           </View>
         }
       />
+
+      {/* MODAL FILTER STATUS PRESENSI */}
+      <Modal
+        visible={showFilterModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowFilterModal(false)}
+      >
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setShowFilterModal(false)}
+        >
+          <View style={styles.modalContentCard} onStartShouldSetResponder={() => true}>
+            <View style={styles.modalHeaderRow}>
+              <View style={styles.modalHeaderTitleGroup}>
+                <Ionicons name="funnel-outline" size={18} color={COLOR_MAROON} />
+                <Text style={styles.modalTitle}>Filter Presensi</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setShowFilterModal(false)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Ionicons name="close" size={20} color="#94A3B8" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.optionsList}>
+              {[
+                { key: "SEMUA", label: "Semua", icon: "people-outline", color: "#475569" },
+                { key: "HADIR", label: "Hadir", icon: "checkmark-circle-outline", color: "#16A34A" },
+                { key: "TERLAMBAT", label: "Terlambat", icon: "time-outline", color: "#DC2626" },
+                { key: "IZIN", label: "Izin", icon: "document-text-outline", color: "#7E22CE" },
+                { key: "BELUM", label: "Belum Presensi", icon: "close-circle-outline", color: "#64748B" },
+              ].map((opt) => {
+                const isActive = selectedFilter === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    style={[
+                      styles.optionItem,
+                      isActive && styles.optionItemActive,
+                    ]}
+                    onPress={() => {
+                      setSelectedFilter(opt.key as any);
+                      setShowFilterModal(false);
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <View style={styles.optionLeft}>
+                      <Ionicons name={opt.icon as any} size={18} color={opt.color} />
+                      <Text
+                        style={[
+                          styles.optionText,
+                          isActive && styles.optionTextActive,
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </View>
+                    {isActive ? (
+                      <Ionicons name="checkmark" size={18} color={COLOR_MAROON} />
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        </TouchableOpacity>
+      </Modal>
     </View>
   );
 }
@@ -782,15 +777,21 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
 
-  /* SEARCH INPUT */
+  /* SEARCH INPUT & FILTER BUTTON */
+  searchAndFilterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 14,
+  },
   searchBarContainer: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: "#FFFFFF",
     borderRadius: 999,
     paddingHorizontal: 14,
     height: 44,
-    marginTop: 12,
     borderWidth: 1,
     borderColor: COLOR_BORDER,
   },
@@ -801,34 +802,98 @@ const styles = StyleSheet.create({
     marginLeft: 8,
     paddingVertical: 0,
   },
-
-  /* FILTER PILLS */
-  filterPillsRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-    marginTop: 12,
-  },
-  filterPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6.5,
-    borderRadius: 999,
+  filterIconButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: "#FFFFFF",
+    justifyContent: "center",
+    alignItems: "center",
     borderWidth: 1,
     borderColor: COLOR_BORDER,
+    position: "relative",
   },
-  filterPillActive: {
+  filterIconButtonActive: {
     backgroundColor: COLOR_MAROON,
     borderColor: COLOR_MAROON,
   },
-  filterPillText: {
-    fontSize: 11.5,
-    fontWeight: "500",
-    color: "#475569",
+  filterActiveDot: {
+    position: "absolute",
+    top: 9,
+    right: 9,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: "#EF4444",
   },
-  filterPillTextActive: {
-    color: "#FFFFFF",
-    fontWeight: "600",
+
+  /* MODAL FILTER STATUS PRESENSI */
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.45)",
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 24,
+  },
+  modalContentCard: {
+    width: "100%",
+    maxWidth: 340,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 18,
+    padding: 18,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.15,
+    shadowRadius: 16,
+    elevation: 8,
+  },
+  modalHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F1F5F9",
+    marginBottom: 6,
+  },
+  modalHeaderTitleGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  modalTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: COLOR_TEXT_PRIMARY,
+  },
+  optionsList: {
+    marginTop: 6,
+  },
+  optionItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    marginVertical: 2,
+  },
+  optionItemActive: {
+    backgroundColor: "#FDF2F4",
+  },
+  optionLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  optionText: {
+    fontSize: 13.5,
+    fontWeight: "500",
+    color: "#334155",
+  },
+  optionTextActive: {
+    fontWeight: "700",
+    color: COLOR_MAROON,
   },
 
   /* HEADER TABEL MAHASISWA */
