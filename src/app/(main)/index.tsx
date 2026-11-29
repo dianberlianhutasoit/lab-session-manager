@@ -55,7 +55,10 @@ export default function AsistenHomeScreen() {
     }, 600);
   };
 
-  const displayName = profile?.name || 'Kak Akbar';
+  const displayName = profile?.name || 'Akbar';
+  const greetingName = displayName.toLowerCase().startsWith('kak')
+    ? displayName
+    : `Kak ${displayName}`;
 
   // Sesi dengan detail lengkap
   const allSessionsWithDetails = useMemo(() => {
@@ -166,7 +169,7 @@ export default function AsistenHomeScreen() {
           />
         }
       >
-        {/* ================= 1. HEADER ASISTEN (BATIK SEAMLESS) ================= */}
+        {/* ================= 1. HEADER ASISTEN (BATIK SEAMLESS PERSIS PRAKTIKAN) ================= */}
         <View
           style={[
             styles.headerBackground,
@@ -181,35 +184,21 @@ export default function AsistenHomeScreen() {
 
           <View style={styles.headerContentRow}>
             <View style={styles.headerTextGroup}>
-              <View style={styles.roleBadgePill}>
-                <Text style={styles.roleBadgeText}>Asisten Praktikum</Text>
-              </View>
-
-              <Text style={styles.greetingTitle}>Halo, {displayName}!</Text>
-              <Text style={styles.greetingSubtitle}>
-                Siap menjalankan praktikum hari ini?
-              </Text>
+              <Text style={styles.greetingTitle}>Halo, {greetingName}!</Text>
+              <Text style={styles.greetingSubtitle}>Asisten Praktikum - Informatika</Text>
             </View>
 
-            <View style={styles.headerRightCol}>
-              <TouchableOpacity
-                style={styles.notificationButton}
-                onPress={handleNotificationPress}
-                activeOpacity={0.7}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <Ionicons name="notifications" size={24} color="#FFFFFF" />
-                {pendingPermissions.length > 0 && (
-                  <View style={styles.notificationBadgeDot} />
-                )}
-              </TouchableOpacity>
-
-              <Image
-                source={require('@/assets/images/maskot_labora_login.png')}
-                style={styles.headerMascot}
-                resizeMode="contain"
-              />
-            </View>
+            <TouchableOpacity
+              style={styles.notificationButton}
+              onPress={handleNotificationPress}
+              activeOpacity={0.7}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <Ionicons name="notifications" size={24} color="#FFFFFF" />
+              {pendingPermissions.length > 0 && (
+                <View style={styles.notificationBadgeDot} />
+              )}
+            </TouchableOpacity>
           </View>
         </View>
 
@@ -308,7 +297,10 @@ export default function AsistenHomeScreen() {
               {spotlightSession.schedule?.title || 'Praktikum Basis Data'}
             </Text>
             <Text style={styles.classNameText}>
-              Kelas {spotlightSession.schedule?.className || 'B'}
+              {(() => {
+                const rawClass = spotlightSession.schedule?.className || 'B';
+                return rawClass.startsWith('Kelas') ? rawClass : `Kelas ${rawClass}`;
+              })()}
             </Text>
 
             {/* Lokasi & Waktu */}
@@ -425,7 +417,8 @@ export default function AsistenHomeScreen() {
               const courseName =
                 item.schedule?.title ||
                 (idx === 0 ? 'Struktur Data' : 'Pemrograman Web');
-              const className = item.schedule?.className || (idx === 0 ? 'A' : 'C');
+              const rawClass = item.schedule?.className || (idx === 0 ? 'A' : 'C');
+              const className = rawClass.startsWith('Kelas') ? rawClass : `Kelas ${rawClass}`;
               const labName =
                 item.schedule?.room || (idx === 0 ? 'Lab Komputer 01' : 'Lab Komputer 03');
 
@@ -538,12 +531,12 @@ const styles = StyleSheet.create({
     paddingBottom: s(36),
   },
 
-  /* ================= 1. HEADER ASISTEN (BATIK) ================= */
+  /* ================= 1. HEADER ASISTEN (BATIK SEAMLESS PERSIS PRAKTIKAN) ================= */
   headerBackground: {
     width: '100%',
-    backgroundColor: COLOR_MAROON,
+    backgroundColor: '#64102A',
     paddingHorizontal: s(20),
-    paddingBottom: s(20),
+    paddingBottom: s(22),
     position: 'relative',
     overflow: 'hidden',
   },
@@ -554,21 +547,6 @@ const styles = StyleSheet.create({
   },
   headerTextGroup: {
     flex: 1,
-    paddingRight: s(8),
-  },
-  roleBadgePill: {
-    alignSelf: 'flex-start',
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    paddingHorizontal: s(10),
-    paddingVertical: s(3),
-    borderRadius: s(12),
-    marginBottom: s(6),
-  },
-  roleBadgeText: {
-    fontSize: s(11),
-    fontWeight: '700',
-    color: '#FFFFFF',
-    letterSpacing: 0.2,
   },
   greetingTitle: {
     fontSize: s(22),
@@ -577,18 +555,14 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
   },
   greetingSubtitle: {
-    fontSize: s(13),
+    fontSize: s(13.5),
     fontWeight: '400',
     color: 'rgba(255, 255, 255, 0.9)',
     marginTop: s(3),
   },
-  headerRightCol: {
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-  },
   notificationButton: {
     padding: s(6),
-    marginBottom: s(4),
+    marginLeft: s(12),
     position: 'relative',
   },
   notificationBadgeDot: {
@@ -600,12 +574,7 @@ const styles = StyleSheet.create({
     borderRadius: s(4),
     backgroundColor: '#EF4444',
     borderWidth: 1.5,
-    borderColor: COLOR_MAROON,
-  },
-  headerMascot: {
-    width: s(64),
-    height: s(64),
-    marginTop: s(2),
+    borderColor: '#64102A',
   },
 
   /* ================= 2. RINGKASAN STATISTIK ================= */
