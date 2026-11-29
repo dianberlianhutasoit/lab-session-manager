@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Stack, useRouter, type Href } from 'expo-router';
 import {
-  Alert,
   Dimensions,
   Image,
   RefreshControl,
@@ -137,11 +136,7 @@ export default function PraktikanHomeScreen() {
   };
 
   const handleNotificationPress = () => {
-    Alert.alert(
-      'Notifikasi Lab',
-      'Tidak ada pemberitahuan baru saat ini. Semua jadwal sesi praktikum Anda berjalan sesuai jadwal.',
-      [{ text: 'Tutup' }]
-    );
+    router.push('/praktikan/notifikasi' as Href);
   };
 
   const handleSessionPress = (sessionId: string) => {

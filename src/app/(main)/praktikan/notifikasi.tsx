@@ -1,0 +1,535 @@
+import React, { useMemo, useState } from 'react';
+import { Stack, useRouter, type Href } from 'expo-router';
+import {
+  Alert,
+  Dimensions,
+  Image,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+const s = (val: number) => Math.round(val * SCALE);
+
+// Color tokens matching existing brand system
+const COLOR_BG = '#F8F5F2';
+const COLOR_MAROON = '#64102A';
+const COLOR_TEXT_DARK = '#1E293B';
+const COLOR_TEXT_MUTED = '#64748B';
+
+type FilterType = 'semua' | 'unread' | 'read';
+type NotificationCategory = 'sesi' | 'jadwal' | 'izin' | 'tagihan' | 'pembayaran';
+
+interface NotificationItem {
+  id: string;
+  title: string;
+  message: string;
+  time: string;
+  category: NotificationCategory;
+  isRead: boolean;
+  targetRoute?: string;
+}
+
+const INITIAL_NOTIFICATIONS: NotificationItem[] = [
+  {
+    id: 'notif-1',
+    title: 'Sesi praktikum dibuka',
+    message: 'Pendaftaran sesi Praktikum Basis Data kini sudah dibuka.',
+    time: '5 menit yang lalu',
+    category: 'sesi',
+    isRead: false,
+    targetRoute: '/praktikan/jadwal',
+  },
+  {
+    id: 'notif-2',
+    title: 'Jadwal diperbarui',
+    message: 'Jadwal Praktikum Struktur Data pada 30 Des 2024 telah diperbarui.',
+    time: '1 jam yang lalu',
+    category: 'jadwal',
+    isRead: false,
+    targetRoute: '/praktikan/jadwal',
+  },
+  {
+    id: 'notif-3',
+    title: 'Izin disetujui',
+    message: 'Pengajuan izin Anda untuk sesi 6 Jan 2025 telah disetujui.',
+    time: '3 jam yang lalu',
+    category: 'izin',
+    isRead: true,
+    targetRoute: '/praktikan/riwayat',
+  },
+  {
+    id: 'notif-4',
+    title: 'Tagihan denda baru',
+    message: 'Terdapat tagihan denda sebesar Rp50.000 untuk keterlambatan pengembalian alat.',
+    time: 'Kemarin, 14.20',
+    category: 'tagihan',
+    isRead: true,
+    targetRoute: '/praktikan/tagihan',
+  },
+  {
+    id: 'notif-5',
+    title: 'Pembayaran berhasil',
+    message: 'Pembayaran denda sebesar Rp50.000 telah berhasil dikonfirmasi.',
+    time: '28 Des 2024, 10.15',
+    category: 'pembayaran',
+    isRead: true,
+    targetRoute: '/praktikan/tagihan',
+  },
+];
+
+export default function PraktikanNotifikasiScreen() {
+  const router = useRouter();
+  const safeAreaInsets = useSafeAreaInsets();
+  const [filter, setFilter] = useState<FilterType>('semua');
+  const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Hitung jumlah notifikasi belum dibaca
+  const unreadCount = useMemo(() => {
+    return notifications.filter((n) => !n.isRead).length;
+  }, [notifications]);
+
+  // Filter notifikasi sesuai tab aktif
+  const filteredNotifications = useMemo(() => {
+    if (filter === 'unread') {
+      return notifications.filter((n) => !n.isRead);
+    }
+    if (filter === 'read') {
+      return notifications.filter((n) => n.isRead);
+    }
+    return notifications;
+  }, [notifications, filter]);
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    setTimeout(() => {
+      setRefreshing(false);
+    }, 600);
+  };
+
+  // Tandai satu notifikasi sebagai telah dibaca & navigasi opsional
+  const handleNotificationPress = (item: NotificationItem) => {
+    if (!item.isRead) {
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n))
+      );
+    }
+
+    if (item.targetRoute) {
+      router.push(item.targetRoute as Href);
+    }
+  };
+
+  // Tandai semua notifikasi telah dibaca
+  const handleMarkAllAsRead = () => {
+    if (unreadCount === 0) {
+      Alert.alert('Notifikasi', 'Semua notifikasi telah dibaca');
+      return;
+    }
+
+    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+  };
+
+  // Helper render ikon dan background berdasarkan kategori notifikasi
+  const renderCategoryIcon = (category: NotificationCategory) => {
+    switch (category) {
+      case 'sesi':
+        return (
+          <View style={[styles.iconAvatar, styles.iconAvatarMaroon]}>
+            <Ionicons name="flask-outline" size={19} color={COLOR_MAROON} />
+          </View>
+        );
+      case 'jadwal':
+        return (
+          <View style={[styles.iconAvatar, styles.iconAvatarMaroon]}>
+            <Ionicons name="calendar-outline" size={19} color={COLOR_MAROON} />
+          </View>
+        );
+      case 'izin':
+        return (
+          <View style={[styles.iconAvatar, styles.iconAvatarGreen]}>
+            <Ionicons name="checkmark-circle-outline" size={20} color="#16A34A" />
+          </View>
+        );
+      case 'tagihan':
+        return (
+          <View style={[styles.iconAvatar, styles.iconAvatarRed]}>
+            <Ionicons name="alert-circle-outline" size={20} color="#DC2626" />
+          </View>
+        );
+      case 'pembayaran':
+        return (
+          <View style={[styles.iconAvatar, styles.iconAvatarGreen]}>
+            <Ionicons name="card-outline" size={19} color="#16A34A" />
+          </View>
+        );
+    }
+  };
+
+  return (
+    <View style={styles.screen}>
+      <StatusBar style="light" />
+      <Stack.Screen options={{ headerShown: false }} />
+
+      {/* ================= 1. HEADER BATIK DENGAN TOMBOL BACK & ACTION ================= */}
+      <View
+        style={[
+          styles.headerBackground,
+          { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(10) },
+        ]}
+      >
+        <Image
+          source={require('@/assets/images/bg_batik.png')}
+          style={StyleSheet.absoluteFill}
+          resizeMode="cover"
+        />
+
+        <View style={styles.headerContentRow}>
+          <TouchableOpacity
+            style={styles.headerIconButton}
+            onPress={() => router.back()}
+            activeOpacity={0.7}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          >
+            <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
+          </TouchableOpacity>
+
+          <Text style={styles.headerTitle}>Notifikasi</Text>
+
+          <TouchableOpacity
+            style={styles.headerIconButton}
+            onPress={handleMarkAllAsRead}
+            activeOpacity={0.7}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          >
+            <Ionicons name="checkmark-done-circle-outline" size={24} color="#FFFFFF" />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* ================= 2. FILTER PILLS (SEMUA, BELUM DIBACA, DIBACA) ================= */}
+      <View style={styles.filterPillsRow}>
+        <TouchableOpacity
+          style={[
+            styles.filterPill,
+            filter === 'semua' && styles.filterPillActive,
+          ]}
+          onPress={() => setFilter('semua')}
+          activeOpacity={0.8}
+        >
+          <Text
+            style={[
+              styles.filterPillText,
+              filter === 'semua' && styles.filterPillTextActive,
+            ]}
+          >
+            Semua
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[
+            styles.filterPill,
+            filter === 'unread' && styles.filterPillActive,
+          ]}
+          onPress={() => setFilter('unread')}
+          activeOpacity={0.8}
+        >
+          <Text
+            style={[
+              styles.filterPillText,
+              filter === 'unread' && styles.filterPillTextActive,
+            ]}
+          >
+            {`Belum Dibaca (${unreadCount})`}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[
+            styles.filterPill,
+            filter === 'read' && styles.filterPillActive,
+          ]}
+          onPress={() => setFilter('read')}
+          activeOpacity={0.8}
+        >
+          <Text
+            style={[
+              styles.filterPillText,
+              filter === 'read' && styles.filterPillTextActive,
+            ]}
+          >
+            Dibaca
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* ================= 3. KONTEN DAFTAR NOTIFIKASI ================= */}
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={COLOR_MAROON}
+          />
+        }
+      >
+        {filteredNotifications.length === 0 ? (
+          <View style={styles.emptyContainer}>
+            <Ionicons name="notifications-off-outline" size={48} color="#CBD5E1" />
+            <Text style={styles.emptyTitle}>Tidak Ada Notifikasi</Text>
+            <Text style={styles.emptySubtitle}>
+              {filter === 'unread'
+                ? 'Semua notifikasi penting telah Anda baca'
+                : 'Belum ada riwayat pemberitahuan praktikum saat ini'}
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.groupedListContainer}>
+            {filteredNotifications.map((item, index) => {
+              const isLast = index === filteredNotifications.length - 1;
+
+              return (
+                <React.Fragment key={item.id}>
+                  <TouchableOpacity
+                    style={[
+                      styles.notificationRow,
+                      !item.isRead && styles.notificationRowUnread,
+                    ]}
+                    onPress={() => handleNotificationPress(item)}
+                    activeOpacity={0.7}
+                  >
+                    {/* Icon Avatar */}
+                    {renderCategoryIcon(item.category)}
+
+                    {/* Konten Notifikasi */}
+                    <View style={styles.textContentCol}>
+                      <Text style={styles.notifTitle} numberOfLines={1}>
+                        {item.title}
+                      </Text>
+                      <Text style={styles.notifMessage} numberOfLines={2}>
+                        {item.message}
+                      </Text>
+                      <Text style={styles.notifTime}>
+                        {item.time}
+                      </Text>
+                    </View>
+
+                    {/* Unread Indicator Dot */}
+                    <View style={styles.indicatorCol}>
+                      {!item.isRead && <View style={styles.unreadDot} />}
+                    </View>
+                  </TouchableOpacity>
+
+                  {/* Garis Pemisah Antar Daftar (Tanpa Border) */}
+                  {!isLast && <View style={styles.listDivider} />}
+                </React.Fragment>
+              );
+            })}
+          </View>
+        )}
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: COLOR_BG,
+  },
+
+  /* ================= HEADER ================= */
+  headerBackground: {
+    backgroundColor: COLOR_MAROON,
+    paddingBottom: s(16),
+    paddingHorizontal: s(16),
+  },
+  headerContentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: s(40),
+  },
+  headerIconButton: {
+    width: s(40),
+    height: s(40),
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerTitle: {
+    fontSize: s(18),
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.3,
+    includeFontPadding: false,
+  },
+
+  /* ================= FILTER PILLS ================= */
+  filterPillsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: s(16),
+    paddingTop: s(14),
+    paddingBottom: s(8),
+    gap: s(8),
+  },
+  filterPill: {
+    paddingVertical: s(7),
+    paddingHorizontal: s(14),
+    borderRadius: s(20),
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 3,
+    elevation: 1,
+  },
+  filterPillActive: {
+    backgroundColor: COLOR_MAROON,
+  },
+  filterPillText: {
+    fontSize: s(12.5),
+    fontWeight: '600',
+    color: COLOR_TEXT_MUTED,
+    includeFontPadding: false,
+  },
+  filterPillTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+
+  /* ================= SCROLL & LIST ================= */
+  scrollContent: {
+    paddingHorizontal: s(16),
+    paddingTop: s(8),
+    paddingBottom: s(40),
+  },
+  groupedListContainer: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(16),
+    paddingVertical: s(4),
+    paddingHorizontal: s(4),
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  notificationRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingVertical: s(12),
+    paddingHorizontal: s(10),
+    borderRadius: s(10),
+  },
+  notificationRowUnread: {
+    backgroundColor: '#FFFDFD',
+  },
+  listDivider: {
+    height: 1,
+    backgroundColor: '#F1F5F9',
+    marginHorizontal: s(8),
+  },
+
+  /* ================= AVATAR ICONS ================= */
+  iconAvatar: {
+    width: s(38),
+    height: s(38),
+    borderRadius: s(19),
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: s(12),
+    marginTop: s(2),
+  },
+  iconAvatarMaroon: {
+    backgroundColor: '#FDE8EC',
+  },
+  iconAvatarGreen: {
+    backgroundColor: '#EAF8EC',
+  },
+  iconAvatarRed: {
+    backgroundColor: '#FEE2E2',
+  },
+
+  /* ================= TEXT CONTENT ================= */
+  textContentCol: {
+    flex: 1,
+    paddingRight: s(6),
+  },
+  notifTitle: {
+    fontSize: s(13.5),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+    marginBottom: s(2),
+    includeFontPadding: false,
+  },
+  notifMessage: {
+    fontSize: s(12),
+    color: '#475569',
+    lineHeight: s(17),
+    marginBottom: s(4),
+    includeFontPadding: false,
+  },
+  notifTime: {
+    fontSize: s(11),
+    color: '#94A3B8',
+    fontWeight: '500',
+    includeFontPadding: false,
+  },
+
+  /* ================= UNREAD INDICATOR ================= */
+  indicatorCol: {
+    width: s(16),
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    paddingTop: s(6),
+  },
+  unreadDot: {
+    width: s(8),
+    height: s(8),
+    borderRadius: s(4),
+    backgroundColor: COLOR_MAROON,
+  },
+
+  /* ================= EMPTY STATE ================= */
+  emptyContainer: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(16),
+    padding: s(32),
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: s(20),
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  emptyTitle: {
+    fontSize: s(15.5),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+    marginTop: s(12),
+    marginBottom: s(4),
+    includeFontPadding: false,
+  },
+  emptySubtitle: {
+    fontSize: s(12.5),
+    color: COLOR_TEXT_MUTED,
+    textAlign: 'center',
+    lineHeight: s(18),
+    includeFontPadding: false,
+  },
+});
