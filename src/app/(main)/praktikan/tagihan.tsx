@@ -15,6 +15,9 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { useSessionContext } from '@/context/session-context';
+import { useAuth } from '@/context/auth-context';
+import type { FineItem } from '@/types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -28,71 +31,6 @@ const COLOR_TEXT_DARK = '#1E293B';
 const COLOR_TEXT_MUTED = '#64748B';
 
 type TabType = 'tagihan' | 'riwayat';
-type FineStatus = 'BELUM_DIBAYAR' | 'MENUNGGU' | 'LUNAS' | 'DIBEBASKAN';
-
-interface FineItem {
-  id: string;
-  title: string;
-  courseName: string;
-  sessionFull: string;
-  tolerance: string;
-  checkInTime: string;
-  reason: string;
-  amount: number;
-  status: FineStatus;
-  paymentDate?: string;
-  paymentMethod?: string;
-}
-
-const INITIAL_FINES: FineItem[] = [
-  {
-    id: 'fine-1',
-    title: 'Terlambat Presensi',
-    courseName: 'Kimia Dasar – P2',
-    sessionFull: 'Praktikum Kimia Dasar – Pertemuan 2',
-    tolerance: '10 menit',
-    checkInTime: '09.18 (Terlambat 18 menit)',
-    reason: 'Datang terlambat karena kendala transportasi.',
-    amount: 50000,
-    status: 'BELUM_DIBAYAR',
-  },
-  {
-    id: 'fine-2',
-    title: 'Terlambat Presensi',
-    courseName: 'Instrumentasi – P1',
-    sessionFull: 'Praktikum Instrumentasi – Pertemuan 1',
-    tolerance: '10 menit',
-    checkInTime: '13.22 (Terlambat 22 menit)',
-    reason: 'Menunggu perbaikan koneksi internet lab.',
-    amount: 50000,
-    status: 'MENUNGGU',
-  },
-  {
-    id: 'fine-3',
-    title: 'Terlambat Presensi',
-    courseName: 'Operasi Teknik Kimia – P1',
-    sessionFull: 'Praktikum Operasi Teknik Kimia – Pertemuan 1',
-    tolerance: '10 menit',
-    checkInTime: '16.45 (Terlambat 15 menit)',
-    reason: 'Ban motor kempes di jalan menuju kampus.',
-    amount: 50000,
-    status: 'LUNAS',
-    paymentDate: '28 Feb 2025',
-    paymentMethod: 'QRIS Laboratorium',
-  },
-  {
-    id: 'fine-4',
-    title: 'Denda Dibebaskan',
-    courseName: 'Kimia Dasar – P1',
-    sessionFull: 'Praktikum Kimia Dasar – Pertemuan 1',
-    tolerance: '10 menit',
-    checkInTime: '09.25 (Terlambat 25 menit)',
-    reason: 'Dispensasi asisten lab karena gangguan gerbang presensi kampus.',
-    amount: 50000,
-    status: 'DIBEBASKAN',
-    paymentDate: '20 Feb 2025',
-  },
-];
 
 function formatRupiah(amount: number) {
   return `Rp${amount.toLocaleString('id-ID')}`;
@@ -101,26 +39,33 @@ function formatRupiah(amount: number) {
 export default function PraktikanTagihanScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
+  const { fines, payFine } = useSessionContext();
+  const { profile } = useAuth();
   const [activeTab, setActiveTab] = useState<TabType>('tagihan');
-  const [fines, setFines] = useState<FineItem[]>(INITIAL_FINES);
   const [selectedFineIds, setSelectedFineIds] = useState<string[]>([]);
   const [selectedDetailFine, setSelectedDetailFine] = useState<FineItem | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
+  // Ambil denda milik praktikan yang sedang login dari database
+  const myFines = useMemo(() => {
+    if (!profile) return fines;
+    return fines.filter((f) => !f.userId || f.userId === profile.id);
+  }, [fines, profile]);
+
   // Filter tagihan aktif (Belum dibayar & Menunggu)
   const activeFines = useMemo(() => {
-    return fines.filter((f) => f.status === 'BELUM_DIBAYAR' || f.status === 'MENUNGGU');
-  }, [fines]);
+    return myFines.filter((f) => f.status === 'BELUM_DIBAYAR' || f.status === 'MENUNGGU');
+  }, [myFines]);
 
   // Filter riwayat tagihan (Lunas & Dibebaskan)
   const historyFines = useMemo(() => {
-    return fines.filter((f) => f.status === 'LUNAS' || f.status === 'DIBEBASKAN');
-  }, [fines]);
+    return myFines.filter((f) => f.status === 'LUNAS' || f.status === 'DIBEBASKAN');
+  }, [myFines]);
 
   // Tagihan yang murni BELUM_DIBAYAR (bisa dipilih untuk dibayar)
   const payableFines = useMemo(() => {
-    return fines.filter((f) => f.status === 'BELUM_DIBAYAR');
-  }, [fines]);
+    return myFines.filter((f) => f.status === 'BELUM_DIBAYAR');
+  }, [myFines]);
 
   // Total tagihan belum dibayar (jika ada yang dipilih, total yang dipilih; jika tidak, total semua yang belum dibayar)
   const totalUnpaidAmount = useMemo(() => {
@@ -182,25 +127,10 @@ export default function PraktikanTagihanScreen() {
         {
           text: 'Bayar Sekarang',
           style: 'default',
-          onPress: () => {
-            const today = new Date().toLocaleDateString('id-ID', {
-              day: 'numeric',
-              month: 'short',
-              year: 'numeric',
-            });
-
-            setFines((prev) =>
-              prev.map((f) =>
-                targetIds.includes(f.id)
-                  ? {
-                      ...f,
-                      status: 'LUNAS',
-                      paymentDate: today,
-                      paymentMethod: 'QRIS Laboratorium',
-                    }
-                  : f
-              )
-            );
+          onPress: async () => {
+            for (const id of targetIds) {
+              await payFine(id, 'QRIS Laboratorium');
+            }
             setSelectedFineIds([]);
             Alert.alert(
               'Pembayaran Berhasil',
@@ -222,32 +152,19 @@ export default function PraktikanTagihanScreen() {
         {
           text: 'Bayar',
           style: 'default',
-          onPress: () => {
-            const today = new Date().toLocaleDateString('id-ID', {
-              day: 'numeric',
-              month: 'short',
-              year: 'numeric',
-            });
-
-            setFines((prev) =>
-              prev.map((f) =>
-                f.id === item.id
-                  ? {
-                      ...f,
-                      status: 'LUNAS',
-                      paymentDate: today,
-                      paymentMethod: 'QRIS Laboratorium',
-                    }
-                  : f
-              )
-            );
+          onPress: async () => {
+            await payFine(item.id, 'QRIS Laboratorium');
             setSelectedFineIds((prev) => prev.filter((id) => id !== item.id));
             setSelectedDetailFine((prev) =>
               prev && prev.id === item.id
                 ? {
                     ...prev,
                     status: 'LUNAS',
-                    paymentDate: today,
+                    paymentDate: new Date().toLocaleDateString('id-ID', {
+                      day: 'numeric',
+                      month: 'short',
+                      year: 'numeric',
+                    }),
                     paymentMethod: 'QRIS Laboratorium',
                   }
                 : prev
