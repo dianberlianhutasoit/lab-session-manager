@@ -478,7 +478,7 @@ export default function AsistenHomeScreen() {
         {/* Banner Pengajuan Izin Menunggu */}
         <TouchableOpacity
           style={styles.leaveBannerCard}
-          onPress={() => router.push('/explore' as Href)}
+          onPress={() => router.push('/praktikan/izin' as Href)}
           activeOpacity={0.85}
         >
           <View style={styles.leaveBannerIconCircle}>

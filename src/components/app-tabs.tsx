@@ -25,12 +25,13 @@ function CustomLaboraTabBar() {
 
   const isPraktikan = profile?.role === 'praktikan';
 
-  // Sembunyikan navbar pada sub-halaman praktikan (detail, riwayat, presensi, izin, notifikasi)
-  // Tetap tampilkan navbar di Beranda, Jadwal, dan Profil
+  // Sembunyikan navbar pada sub-halaman praktikan (detail, riwayat, presensi, notifikasi)
+  // Tetap tampilkan navbar di Beranda, Jadwal, Izin, dan Profil
   const isSubPage =
     pathname.startsWith('/praktikan/') &&
     pathname !== '/praktikan' &&
     pathname !== '/praktikan/jadwal' &&
+    pathname !== '/praktikan/izin' &&
     pathname !== '/praktikan/profil';
 
   if (isSubPage) {
@@ -43,6 +44,7 @@ function CustomLaboraTabBar() {
     pathname === '/praktikan/riwayat' ||
     pathname === '/explore';
   const isMaps = pathname === '/maps';
+  const isIzin = pathname === '/praktikan/izin';
   const isProfil = pathname === '/praktikan/profil';
 
   const handleQRScan = () => {
@@ -209,15 +211,15 @@ function CustomLaboraTabBar() {
       {/* 4. Izin (biasa seperti navbar lainnya, tidak dibungkus bulatan QR) */}
       <TouchableOpacity
         style={styles.tabItem}
-        onPress={() => router.push('/explore' as Href)}
+        onPress={() => router.push('/praktikan/izin' as Href)}
         activeOpacity={0.7}
       >
         <Ionicons
-          name="clipboard-outline"
+          name={isIzin ? 'clipboard' : 'clipboard-outline'}
           size={22}
-          color={COLOR_MUTED}
+          color={isIzin ? COLOR_MAROON : COLOR_MUTED}
         />
-        <Text style={styles.tabLabel}>
+        <Text style={[styles.tabLabel, isIzin && styles.tabLabelActive]}>
           Izin
         </Text>
       </TouchableOpacity>

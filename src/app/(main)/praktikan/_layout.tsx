@@ -16,6 +16,7 @@ export default function PraktikanLayout() {
       <Stack.Screen name="riwayat" options={{ title: "Riwayat Kehadiran", headerShown: false }} />
       <Stack.Screen name="tagihan" options={{ title: "Tagihan Denda", headerShown: false }} />
       <Stack.Screen name="monitoring" options={{ title: "Monitoring Presensi", headerShown: false }} />
+      <Stack.Screen name="izin" options={{ title: "Pengajuan Izin", headerShown: false }} />
       <Stack.Screen name="notifikasi" options={{ title: "Notifikasi", headerShown: false }} />
       <Stack.Screen name="profil" options={{ title: "Profil", headerShown: false }} />
     </Stack>
