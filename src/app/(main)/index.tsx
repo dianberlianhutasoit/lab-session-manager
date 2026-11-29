@@ -212,7 +212,7 @@ export default function AsistenHomeScreen() {
           <TouchableOpacity
             style={styles.statCard}
             onPress={() => {
-              if (spotlightSession) setActiveModalSession(spotlightSession);
+              if (spotlightSession) router.push(`/praktikan/${spotlightSession.id}` as Href);
             }}
             activeOpacity={0.8}
           >
@@ -372,7 +372,7 @@ export default function AsistenHomeScreen() {
             {/* Tombol Kelola Sesi */}
             <TouchableOpacity
               style={styles.kelolaSesiBtn}
-              onPress={() => setActiveModalSession(spotlightSession)}
+              onPress={() => router.push(`/praktikan/${spotlightSession.id}` as Href)}
               activeOpacity={0.85}
             >
               <Text style={styles.kelolaSesiBtnText}>Kelola Sesi</Text>
@@ -415,7 +415,7 @@ export default function AsistenHomeScreen() {
                 <TouchableOpacity
                   key={item.id}
                   style={styles.upcomingItemCard}
-                  onPress={() => setActiveModalSession(item)}
+                  onPress={() => router.push(`/praktikan/${item.id}` as Href)}
                   activeOpacity={0.75}
                 >
                   {/* Kotak Jam di Kiri */}

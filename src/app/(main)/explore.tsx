@@ -585,7 +585,7 @@ export default function DaftarSesiScreen() {
           return (
             <TouchableOpacity
               style={styles.sessionCard}
-              onPress={() => setActiveModalSession(item)}
+              onPress={() => router.push(`/praktikan/${item.id}` as Href)}
               activeOpacity={0.78}
             >
               {/* Baris Atas: Icon Flask, Judul, Subjudul Kelas, Status Pill */}
