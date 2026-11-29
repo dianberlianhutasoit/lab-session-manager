@@ -21,11 +21,11 @@ const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
 const s = (val: number) => Math.round(val * SCALE);
 
 // Color tokens matching the app theme
-const COLOR_BG = '#F8F5F2';
+const COLOR_BG = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
 const COLOR_TEXT_DARK = '#1E293B';
 const COLOR_TEXT_MUTED = '#64748B';
-const COLOR_DIVIDER = '#F1E9E9';
+const COLOR_DIVIDER = '#F1F5F9';
 
 const MONTH_NAMES_INDO = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
@@ -389,19 +389,23 @@ const styles = StyleSheet.create({
     marginHorizontal: s(16),
     marginTop: s(14),
     padding: s(16),
-    shadowColor: '#000000',
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
     shadowRadius: 8,
-    elevation: 3,
+    elevation: 2,
   },
   courseBanner: {
-    backgroundColor: '#FDE8EC',
+    backgroundColor: '#FDF2F4',
     borderRadius: s(14),
     padding: s(12),
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: s(14),
+    borderWidth: 1,
+    borderColor: '#F8D2DB',
   },
   flaskBadge: {
     width: s(48),

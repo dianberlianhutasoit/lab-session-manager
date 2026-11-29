@@ -25,12 +25,12 @@ const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
 const s = (val: number) => Math.round(val * SCALE);
 
 // Brand theme colors
-const COLOR_BG = '#F8F5F2';
+const COLOR_BG = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
 const COLOR_BUTTON = '#791636';
 const COLOR_TEXT_DARK = '#1E293B';
 const COLOR_TEXT_MUTED = '#64748B';
-const COLOR_DIVIDER = '#F1E9E9';
+const COLOR_DIVIDER = '#F1F5F9';
 
 export default function PraktikanPresensiScreen() {
   const params = useLocalSearchParams<{ id?: string; sessionId?: string }>();
@@ -249,7 +249,7 @@ export default function PraktikanPresensiScreen() {
       title: 'Dapat Melakukan Presensi',
       subtext: 'Anda berada di lokasi laboratorium yang sesuai.',
     };
-  }, [hasAttended, isOpen, gpsLoading, isGpsActive, isWithinRadius, distance, maxRadius]);
+  }, [hasAttended, isOpen, gpsLoading, isGpsActive, isWithinRadius, distance]);
 
   // Nilai data sesi dengan fallback
   const courseTitle = schedule?.title || 'Data tidak ditemukan';
@@ -792,10 +792,12 @@ const styles = StyleSheet.create({
     padding: s(14),
     flexDirection: 'row',
     alignItems: 'center',
-    shadowColor: '#000000',
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
     elevation: 2,
   },
   flaskBadge: {
@@ -854,10 +856,12 @@ const styles = StyleSheet.create({
     marginHorizontal: s(16),
     marginTop: s(12),
     padding: s(16),
-    shadowColor: '#000000',
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
     elevation: 2,
   },
   cardHeaderRow: {
