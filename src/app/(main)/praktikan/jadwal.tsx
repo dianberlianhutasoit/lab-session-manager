@@ -140,40 +140,11 @@ export default function PraktikanJadwalScreen() {
 
   // Combine sessions with schedules
   const scheduledSessions: ScheduledSession[] = useMemo(() => {
-    const list = sessions.flatMap((session) => {
+    return sessions.flatMap((session) => {
       const schedule = schedules.find((item) => item.id === session.scheduleId);
       return schedule ? [{ session, schedule }] : [];
     });
-
-    if (list.length === 0) {
-      return [
-        {
-          session: {
-            id: 'mock-session-1',
-            classId: 'class-mock-1',
-            scheduleId: 'mock-sched-1',
-            assistantId: 'asisten-1',
-            status: 'OPEN',
-            openedAt: new Date().toISOString(),
-          },
-          schedule: {
-            id: 'mock-sched-1',
-            classId: 'class-mock-1',
-            className: 'Kelas A',
-            sessionNumber: 1,
-            topic: 'Pengembangan Platform Khusus',
-            title: 'Pengembangan Platform Khusus',
-            courseCode: 'PPK301',
-            date: todayStr,
-            startTime: '10.00',
-            endTime: '12.00',
-            room: 'Lab D',
-          },
-        },
-      ];
-    }
-    return list;
-  }, [sessions, schedules, todayStr]);
+  }, [sessions, schedules]);
 
   // Set of dates that have sessions for calendar dots
   const datesWithSessions = useMemo(() => {
