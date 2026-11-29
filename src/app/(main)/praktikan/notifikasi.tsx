@@ -20,7 +20,7 @@ const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
 const s = (val: number) => Math.round(val * SCALE);
 
 // Color tokens matching existing brand system
-const COLOR_BG = '#F8F5F2';
+const COLOR_BG = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
 const COLOR_TEXT_DARK = '#1E293B';
 const COLOR_TEXT_MUTED = '#64748B';
@@ -195,7 +195,7 @@ export default function PraktikanNotifikasiScreen() {
 
         <View style={styles.headerContentRow}>
           <TouchableOpacity
-            style={styles.headerIconButton}
+            style={styles.backButton}
             onPress={() => router.back()}
             activeOpacity={0.7}
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
@@ -206,7 +206,7 @@ export default function PraktikanNotifikasiScreen() {
           <Text style={styles.headerTitle}>Notifikasi</Text>
 
           <TouchableOpacity
-            style={styles.headerIconButton}
+            style={styles.rightActionButton}
             onPress={handleMarkAllAsRead}
             activeOpacity={0.7}
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
@@ -352,28 +352,32 @@ const styles = StyleSheet.create({
 
   /* ================= HEADER ================= */
   headerBackground: {
+    width: '100%',
     backgroundColor: COLOR_MAROON,
-    paddingBottom: s(16),
     paddingHorizontal: s(16),
+    paddingBottom: s(18),
+    position: 'relative',
+    overflow: 'hidden',
   },
   headerContentRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    minHeight: s(40),
   },
-  headerIconButton: {
-    width: s(40),
-    height: s(40),
-    justifyContent: 'center',
-    alignItems: 'center',
+  backButton: {
+    padding: s(6),
+    borderRadius: s(12),
   },
   headerTitle: {
-    fontSize: s(18),
+    fontSize: s(17),
     fontWeight: '700',
     color: '#FFFFFF',
-    letterSpacing: 0.3,
+    textAlign: 'center',
     includeFontPadding: false,
+  },
+  rightActionButton: {
+    padding: s(6),
+    borderRadius: s(12),
   },
 
   /* ================= FILTER PILLS ================= */
@@ -389,15 +393,13 @@ const styles = StyleSheet.create({
     paddingVertical: s(7),
     paddingHorizontal: s(14),
     borderRadius: s(20),
-    backgroundColor: '#FFFFFF',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-    elevation: 1,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
   filterPillActive: {
     backgroundColor: COLOR_MAROON,
+    borderColor: COLOR_MAROON,
   },
   filterPillText: {
     fontSize: s(12.5),
@@ -421,10 +423,12 @@ const styles = StyleSheet.create({
     borderRadius: s(16),
     paddingVertical: s(4),
     paddingHorizontal: s(4),
-    shadowColor: '#000000',
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
     elevation: 2,
   },
   notificationRow: {
@@ -511,10 +515,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: s(20),
-    shadowColor: '#000000',
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
     elevation: 2,
   },
   emptyTitle: {
