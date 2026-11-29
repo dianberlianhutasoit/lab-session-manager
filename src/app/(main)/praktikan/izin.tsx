@@ -3,7 +3,6 @@ import { Stack, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import React, { useMemo, useState } from "react";
 import {
-  Alert,
   FlatList,
   Image,
   StyleSheet,
@@ -13,10 +12,8 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { LeaveReviewModal } from "@/components/asisten/leave-review-modal";
-import { useAuth } from "@/context/auth-context";
 import { useSessionContext } from "@/context/session-context";
-import type { LeaveCategory, LeaveRequest, LeaveStatus } from "@/types";
+import type { LeaveCategory, LeaveStatus } from "@/types";
 
 // Palette warna desain Labora
 const COLOR_MAROON = "#64102A";
@@ -286,10 +283,8 @@ const INITIAL_SAMPLE_LEAVES: LeaveDisplayItem[] = [
 export default function IzinScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
-  const { profile } = useAuth();
   const {
     leaveRequests,
-    reviewLeaveRequest,
     schedules,
     sessions,
     classes,
@@ -297,11 +292,9 @@ export default function IzinScreen() {
   } = useSessionContext();
 
   const [activeTab, setActiveTab] = useState<"PENDING" | "APPROVED" | "REJECTED">("PENDING");
-  const [selectedReviewLeave, setSelectedReviewLeave] = useState<LeaveRequest | null>(null);
-  const [isSubmittingDecision, setIsSubmittingDecision] = useState(false);
 
-  // Status overrides lokal agar perubahan langsung terasa di UI
-  const [statusOverrides, setStatusOverrides] = useState<Record<string, { status: LeaveStatus; reviewerNote?: string }>>({});
+  // Status overrides lokal jika ada pembaruan
+  const [statusOverrides] = useState<Record<string, { status: LeaveStatus; reviewerNote?: string }>>({});
 
   // Gabungkan leave requests dari context dan sample data
   const mergedLeaveList = useMemo<LeaveDisplayItem[]>(() => {
@@ -382,62 +375,6 @@ export default function IzinScreen() {
   const filteredLeaves = useMemo(() => {
     return mergedLeaveList.filter((l) => l.status === activeTab);
   }, [mergedLeaveList, activeTab]);
-
-  // Menangani peninjauan izin oleh asisten
-  const handleReviewSubmit = async (
-    requestId: string,
-    decision: Exclude<LeaveStatus, "PENDING">,
-    reviewerNote?: string
-  ) => {
-    setIsSubmittingDecision(true);
-    try {
-      // Simpan ke state lokal untuk respon UI instan
-      setStatusOverrides((prev) => ({
-        ...prev,
-        [requestId]: { status: decision, reviewerNote },
-      }));
-
-      // Kirim ke context / Firestore jika tersedia
-      await reviewLeaveRequest(
-        requestId,
-        decision,
-        reviewerNote,
-        profile?.id || "user-asisten-001"
-      );
-
-      Alert.alert(
-        "Peninjauan Selesai",
-        `Pengajuan izin berhasil ${decision === "APPROVED" ? "disetujui" : "ditolak"}.`
-      );
-    } catch {
-      // Fallback tetap memperbarui tampilan lokal
-      Alert.alert(
-        "Peninjauan Selesai",
-        `Pengajuan izin berhasil ${decision === "APPROVED" ? "disetujui" : "ditolak"}.`
-      );
-    } finally {
-      setIsSubmittingDecision(false);
-      setSelectedReviewLeave(null);
-    }
-  };
-
-  const openReviewModal = (item: LeaveDisplayItem) => {
-    // Siapkan objek LeaveRequest untuk modal
-    const leaveReq: LeaveRequest = {
-      id: item.id,
-      sessionId: "session-001",
-      userId: "user-sample",
-      userName: item.studentName,
-      userEmail: `${item.studentName.toLowerCase().replace(/\s+/g, ".")}@example.test`,
-      category: item.category,
-      reason: item.reason,
-      attachmentName: item.attachmentName,
-      status: item.status,
-      submittedAt: item.submittedAt,
-      reviewerNote: item.reviewerNote,
-    };
-    setSelectedReviewLeave(leaveReq);
-  };
 
   return (
     <View style={styles.screen}>
@@ -553,7 +490,7 @@ export default function IzinScreen() {
                 styles.leaveCard,
                 item.status === "PENDING" && styles.leaveCardPendingHighlight,
               ]}
-              onPress={() => openReviewModal(item)}
+              onPress={() => router.push(`/praktikan/detail-izin?id=${item.id}` as any)}
               activeOpacity={0.8}
             >
               {/* Baris 1: Avatar, Nama, NIM, dan Badge Status */}
@@ -631,17 +568,6 @@ export default function IzinScreen() {
           }
         />
       </View>
-
-      {/* MODAL PENINJAUAN IZIN */}
-      {selectedReviewLeave ? (
-        <LeaveReviewModal
-          visible={Boolean(selectedReviewLeave)}
-          request={selectedReviewLeave}
-          isSubmitting={isSubmittingDecision}
-          onClose={() => setSelectedReviewLeave(null)}
-          onSubmitDecision={handleReviewSubmit}
-        />
-      ) : null}
     </View>
   );
 }

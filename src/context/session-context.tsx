@@ -127,7 +127,7 @@ interface SessionContextValue {
   ) => Promise<boolean>;
   reviewLeaveRequest: (
     requestId: string,
-    decision: Exclude<LeaveStatus, 'PENDING'>,
+    decision: LeaveStatus,
     reviewerNote?: string,
     actorAssistantId?: string
   ) => Promise<boolean>;
@@ -980,7 +980,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const reviewLeaveRequest = useCallback(
     async (
       requestId: string,
-      decision: Exclude<LeaveStatus, 'PENDING'>,
+      decision: LeaveStatus,
       reviewerNote?: string,
       actorAssistantId?: string
     ): Promise<boolean> => {

@@ -495,7 +495,7 @@ export async function firestoreSubmitLeaveRequest(
  */
 export async function firestoreReviewLeaveRequest(
   requestId: string,
-  decision: Exclude<LeaveStatus, "PENDING">,
+  decision: LeaveStatus,
   metadata: {
     reviewedBy: string;
     reviewedByName: string;
