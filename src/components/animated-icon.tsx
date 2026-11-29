@@ -170,15 +170,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
   },
   logoWrapper: {
-    width: 130,
-    height: 130,
+    width: 190,
+    height: 190,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
   },
   logoImage: {
-    width: 124,
-    height: 124,
+    width: 200,
+    height: 200,
   },
   textWrapper: {
     alignItems: 'center',
