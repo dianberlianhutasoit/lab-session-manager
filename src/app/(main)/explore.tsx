@@ -32,13 +32,12 @@ const COLOR_TEXT_MUTED = '#64748B';
 const COLOR_BORDER = '#E2E8F0';
 const COLOR_CARD_BORDER = '#F1E9E9';
 
-type FilterModalType = 'date' | 'class' | 'status' | null;
-type DateFilterOption = 'all' | 'today' | 'thisWeek';
+type FilterModalType = 'class' | 'status' | null;
 type StatusFilterOption = 'all' | 'OPEN' | 'SCHEDULED' | 'CLOSED';
 
 const MONTH_NAMES_INDO = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
-  'Jul', 'Agt', 'Sep', 'Okt', 'Nov', 'Des',
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
 ];
 
 const DAY_NAMES_INDO = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
@@ -50,7 +49,7 @@ function formatDateIndo(dateStr?: string) {
     if (!isNaN(d.getTime())) {
       const day = DAY_NAMES_INDO[d.getDay()];
       const dateNum = d.getDate();
-      const month = MONTH_NAMES_INDO[d.getMonth()];
+      const month = MONTH_NAMES_INDO[d.getMonth()].slice(0, 3);
       const year = d.getFullYear();
       return `${day}, ${dateNum} ${month} ${year}`;
     }
@@ -61,6 +60,68 @@ function formatDateIndo(dateStr?: string) {
 function formatTime(timeStr?: string) {
   if (!timeStr) return '';
   return timeStr.replace(':', '.');
+}
+
+function getWeekDates(refDate: Date) {
+  const current = new Date(refDate);
+  const dayOfWeek = current.getDay() === 0 ? 7 : current.getDay();
+  const monday = new Date(current);
+  monday.setDate(current.getDate() - (dayOfWeek - 1));
+
+  const week = [];
+  const dayHeaders = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + i);
+    week.push({
+      date: d,
+      dateStr: d.toISOString().slice(0, 10),
+      dayLabel: dayHeaders[i],
+      dateNumber: d.getDate(),
+    });
+  }
+  return week;
+}
+
+function getMonthCalendarDays(year: number, month: number) {
+  const firstDay = new Date(year, month, 1);
+  let startDayOfWeek = firstDay.getDay() - 1;
+  if (startDayOfWeek === -1) startDayOfWeek = 6;
+
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const days: { day: number; dateStr: string; isCurrentMonth: boolean }[] = [];
+
+  const prevMonthLastDate = new Date(year, month, 0).getDate();
+  for (let i = startDayOfWeek - 1; i >= 0; i--) {
+    const d = prevMonthLastDate - i;
+    const dateObj = new Date(year, month - 1, d);
+    days.push({
+      day: d,
+      dateStr: dateObj.toISOString().slice(0, 10),
+      isCurrentMonth: false,
+    });
+  }
+
+  for (let i = 1; i <= daysInMonth; i++) {
+    const dateObj = new Date(year, month, i);
+    days.push({
+      day: i,
+      dateStr: dateObj.toISOString().slice(0, 10),
+      isCurrentMonth: true,
+    });
+  }
+
+  const remaining = (7 - (days.length % 7)) % 7;
+  for (let i = 1; i <= remaining; i++) {
+    const dateObj = new Date(year, month + 1, i);
+    days.push({
+      day: i,
+      dateStr: dateObj.toISOString().slice(0, 10),
+      isCurrentMonth: false,
+    });
+  }
+
+  return days;
 }
 
 export default function DaftarSesiScreen() {
@@ -79,21 +140,47 @@ export default function DaftarSesiScreen() {
 
   const [refreshing, setRefreshing] = useState(false);
 
-  // Filter States
-  const [dateFilter, setDateFilter] = useState<DateFilterOption>('all');
+  // Today string YYYY-MM-DD
+  const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
+
+  // Calendar strip state
+  const [currentWeekRef, setCurrentWeekRef] = useState<Date>(() => new Date());
+  const [selectedDateStr, setSelectedDateStr] = useState<string | null>(todayStr);
+
+  // Modal Date Picker State
+  const [showDatePickerModal, setShowDatePickerModal] = useState(false);
+  const [modalMonthRef, setModalMonthRef] = useState<Date>(() => new Date());
+
+  // Filter States: HANYA KELAS DAN STATUS
   const [classFilter, setClassFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilterOption>('all');
 
-  // Modal Dropdown State
+  // Modal Dropdown State (Class / Status)
   const [activeFilterModal, setActiveFilterModal] = useState<FilterModalType>(null);
 
   // Detail Modal State
   const [activeModalSession, setActiveModalSession] = useState<SessionWithDetails | null>(null);
 
-  // Gabungkan sessions dengan schedules
+  const weekDays = useMemo(() => getWeekDates(currentWeekRef), [currentWeekRef]);
+  const monthYearLabel = useMemo(() => {
+    return `${MONTH_NAMES_INDO[currentWeekRef.getMonth()]} ${currentWeekRef.getFullYear()}`;
+  }, [currentWeekRef]);
+
+  // Semua sesi dengan detail
   const allSessionsWithDetails: SessionWithDetails[] = useMemo(() => {
     return getSessionsWithDetails();
   }, [getSessionsWithDetails]);
+
+  // Set tanggal yang memiliki sesi (untuk dot kalender)
+  const datesWithSessions = useMemo(() => {
+    const set = new Set<string>();
+    allSessionsWithDetails.forEach((item) => {
+      if (item.schedule?.date) {
+        set.add(item.schedule.date);
+      }
+    });
+    return set;
+  }, [allSessionsWithDetails]);
 
   // Daftar opsi kelas unik
   const availableClassOptions = useMemo(() => {
@@ -106,7 +193,7 @@ export default function DaftarSesiScreen() {
     return Array.from(classNames).sort();
   }, [schedules]);
 
-  // Total praktikan
+  // Total praktikan default
   const defaultTotalPractitioners = useMemo(() => {
     const praktikanUsers = users.filter((u) => u.role === 'praktikan');
     return praktikanUsers.length > 0 ? praktikanUsers.length : 32;
@@ -123,7 +210,6 @@ export default function DaftarSesiScreen() {
       };
     }
 
-    // Jika CLOSED, periksa apakah sudah pernah dibuka atau tanggalnya sudah lampau
     const isPastOrClosed = Boolean(session.closedAt);
     if (isPastOrClosed) {
       return {
@@ -134,7 +220,6 @@ export default function DaftarSesiScreen() {
       };
     }
 
-    // Default jika belum dibuka
     return {
       key: 'SCHEDULED',
       label: 'Terjadwal',
@@ -143,26 +228,36 @@ export default function DaftarSesiScreen() {
     };
   };
 
-  // Filter Data
-  const filteredSessions = useMemo(() => {
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const today = new Date();
-    const dayOfWeek = today.getDay() === 0 ? 7 : today.getDay();
-    const monday = new Date(today);
-    monday.setDate(today.getDate() - (dayOfWeek - 1));
-    const sunday = new Date(monday);
-    sunday.setDate(monday.getDate() + 6);
-    const mondayStr = monday.toISOString().slice(0, 10);
-    const sundayStr = sunday.toISOString().slice(0, 10);
+  // Navigasi minggu kalender
+  const handlePrevWeek = () => {
+    const prev = new Date(currentWeekRef);
+    prev.setDate(prev.getDate() - 7);
+    setCurrentWeekRef(prev);
+  };
 
+  const handleNextWeek = () => {
+    const next = new Date(currentWeekRef);
+    next.setDate(next.getDate() + 7);
+    setCurrentWeekRef(next);
+  };
+
+  const handleDaySelect = (dateStr: string) => {
+    if (selectedDateStr === dateStr) {
+      // Jika diklik lagi, unselect untuk melihat semua tanggal
+      setSelectedDateStr(null);
+    } else {
+      setSelectedDateStr(dateStr);
+    }
+  };
+
+  // Filter Data (Tanggal Kalender + Filter Kelas + Filter Status)
+  const filteredSessions = useMemo(() => {
     return allSessionsWithDetails.filter((item) => {
       const sched = item.schedule;
 
-      // 1. Filter Tanggal
-      if (dateFilter === 'today') {
-        if (!sched?.date || sched.date !== todayStr) return false;
-      } else if (dateFilter === 'thisWeek') {
-        if (!sched?.date || sched.date < mondayStr || sched.date > sundayStr) return false;
+      // 1. Filter Tanggal Kalender
+      if (selectedDateStr) {
+        if (!sched?.date || sched.date !== selectedDateStr) return false;
       }
 
       // 2. Filter Kelas
@@ -178,7 +273,7 @@ export default function DaftarSesiScreen() {
 
       return true;
     });
-  }, [allSessionsWithDetails, dateFilter, classFilter, statusFilter]);
+  }, [allSessionsWithDetails, selectedDateStr, classFilter, statusFilter]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -198,12 +293,13 @@ export default function DaftarSesiScreen() {
     });
   };
 
-  // Label Dinamis untuk Pill Filter
-  const dateFilterLabel = useMemo(() => {
-    if (dateFilter === 'today') return 'Hari Ini';
-    if (dateFilter === 'thisWeek') return 'Minggu Ini';
-    return 'Tanggal';
-  }, [dateFilter]);
+  const isAllActive = selectedDateStr === null && classFilter === 'all' && statusFilter === 'all';
+
+  const handleResetAll = () => {
+    setSelectedDateStr(null);
+    setClassFilter('all');
+    setStatusFilter('all');
+  };
 
   const classFilterLabel = useMemo(() => {
     if (classFilter !== 'all') return classFilter;
@@ -222,135 +318,220 @@ export default function DaftarSesiScreen() {
       <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* ================= 1. HEADER DAFTAR SESI (BATIK SEAMLESS) ================= */}
-      <View
-        style={[
-          styles.headerBackground,
-          { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(10) },
-        ]}
-      >
-        <Image
-          source={require('@/assets/images/bg_batik.png')}
-          style={StyleSheet.absoluteFill}
-          resizeMode="cover"
-        />
+      {/* ================= BAGIAN ATAS TETAP (HEADER + KALENDER + FILTER) ================= */}
+      <View style={styles.fixedTopSection}>
+        {/* 1. Header Batik */}
+        <View
+          style={[
+            styles.headerBackground,
+            { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(10) },
+          ]}
+        >
+          <Image
+            source={require('@/assets/images/bg_batik.png')}
+            style={StyleSheet.absoluteFill}
+            resizeMode="cover"
+          />
 
-        <View style={styles.headerContentRow}>
+          <View style={styles.headerContentRow}>
+            <TouchableOpacity
+              style={styles.backButton}
+              onPress={() => {
+                if (router.canGoBack()) {
+                  router.back();
+                } else {
+                  router.replace('/' as Href);
+                }
+              }}
+              activeOpacity={0.7}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
+              <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
+            </TouchableOpacity>
+
+            <Text style={styles.headerTitle}>Daftar Sesi</Text>
+
+            <View style={styles.headerRightPlaceholder} />
+          </View>
+        </View>
+
+        {/* 2. Calendar Strip Card (Persis seperti pada Jadwal Praktikan) */}
+        <View style={styles.calendarCard}>
+          {/* Month / Year Navigator */}
+          <View style={styles.monthNavRow}>
+            {/* Center cluster: Left arrow, Month Year title, Right arrow */}
+            <View style={styles.monthNavCenterCluster}>
+              <TouchableOpacity
+                onPress={handlePrevWeek}
+                style={styles.navArrowBtn}
+                activeOpacity={0.7}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="chevron-back" size={20} color={COLOR_MAROON} />
+              </TouchableOpacity>
+
+              <Text style={styles.monthNavTitle}>{monthYearLabel}</Text>
+
+              <TouchableOpacity
+                onPress={handleNextWeek}
+                style={styles.navArrowBtn}
+                activeOpacity={0.7}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="chevron-forward" size={20} color={COLOR_MAROON} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Tombol Garis Tiga (Pilih Tanggal Kalender) di sisi kanan */}
+            <TouchableOpacity
+              onPress={() => {
+                setModalMonthRef(new Date(selectedDateStr || currentWeekRef));
+                setShowDatePickerModal(true);
+              }}
+              style={styles.datePickerTriggerBtn}
+              activeOpacity={0.7}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <View style={styles.filterBarsIcon}>
+                <View style={[styles.filterBarLine, { width: s(15) }]} />
+                <View style={[styles.filterBarLine, { width: s(10) }]} />
+                <View style={[styles.filterBarLine, { width: s(5) }]} />
+              </View>
+            </TouchableOpacity>
+          </View>
+
+          {/* 7 Days Strip */}
+          <View style={styles.daysStripRow}>
+            {weekDays.map((item) => {
+              const isSelected = selectedDateStr === item.dateStr;
+              const isToday = item.dateStr === todayStr;
+              const hasDot = datesWithSessions.has(item.dateStr);
+
+              return (
+                <TouchableOpacity
+                  key={item.dateStr}
+                  style={[styles.dayPill, isSelected && styles.dayPillSelected]}
+                  onPress={() => handleDaySelect(item.dateStr)}
+                  activeOpacity={0.75}
+                >
+                  <Text
+                    style={[
+                      styles.dayLabelText,
+                      isSelected && styles.dayLabelTextSelected,
+                    ]}
+                  >
+                    {item.dayLabel}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.dayNumberText,
+                      isSelected && styles.dayNumberTextSelected,
+                    ]}
+                  >
+                    {item.dateNumber}
+                  </Text>
+
+                  {/* Indicator Dot */}
+                  <View
+                    style={[
+                      styles.indicatorDot,
+                      isSelected
+                        ? styles.indicatorDotWhite
+                        : hasDot || isToday
+                        ? styles.indicatorDotActive
+                        : styles.indicatorDotHidden,
+                    ]}
+                  />
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* 3. FILTER BAR: SEMUA, KELAS, STATUS */}
+        <View style={styles.filterBarContainer}>
+          {/* Filter Semua */}
           <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => {
-              if (router.canGoBack()) {
-                router.back();
-              } else {
-                router.replace('/' as Href);
-              }
-            }}
-            activeOpacity={0.7}
-            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            style={[
+              styles.allFilterPill,
+              isAllActive && styles.allFilterPillActive,
+            ]}
+            onPress={handleResetAll}
+            activeOpacity={0.75}
           >
-            <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
+            <Text
+              style={[
+                styles.allFilterPillText,
+                isAllActive && styles.allFilterPillTextActive,
+              ]}
+            >
+              Semua
+            </Text>
           </TouchableOpacity>
 
-          <Text style={styles.headerTitle}>Daftar Sesi</Text>
+          {/* Filter Kelas */}
+          <TouchableOpacity
+            style={[
+              styles.filterPill,
+              classFilter !== 'all' && styles.filterPillActive,
+            ]}
+            onPress={() => setActiveFilterModal('class')}
+            activeOpacity={0.75}
+          >
+            <Ionicons
+              name="layers-outline"
+              size={15}
+              color={classFilter !== 'all' ? COLOR_MAROON : COLOR_TEXT_DARK}
+            />
+            <Text
+              style={[
+                styles.filterPillText,
+                classFilter !== 'all' && styles.filterPillTextActive,
+              ]}
+              numberOfLines={1}
+            >
+              {classFilterLabel}
+            </Text>
+            <Ionicons
+              name="chevron-down"
+              size={14}
+              color={classFilter !== 'all' ? COLOR_MAROON : COLOR_TEXT_MUTED}
+            />
+          </TouchableOpacity>
 
-          <View style={styles.headerRightPlaceholder} />
+          {/* Filter Status */}
+          <TouchableOpacity
+            style={[
+              styles.filterPill,
+              statusFilter !== 'all' && styles.filterPillActive,
+            ]}
+            onPress={() => setActiveFilterModal('status')}
+            activeOpacity={0.75}
+          >
+            <Ionicons
+              name="checkmark-circle-outline"
+              size={15}
+              color={statusFilter !== 'all' ? COLOR_MAROON : COLOR_TEXT_DARK}
+            />
+            <Text
+              style={[
+                styles.filterPillText,
+                statusFilter !== 'all' && styles.filterPillTextActive,
+              ]}
+              numberOfLines={1}
+            >
+              {statusFilterLabel}
+            </Text>
+            <Ionicons
+              name="chevron-down"
+              size={14}
+              color={statusFilter !== 'all' ? COLOR_MAROON : COLOR_TEXT_MUTED}
+            />
+          </TouchableOpacity>
         </View>
       </View>
 
-      {/* ================= 2. FILTER BAR (TANGGAL, KELAS, STATUS) ================= */}
-      <View style={styles.filterBarContainer}>
-        {/* Filter Tanggal */}
-        <TouchableOpacity
-          style={[
-            styles.filterPill,
-            dateFilter !== 'all' && styles.filterPillActive,
-          ]}
-          onPress={() => setActiveFilterModal('date')}
-          activeOpacity={0.75}
-        >
-          <Ionicons
-            name="calendar-outline"
-            size={16}
-            color={dateFilter !== 'all' ? COLOR_MAROON : COLOR_TEXT_DARK}
-          />
-          <Text
-            style={[
-              styles.filterPillText,
-              dateFilter !== 'all' && styles.filterPillTextActive,
-            ]}
-            numberOfLines={1}
-          >
-            {dateFilterLabel}
-          </Text>
-          <Ionicons
-            name="chevron-down"
-            size={14}
-            color={dateFilter !== 'all' ? COLOR_MAROON : COLOR_TEXT_MUTED}
-          />
-        </TouchableOpacity>
-
-        {/* Filter Kelas */}
-        <TouchableOpacity
-          style={[
-            styles.filterPill,
-            classFilter !== 'all' && styles.filterPillActive,
-          ]}
-          onPress={() => setActiveFilterModal('class')}
-          activeOpacity={0.75}
-        >
-          <Ionicons
-            name="layers-outline"
-            size={16}
-            color={classFilter !== 'all' ? COLOR_MAROON : COLOR_TEXT_DARK}
-          />
-          <Text
-            style={[
-              styles.filterPillText,
-              classFilter !== 'all' && styles.filterPillTextActive,
-            ]}
-            numberOfLines={1}
-          >
-            {classFilterLabel}
-          </Text>
-          <Ionicons
-            name="chevron-down"
-            size={14}
-            color={classFilter !== 'all' ? COLOR_MAROON : COLOR_TEXT_MUTED}
-          />
-        </TouchableOpacity>
-
-        {/* Filter Status */}
-        <TouchableOpacity
-          style={[
-            styles.filterPill,
-            statusFilter !== 'all' && styles.filterPillActive,
-          ]}
-          onPress={() => setActiveFilterModal('status')}
-          activeOpacity={0.75}
-        >
-          <Ionicons
-            name="checkmark-circle-outline"
-            size={16}
-            color={statusFilter !== 'all' ? COLOR_MAROON : COLOR_TEXT_DARK}
-          />
-          <Text
-            style={[
-              styles.filterPillText,
-              statusFilter !== 'all' && styles.filterPillTextActive,
-            ]}
-            numberOfLines={1}
-          >
-            {statusFilterLabel}
-          </Text>
-          <Ionicons
-            name="chevron-down"
-            size={14}
-            color={statusFilter !== 'all' ? COLOR_MAROON : COLOR_TEXT_MUTED}
-          />
-        </TouchableOpacity>
-      </View>
-
-      {/* ================= 3. LIST DAFTAR SESI ================= */}
+      {/* ================= 4. LIST DAFTAR SESI ================= */}
       <FlatList
         data={filteredSessions}
         keyExtractor={(item) => `session-card-${item.id}`}
@@ -371,13 +552,15 @@ export default function DaftarSesiScreen() {
             <Ionicons name="calendar-outline" size={48} color="#CBD5E1" />
             <Text style={styles.emptyTitle}>Tidak ada sesi praktikum</Text>
             <Text style={styles.emptySubtitle}>
-              Tidak ada sesi yang cocok dengan kriteria filter saat ini.
+              {selectedDateStr
+                ? `Tidak ada sesi praktikum pada ${formatDateIndo(selectedDateStr)}.`
+                : 'Tidak ada sesi yang cocok dengan kriteria filter saat ini.'}
             </Text>
-            {(dateFilter !== 'all' || classFilter !== 'all' || statusFilter !== 'all') && (
+            {(selectedDateStr !== null || classFilter !== 'all' || statusFilter !== 'all') && (
               <TouchableOpacity
                 style={styles.emptyResetButton}
                 onPress={() => {
-                  setDateFilter('all');
+                  setSelectedDateStr(null);
                   setClassFilter('all');
                   setStatusFilter('all');
                 }}
@@ -396,7 +579,6 @@ export default function DaftarSesiScreen() {
           const endTime = formatTime(sched?.endTime) || '10.00';
           const roomName = sched?.room || 'Lab Komputer 01';
 
-          // Ambil kapasitas kelas jika tersedia
           const matchingClass = classes.find((c) => c.id === sched?.classId);
           const studentCount = matchingClass?.capacity || defaultTotalPractitioners;
 
@@ -478,7 +660,7 @@ export default function DaftarSesiScreen() {
         }}
       />
 
-      {/* ================= 4. MODAL FILTER DROPDOWN ================= */}
+      {/* ================= 5. MODAL FILTER (KELAS & STATUS) ================= */}
       <Modal
         visible={Boolean(activeFilterModal)}
         transparent
@@ -491,14 +673,9 @@ export default function DaftarSesiScreen() {
           onPress={() => setActiveFilterModal(null)}
         >
           <View style={styles.modalContentCard} onStartShouldSetResponder={() => true}>
-            {/* Header Modal Filter */}
             <View style={styles.modalHeaderRow}>
               <Text style={styles.modalTitle}>
-                {activeFilterModal === 'date'
-                  ? 'Filter Tanggal'
-                  : activeFilterModal === 'class'
-                  ? 'Filter Kelas'
-                  : 'Filter Status Sesi'}
+                {activeFilterModal === 'class' ? 'Filter Kelas' : 'Filter Status Sesi'}
               </Text>
               <TouchableOpacity
                 onPress={() => setActiveFilterModal(null)}
@@ -507,80 +684,6 @@ export default function DaftarSesiScreen() {
                 <Ionicons name="close" size={20} color={COLOR_TEXT_MUTED} />
               </TouchableOpacity>
             </View>
-
-            {/* Opsi Filter Tanggal */}
-            {activeFilterModal === 'date' && (
-              <View style={styles.optionsList}>
-                <TouchableOpacity
-                  style={[
-                    styles.optionItem,
-                    dateFilter === 'all' && styles.optionItemActive,
-                  ]}
-                  onPress={() => {
-                    setDateFilter('all');
-                    setActiveFilterModal(null);
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.optionText,
-                      dateFilter === 'all' && styles.optionTextActive,
-                    ]}
-                  >
-                    Semua Tanggal
-                  </Text>
-                  {dateFilter === 'all' && (
-                    <Ionicons name="checkmark" size={18} color={COLOR_MAROON} />
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.optionItem,
-                    dateFilter === 'today' && styles.optionItemActive,
-                  ]}
-                  onPress={() => {
-                    setDateFilter('today');
-                    setActiveFilterModal(null);
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.optionText,
-                      dateFilter === 'today' && styles.optionTextActive,
-                    ]}
-                  >
-                    Hari Ini
-                  </Text>
-                  {dateFilter === 'today' && (
-                    <Ionicons name="checkmark" size={18} color={COLOR_MAROON} />
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.optionItem,
-                    dateFilter === 'thisWeek' && styles.optionItemActive,
-                  ]}
-                  onPress={() => {
-                    setDateFilter('thisWeek');
-                    setActiveFilterModal(null);
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.optionText,
-                      dateFilter === 'thisWeek' && styles.optionTextActive,
-                    ]}
-                  >
-                    Minggu Ini
-                  </Text>
-                  {dateFilter === 'thisWeek' && (
-                    <Ionicons name="checkmark" size={18} color={COLOR_MAROON} />
-                  )}
-                </TouchableOpacity>
-              </View>
-            )}
 
             {/* Opsi Filter Kelas */}
             {activeFilterModal === 'class' && (
@@ -736,7 +839,149 @@ export default function DaftarSesiScreen() {
         </TouchableOpacity>
       </Modal>
 
-      {/* ================= 5. MODAL KELOLA SESI PRAKTIKUM ================= */}
+      {/* ================= 6. MODAL DATE PICKER ================= */}
+      <Modal
+        visible={showDatePickerModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowDatePickerModal(false)}
+      >
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setShowDatePickerModal(false)}
+        >
+          <View style={styles.datePickerModalCard} onStartShouldSetResponder={() => true}>
+            <View style={styles.modalHeaderRow}>
+              <View style={styles.modalTitleWrap}>
+                <Ionicons name="calendar-outline" size={20} color={COLOR_MAROON} />
+                <Text style={styles.modalTitle}>Pilih Tanggal</Text>
+              </View>
+
+              <TouchableOpacity
+                onPress={() => setShowDatePickerModal(false)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Ionicons name="close" size={22} color={COLOR_TEXT_MUTED} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Modal Month Nav */}
+            <View style={styles.modalMonthNavRow}>
+              <TouchableOpacity
+                onPress={() => {
+                  const prev = new Date(modalMonthRef);
+                  prev.setMonth(prev.getMonth() - 1);
+                  setModalMonthRef(prev);
+                }}
+                style={styles.modalNavBtn}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="chevron-back" size={18} color={COLOR_MAROON} />
+              </TouchableOpacity>
+
+              <Text style={styles.modalMonthNavTitle}>
+                {`${MONTH_NAMES_INDO[modalMonthRef.getMonth()]} ${modalMonthRef.getFullYear()}`}
+              </Text>
+
+              <TouchableOpacity
+                onPress={() => {
+                  const next = new Date(modalMonthRef);
+                  next.setMonth(next.getMonth() + 1);
+                  setModalMonthRef(next);
+                }}
+                style={styles.modalNavBtn}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="chevron-forward" size={18} color={COLOR_MAROON} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Weekday Labels */}
+            <View style={styles.modalWeekHeaderRow}>
+              {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((day) => (
+                <Text key={day} style={styles.modalWeekHeaderDay}>
+                  {day}
+                </Text>
+              ))}
+            </View>
+
+            {/* Calendar Days Grid */}
+            <View style={styles.modalDaysGrid}>
+              {getMonthCalendarDays(
+                modalMonthRef.getFullYear(),
+                modalMonthRef.getMonth()
+              ).map((cell, idx) => {
+                const isSelected = selectedDateStr === cell.dateStr;
+                const hasDot = datesWithSessions.has(cell.dateStr);
+
+                return (
+                  <TouchableOpacity
+                    key={`m-day-${idx}-${cell.dateStr}`}
+                    style={[
+                      styles.modalDayCell,
+                      isSelected && styles.modalDayCellSelected,
+                      !cell.isCurrentMonth && styles.modalDayCellOutside,
+                    ]}
+                    onPress={() => {
+                      const pickedDate = new Date(cell.dateStr);
+                      setCurrentWeekRef(pickedDate);
+                      setSelectedDateStr(cell.dateStr);
+                      setShowDatePickerModal(false);
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <Text
+                      style={[
+                        styles.modalDayCellText,
+                        isSelected && styles.modalDayCellTextSelected,
+                        !cell.isCurrentMonth && styles.modalDayCellTextOutside,
+                      ]}
+                    >
+                      {cell.day}
+                    </Text>
+
+                    {hasDot && (
+                      <View
+                        style={[
+                          styles.modalCellDot,
+                          isSelected && styles.modalCellDotSelected,
+                        ]}
+                      />
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {/* Footer Buttons */}
+            <View style={styles.modalFooterRow}>
+              <TouchableOpacity
+                style={styles.modalTodayBtn}
+                onPress={() => {
+                  const now = new Date();
+                  setCurrentWeekRef(now);
+                  setSelectedDateStr(todayStr);
+                  setShowDatePickerModal(false);
+                }}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.modalTodayBtnText}>Hari Ini</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.modalCloseBtn}
+                onPress={() => setShowDatePickerModal(false)}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.modalCloseBtnText}>Tutup</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* ================= 7. MODAL KELOLA SESI PRAKTIKUM ================= */}
       {activeModalSession && (
         <SessionDetailModal
           session={activeModalSession}
@@ -755,6 +1000,10 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: COLOR_BG,
+  },
+  fixedTopSection: {
+    backgroundColor: COLOR_BG,
+    zIndex: 10,
   },
 
   /* ================= 1. HEADER DAFTAR SESI ================= */
@@ -787,16 +1036,152 @@ const styles = StyleSheet.create({
     width: s(40),
   },
 
-  /* ================= 2. FILTER BAR ================= */
+  /* ================= 2. CALENDAR STRIP (PERSIS JADWAL PRAKTIKAN) ================= */
+  calendarCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(16),
+    marginHorizontal: s(16),
+    marginTop: s(14),
+    paddingVertical: s(14),
+    paddingHorizontal: s(12),
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  monthNavRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+    paddingHorizontal: s(6),
+    marginBottom: s(14),
+  },
+  monthNavCenterCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: s(12),
+  },
+  navArrowBtn: {
+    padding: s(4),
+  },
+  datePickerTriggerBtn: {
+    position: 'absolute',
+    right: s(4),
+    padding: s(6),
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  filterBarsIcon: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: s(3),
+  },
+  filterBarLine: {
+    height: s(2),
+    backgroundColor: COLOR_MAROON,
+    borderRadius: s(1),
+  },
+  monthNavTitle: {
+    fontSize: s(16),
+    fontWeight: '700',
+    color: COLOR_MAROON,
+    letterSpacing: 0.2,
+    includeFontPadding: false,
+  },
+  daysStripRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  dayPill: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: s(6),
+    paddingHorizontal: s(6),
+    borderRadius: s(12),
+    minWidth: s(40),
+  },
+  dayPillSelected: {
+    backgroundColor: COLOR_MAROON,
+  },
+  dayLabelText: {
+    fontSize: s(12),
+    fontWeight: '500',
+    color: COLOR_TEXT_MUTED,
+    marginBottom: s(4),
+    includeFontPadding: false,
+  },
+  dayLabelTextSelected: {
+    color: '#FFFFFF',
+  },
+  dayNumberText: {
+    fontSize: s(14),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+    includeFontPadding: false,
+  },
+  dayNumberTextSelected: {
+    color: '#FFFFFF',
+  },
+  indicatorDot: {
+    width: s(4),
+    height: s(4),
+    borderRadius: s(2),
+    marginTop: s(4),
+  },
+  indicatorDotWhite: {
+    backgroundColor: '#FFFFFF',
+  },
+  indicatorDotActive: {
+    backgroundColor: COLOR_MAROON,
+  },
+  indicatorDotHidden: {
+    backgroundColor: 'transparent',
+  },
+
+  /* ================= 3. FILTER BAR (SEMUA, KELAS & STATUS) ================= */
   filterBarContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: s(16),
-    paddingTop: s(14),
-    paddingBottom: s(12),
+    paddingTop: s(10),
+    paddingBottom: s(10),
     backgroundColor: COLOR_BG,
     gap: s(8),
+  },
+  allFilterPill: {
+    paddingVertical: s(9),
+    paddingHorizontal: s(16),
+    borderRadius: s(20),
+    backgroundColor: COLOR_WHITE,
+    borderWidth: 1,
+    borderColor: COLOR_BORDER,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  allFilterPillActive: {
+    backgroundColor: COLOR_MAROON,
+    borderColor: COLOR_MAROON,
+  },
+  allFilterPillText: {
+    fontSize: s(12),
+    fontWeight: '600',
+    color: COLOR_TEXT_MUTED,
+  },
+  allFilterPillTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
   },
   filterPill: {
     flex: 1,
@@ -806,10 +1191,10 @@ const styles = StyleSheet.create({
     backgroundColor: COLOR_WHITE,
     borderWidth: 1,
     borderColor: COLOR_BORDER,
-    borderRadius: s(18),
-    paddingVertical: s(8),
-    paddingHorizontal: s(8),
-    gap: s(5),
+    borderRadius: s(20),
+    paddingVertical: s(9),
+    paddingHorizontal: s(12),
+    gap: s(6),
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.05,
@@ -824,14 +1209,14 @@ const styles = StyleSheet.create({
     fontSize: s(12),
     fontWeight: '600',
     color: COLOR_TEXT_DARK,
-    maxWidth: s(68),
+    flexShrink: 1,
   },
   filterPillTextActive: {
     color: COLOR_MAROON,
     fontWeight: '700',
   },
 
-  /* ================= 3. LIST CONTAINER & CARDS ================= */
+  /* ================= 4. LIST CONTAINER & CARDS ================= */
   listContainer: {
     paddingHorizontal: s(16),
     paddingTop: s(4),
@@ -951,7 +1336,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
-  /* ================= 4. MODAL FILTER ================= */
+  /* ================= 5. MODAL FILTER ================= */
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.45)',
@@ -1008,5 +1393,121 @@ const styles = StyleSheet.create({
   optionTextActive: {
     color: COLOR_MAROON,
     fontWeight: '700',
+  },
+
+  /* ================= 6. MODAL DATE PICKER ================= */
+  datePickerModalCard: {
+    width: '100%',
+    maxWidth: s(350),
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(20),
+    padding: s(18),
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.18,
+    shadowRadius: 16,
+    elevation: 10,
+  },
+  modalTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(8),
+  },
+  modalMonthNavRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: s(8),
+    marginBottom: s(12),
+  },
+  modalNavBtn: {
+    padding: s(6),
+  },
+  modalMonthNavTitle: {
+    fontSize: s(15),
+    fontWeight: '700',
+    color: COLOR_MAROON,
+  },
+  modalWeekHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    marginBottom: s(8),
+  },
+  modalWeekHeaderDay: {
+    width: `${100 / 7}%`,
+    textAlign: 'center',
+    fontSize: s(12),
+    fontWeight: '600',
+    color: COLOR_TEXT_MUTED,
+  },
+  modalDaysGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginBottom: s(14),
+  },
+  modalDayCell: {
+    width: `${100 / 7}%`,
+    height: s(38),
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: s(10),
+    marginVertical: s(2),
+  },
+  modalDayCellSelected: {
+    backgroundColor: COLOR_MAROON,
+  },
+  modalDayCellOutside: {
+    opacity: 0.35,
+  },
+  modalDayCellText: {
+    fontSize: s(13),
+    fontWeight: '600',
+    color: COLOR_TEXT_DARK,
+  },
+  modalDayCellTextSelected: {
+    color: '#FFFFFF',
+  },
+  modalDayCellTextOutside: {
+    color: COLOR_TEXT_MUTED,
+  },
+  modalCellDot: {
+    width: s(4),
+    height: s(4),
+    borderRadius: s(2),
+    backgroundColor: COLOR_MAROON,
+    marginTop: s(2),
+  },
+  modalCellDotSelected: {
+    backgroundColor: '#FFFFFF',
+  },
+  modalFooterRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: s(10),
+    paddingTop: s(10),
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  modalTodayBtn: {
+    paddingVertical: s(8),
+    paddingHorizontal: s(14),
+    borderRadius: s(12),
+    backgroundColor: '#FDE8EC',
+  },
+  modalTodayBtnText: {
+    fontSize: s(13),
+    fontWeight: '600',
+    color: COLOR_MAROON,
+  },
+  modalCloseBtn: {
+    paddingVertical: s(8),
+    paddingHorizontal: s(14),
+    borderRadius: s(12),
+    backgroundColor: '#F1F5F9',
+  },
+  modalCloseBtnText: {
+    fontSize: s(13),
+    fontWeight: '600',
+    color: COLOR_TEXT_MUTED,
   },
 });
