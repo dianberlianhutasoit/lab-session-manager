@@ -14,6 +14,8 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { useSessionContext } from '@/context/session-context';
+import { useAuth } from '@/context/auth-context';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -38,60 +40,108 @@ interface NotificationItem {
   targetRoute?: string;
 }
 
-const INITIAL_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: 'notif-1',
-    title: 'Sesi praktikum dibuka',
-    message: 'Pendaftaran sesi Praktikum Basis Data kini sudah dibuka.',
-    time: '5 menit yang lalu',
-    category: 'sesi',
-    isRead: false,
-    targetRoute: '/praktikan/jadwal',
-  },
-  {
-    id: 'notif-2',
-    title: 'Jadwal diperbarui',
-    message: 'Jadwal Praktikum Struktur Data pada 30 Des 2024 telah diperbarui.',
-    time: '1 jam yang lalu',
-    category: 'jadwal',
-    isRead: false,
-    targetRoute: '/praktikan/jadwal',
-  },
-  {
-    id: 'notif-3',
-    title: 'Izin disetujui',
-    message: 'Pengajuan izin Anda untuk sesi 6 Jan 2025 telah disetujui.',
-    time: '3 jam yang lalu',
-    category: 'izin',
-    isRead: true,
-    targetRoute: '/praktikan/riwayat',
-  },
-  {
-    id: 'notif-4',
-    title: 'Tagihan denda baru',
-    message: 'Terdapat tagihan denda sebesar Rp50.000 untuk keterlambatan pengembalian alat.',
-    time: 'Kemarin, 14.20',
-    category: 'tagihan',
-    isRead: true,
-    targetRoute: '/praktikan/tagihan',
-  },
-  {
-    id: 'notif-5',
-    title: 'Pembayaran berhasil',
-    message: 'Pembayaran denda sebesar Rp50.000 telah berhasil dikonfirmasi.',
-    time: '28 Des 2024, 10.15',
-    category: 'pembayaran',
-    isRead: true,
-    targetRoute: '/praktikan/tagihan',
-  },
-];
+function formatTimeAgo(dateStr?: string) {
+  if (!dateStr) return 'Baru saja';
+  try {
+    const d = new Date(dateStr);
+    const now = new Date();
+    const diffMs = now.getTime() - d.getTime();
+    if (diffMs < 0) return 'Baru saja';
+    const diffMins = Math.floor(diffMs / (60 * 1000));
+    if (diffMins < 1) return 'Baru saja';
+    if (diffMins < 60) return `${diffMins} menit yang lalu`;
+    const diffHours = Math.floor(diffMins / 60);
+    if (diffHours < 24) return `${diffHours} jam yang lalu`;
+    const diffDays = Math.floor(diffHours / 24);
+    if (diffDays === 1) return 'Kemarin';
+    if (diffDays < 7) return `${diffDays} hari yang lalu`;
+    return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+  } catch {
+    return dateStr;
+  }
+}
 
 export default function PraktikanNotifikasiScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
+  const { sessions, schedules, leaveRequests, fines } = useSessionContext();
+  const { profile } = useAuth();
   const [filter, setFilter] = useState<FilterType>('semua');
-  const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+  const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => new Set());
   const [refreshing, setRefreshing] = useState(false);
+
+  // Buat notifikasi aktual dari data database
+  const notifications: NotificationItem[] = useMemo(() => {
+    const list: NotificationItem[] = [];
+
+    // 1. Sesi Praktikum yang sedang OPEN
+    sessions
+      .filter((s) => s.status === 'OPEN')
+      .forEach((s) => {
+        const sched = schedules.find((sc) => sc.id === s.scheduleId);
+        const notifId = `notif-sess-${s.id}`;
+        list.push({
+          id: notifId,
+          title: 'Sesi praktikum dibuka',
+          message: `Pendaftaran sesi ${sched?.title || 'Praktikum'} kini sudah dibuka.`,
+          time: s.openedAt ? formatTimeAgo(s.openedAt) : 'Sedang berlangsung',
+          category: 'sesi',
+          isRead: readNotifIds.has(notifId),
+          targetRoute: `/praktikan/${s.id}`,
+        });
+      });
+
+    // 2. Status Pengajuan Izin Praktikan
+    if (profile?.id) {
+      leaveRequests
+        .filter((l) => l.userId === profile.id)
+        .forEach((l) => {
+          const notifId = `notif-leave-${l.id}`;
+          const isApproved = l.status === 'APPROVED';
+          const isRejected = l.status === 'REJECTED';
+          list.push({
+            id: notifId,
+            title: isApproved
+              ? 'Izin disetujui'
+              : isRejected
+              ? 'Izin ditolak'
+              : 'Pengajuan izin terkirim',
+            message: isApproved
+              ? `Pengajuan izin Anda (${l.category}) telah disetujui.`
+              : isRejected
+              ? `Pengajuan izin Anda belum disetujui. ${l.reviewerNote || ''}`.trim()
+              : `Pengajuan izin Anda untuk sesi praktikum sedang ditinjau.`,
+            time: formatTimeAgo(l.reviewedAt || l.submittedAt),
+            category: 'izin',
+            isRead: readNotifIds.has(notifId),
+            targetRoute: '/praktikan/riwayat',
+          });
+        });
+    }
+
+    // 3. Tagihan Denda Praktikan
+    if (profile?.id) {
+      fines
+        .filter((f) => !f.userId || f.userId === profile.id)
+        .forEach((f) => {
+          const notifId = `notif-fine-${f.id}`;
+          const isPaid = f.status === 'LUNAS';
+          list.push({
+            id: notifId,
+            title: isPaid ? 'Pembayaran berhasil' : 'Tagihan denda baru',
+            message: isPaid
+              ? `Pembayaran denda sebesar Rp${f.amount.toLocaleString('id-ID')} telah berhasil dikonfirmasi.`
+              : `Terdapat tagihan denda sebesar Rp${f.amount.toLocaleString('id-ID')} untuk ${f.title}.`,
+            time: f.paymentDate || 'Belum dibayar',
+            category: isPaid ? 'pembayaran' : 'tagihan',
+            isRead: readNotifIds.has(notifId),
+            targetRoute: '/praktikan/tagihan',
+          });
+        });
+    }
+
+    return list;
+  }, [sessions, schedules, leaveRequests, fines, profile, readNotifIds]);
 
   // Hitung jumlah notifikasi belum dibaca
   const unreadCount = useMemo(() => {
@@ -119,9 +169,7 @@ export default function PraktikanNotifikasiScreen() {
   // Tandai satu notifikasi sebagai telah dibaca & navigasi opsional
   const handleNotificationPress = (item: NotificationItem) => {
     if (!item.isRead) {
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n))
-      );
+      setReadNotifIds((prev) => new Set([...prev, item.id]));
     }
 
     if (item.targetRoute) {
@@ -136,7 +184,7 @@ export default function PraktikanNotifikasiScreen() {
       return;
     }
 
-    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    setReadNotifIds(new Set(notifications.map((n) => n.id)));
   };
 
   // Helper render ikon dan background berdasarkan kategori notifikasi
