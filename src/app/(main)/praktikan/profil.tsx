@@ -43,9 +43,9 @@ export default function PraktikanProfilScreen() {
   const [showAboutModal, setShowAboutModal] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
-  const displayName = profile?.name || 'Citra Lestari';
-  const displayNim = profile?.nim ? `NIM ${profile.nim}` : 'NIM 2210110234';
-  const displayEmail = profile?.email || 'citra.lestari@campus.ac.id';
+  const displayName = profile?.name || 'Mahasiswa';
+  const displayNim = profile?.nim ? `NIM ${profile.nim}` : 'NIM -';
+  const displayEmail = profile?.email || '-';
   const displayRole =
     profile?.role === 'asisten' ? 'Asisten Praktikum' : 'Praktikan';
 
