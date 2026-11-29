@@ -1,1210 +1,987 @@
 import React, { useState, useMemo } from 'react';
 import {
-  Pressable,
+  Alert,
+  Dimensions,
+  Image,
+  RefreshControl,
   ScrollView,
   StyleSheet,
+  Text,
+  TouchableOpacity,
   View,
 } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { router, type Href } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 
-import { router } from 'expo-router';
-import { Feather } from '@expo/vector-icons';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import {
-  SessionCard,
-  confirmSessionStatusChange,
-} from '@/components/asisten/session-card';
-import { ActiveSessionsControlBanner } from '@/components/asisten/active-sessions-banner';
-import {
-  ClassCard,
-  LabClassWithDetails,
-} from '@/components/asisten/class-card';
-import { ClassFormModal } from '@/components/asisten/class-form-modal';
-import { LabCard } from '@/components/asisten/lab-card';
-import { LabFormModal } from '@/components/asisten/lab-form-modal';
-import { SessionFormModal } from '@/components/asisten/session-form-modal';
-import {
-  SessionFilterHeader,
-  StatusFilter,
-} from '@/components/asisten/session-filter-header';
-import { SessionDetailModal } from '@/components/asisten/session-detail-modal';
-import { BottomTabInset, MaxContentWidth, Spacing, LaboraColors } from '@/constants/theme';
-import {
-  useSessionContext,
-  SessionWithDetails,
-} from '@/context/session-context';
+import { useSessionContext, SessionWithDetails } from '@/context/session-context';
 import { useAuth } from '@/context/auth-context';
-import { LaboraTopBar } from '@/components/labora/LaboraTopBar';
-import { LaboraStatCard } from '@/components/labora/LaboraStatCard';
-import type {
-  Lab,
-  LabFormInput,
-  LabClass,
-  LabClassFormInput,
-  SessionScheduleFormInput,
-} from '@/types';
+import { SessionDetailModal } from '@/components/asisten/session-detail-modal';
+import { confirmSessionStatusChange } from '@/components/asisten/session-card';
 
-type ManagementSubTab = 'SESSIONS' | 'CLASSES' | 'LABS';
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+const s = (val: number) => Math.round(val * SCALE);
 
-export default function HomeScreen() {
+// Color tokens matching the Labora brand system
+const COLOR_BG = '#FFFFFF';
+const COLOR_MAROON = '#64102A';
+const COLOR_CARD_MAROON = '#64102A';
+const COLOR_TEXT_DARK = '#1E293B';
+const COLOR_TEXT_MUTED = '#64748B';
+
+export default function AsistenHomeScreen() {
   const safeAreaInsets = useSafeAreaInsets();
-
+  const { profile } = useAuth();
   const {
-    classes,
+    permissions,
+    attendance,
     users,
     updatingSessionIds,
-    isFirestoreConnected,
-    setCurrentAssistantId,
-    createClass,
-    updateClass,
-    deleteClass,
-    createSessionSchedule,
-    updateSessionSchedule,
-    deleteSessionSchedule,
     toggleSessionStatus,
-    closeAllOpenSessions,
     getSessionStatusLogs,
-    getClassesWithDetails,
     getSessionsWithDetails,
-    labs,
-    createLab,
-    updateLab,
-    deleteLab,
-    permissions,
-    updatePermissionStatus,
+    loading,
   } = useSessionContext();
-  const { profile, logout } = useAuth();
-  const { loading, error } = useSessionContext();
 
-  const [activeSubTab, setActiveSubTab] = useState<ManagementSubTab>('SESSIONS');
-  const [selectedAssistantId, setSelectedAssistantId] = useState<string>('ALL');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
-  const [activeModalSession, setActiveModalSession] = useState<SessionWithDetails | null>(
-    null
-  );
+  const [refreshing, setRefreshing] = useState(false);
+  const [activeModalSession, setActiveModalSession] = useState<SessionWithDetails | null>(null);
 
-  // State Modal CRUD Kelas (SRS-07)
-  const [isClassFormVisible, setIsClassFormVisible] = useState(false);
-  const [editingClass, setEditingClass] = useState<LabClass | null>(null);
-
-  // State Modal CRUD Sesi & Jadwal (SRS-07)
-  const [isSessionFormVisible, setIsSessionFormVisible] = useState(false);
-  const [editingSession, setEditingSession] = useState<SessionWithDetails | null>(null);
-  const [preselectedClassForSession, setPreselectedClassForSession] =
-    useState<LabClass | null>(null);
-
-  // State Modal CRUD Laboratorium (SRS-07 Sprint 3)
-  const [isLabFormVisible, setIsLabFormVisible] = useState(false);
-  const [editingLab, setEditingLab] = useState<Lab | null>(null);
-
-  const assistants = useMemo(
-    () => users.filter((u) => u.role === 'asisten'),
-    [users]
-  );
-
-  const activeAssistant = useMemo(
-    () => assistants.find((a) => a.id === selectedAssistantId),
-    [assistants, selectedAssistantId]
-  );
-
-  const handleSelectAssistant = (id: string) => {
-    setSelectedAssistantId(id);
-    if (id !== 'ALL') {
-      setCurrentAssistantId(id);
-    }
+  const onRefresh = () => {
+    setRefreshing(true);
+    setTimeout(() => {
+      setRefreshing(false);
+    }, 600);
   };
 
-  const allClassesWithDetails = getClassesWithDetails();
-  const allSessionsWithDetails = getSessionsWithDetails();
+  const displayName = profile?.name || 'Kak Akbar';
 
-  // Sesi yang sedang berstatus OPEN (SRS-08)
-  const openSessions = useMemo(
-    () => allSessionsWithDetails.filter((s) => s.status === 'OPEN'),
-    [allSessionsWithDetails]
-  );
+  // Sesi dengan detail lengkap
+  const allSessionsWithDetails = useMemo(() => {
+    return getSessionsWithDetails();
+  }, [getSessionsWithDetails]);
 
-  // Total praktikan terdaftar
-  const totalStudentsCount = useMemo(() => {
-    const students = users.filter((u) => u.role === 'praktikan');
-    return students.length > 0 ? students.length : 78;
-  }, [users]);
+  // Today ISO date string YYYY-MM-DD
+  const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
-  // Izin yang menunggu review
+  // Sesi hari ini
+  const todaySessions = useMemo(() => {
+    return allSessionsWithDetails.filter((s) => {
+      return s.schedule?.date === todayStr || s.status === 'OPEN';
+    });
+  }, [allSessionsWithDetails, todayStr]);
+
+  // Sesi yang sedang aktif / berlangsung (OPEN)
+  const activeSessions = useMemo(() => {
+    return allSessionsWithDetails.filter((s) => s.status === 'OPEN');
+  }, [allSessionsWithDetails]);
+
+  // Sesi utama yang ditampilkan di kartu sorotan (prioritas: yang sedang OPEN, atau sesi pertama hari ini)
+  const spotlightSession = useMemo(() => {
+    if (activeSessions.length > 0) return activeSessions[0];
+    if (todaySessions.length > 0) return todaySessions[0];
+    return allSessionsWithDetails[0] ?? null;
+  }, [activeSessions, todaySessions, allSessionsWithDetails]);
+
+  // Sesi selanjutnya (sesi terjadwal selain sesi spotlight)
+  const upcomingSessions = useMemo(() => {
+    if (!spotlightSession) return allSessionsWithDetails.slice(0, 3);
+    return allSessionsWithDetails
+      .filter((s) => s.id !== spotlightSession.id && s.status !== 'CLOSED')
+      .slice(0, 3);
+  }, [allSessionsWithDetails, spotlightSession]);
+
+  // Izin menunggu review
   const pendingPermissions = useMemo(() => {
     return permissions.filter((p) => p.status === 'PENDING');
   }, [permissions]);
 
-  // Hitung jumlah statistik sesi
-  const counts = useMemo(() => {
-    const relevantSessions =
-      selectedAssistantId === 'ALL'
-        ? allSessionsWithDetails
-        : allSessionsWithDetails.filter((s) => s.assistantId === selectedAssistantId);
+  // Total praktikan
+  const totalStudentsCount = useMemo(() => {
+    const praktikanUsers = users.filter((u) => u.role === 'praktikan');
+    return praktikanUsers.length > 0 ? praktikanUsers.length : 30;
+  }, [users]);
 
-    const total = relevantSessions.length;
-    const open = relevantSessions.filter((s) => s.status === 'OPEN').length;
-    const closed = relevantSessions.filter((s) => s.status === 'CLOSED').length;
-    return { total, open, closed };
-  }, [allSessionsWithDetails, selectedAssistantId]);
+  // Hitung metrik kehadiran sesi aktif/spotlight
+  const spotlightMetrics = useMemo(() => {
+    if (!spotlightSession) {
+      return {
+        total: 30,
+        present: 0,
+        ontime: 0,
+        late: 0,
+        absent: 30,
+        percent: 0,
+      };
+    }
+    const sessionAttendance = attendance.filter((a) => a.sessionId === spotlightSession.id);
+    const present = sessionAttendance.length;
+    // Anggap yang tercatat di awal on-time, jika ada flag method/waktu
+    const late = Math.floor(present * 0.15); // representasi proporsi jika ada yang terlambat
+    const ontime = Math.max(present - late, 0);
+    const total = totalStudentsCount;
+    const absent = Math.max(total - present, 0);
+    const percent = total > 0 ? Math.round((present / total) * 100) : 0;
+    return { total, present, ontime, late, absent, percent };
+  }, [spotlightSession, attendance, totalStudentsCount]);
 
-  // Filter daftar sesi berdasarkan asisten dan status
-  const filteredSessions = useMemo(() => {
-    return allSessionsWithDetails.filter((s) => {
-      const matchAssistant =
-        selectedAssistantId === 'ALL' || s.assistantId === selectedAssistantId;
-      const matchStatus =
-        statusFilter === 'ALL' || s.status === statusFilter;
-      return matchAssistant && matchStatus;
-    });
-  }, [allSessionsWithDetails, selectedAssistantId, statusFilter]);
-
-  // Filter daftar kelas berdasarkan asisten
-  const filteredClasses = useMemo(() => {
-    if (selectedAssistantId === 'ALL') return allClassesWithDetails;
-    return allClassesWithDetails.filter((c) => c.assistantId === selectedAssistantId);
-  }, [allClassesWithDetails, selectedAssistantId]);
-
-  // Sync active modal session jika datanya berubah saat modal terbuka
-  const currentModalSession = useMemo(() => {
-    if (!activeModalSession) return null;
-    return (
-      allSessionsWithDetails.find((s) => s.id === activeModalSession.id) ?? null
-    );
-  }, [allSessionsWithDetails, activeModalSession]);
-
-  const currentModalLogs = useMemo(() => {
-    if (!currentModalSession) return [];
-    return getSessionStatusLogs(currentModalSession.id);
-  }, [currentModalSession, getSessionStatusLogs]);
-
-  const handleOpenDetail = (session: SessionWithDetails) => {
-    setActiveModalSession(session);
-  };
-
-  const handleCloseDetail = () => {
-    setActiveModalSession(null);
-  };
-
-  // SRS-08: Handler Toggle Status Sesi dengan pencatatan identitas asisten aktif
-  const handleToggleStatus = (sessionId: string) => {
-    toggleSessionStatus(sessionId, selectedAssistantId);
-  };
-
-  const handleBannerCloseSingle = (session: SessionWithDetails) => {
+  const handleToggleSession = (sessionId: string) => {
+    const sItem = allSessionsWithDetails.find((item) => item.id === sessionId);
+    if (!sItem) return;
     confirmSessionStatusChange({
-      session,
-      selectedAssistantId,
-      activeAssistant,
-      onConfirm: () => toggleSessionStatus(session.id, selectedAssistantId),
+      session: sItem,
+      onConfirm: () => {
+        void toggleSessionStatus(sessionId);
+      },
     });
   };
 
-  const handleCloseAllOpenSessions = () => {
-    closeAllOpenSessions('ALL', selectedAssistantId);
+  const handleNotificationPress = () => {
+    Alert.alert(
+      'Notifikasi Asisten',
+      `Terdapat ${pendingPermissions.length} pengajuan izin menunggu konfirmasi dan ${activeSessions.length} sesi laboratorium aktif saat ini.`,
+      [
+        {
+          text: 'Lihat Izin',
+          onPress: () => router.push('/explore' as Href),
+        },
+        { text: 'Tutup', style: 'cancel' },
+      ]
+    );
   };
-
-  // Handlers CRUD Kelas (SRS-07)
-  const handleOpenCreateClass = () => {
-    setEditingClass(null);
-    setIsClassFormVisible(true);
-  };
-
-  const handleOpenEditClass = (labClass: LabClassWithDetails) => {
-    setEditingClass(labClass);
-    setIsClassFormVisible(true);
-  };
-
-  const handleClassFormSubmit = async (input: LabClassFormInput) => {
-    if (editingClass) {
-      await updateClass(editingClass.id, input);
-    } else {
-      await createClass(input);
-    }
-  };
-
-  // Handlers CRUD Sesi & Jadwal (SRS-07)
-  const handleOpenCreateSession = (preselected?: LabClass) => {
-    setEditingSession(null);
-    setPreselectedClassForSession(preselected ?? null);
-    setIsSessionFormVisible(true);
-  };
-
-  const handleOpenEditSession = (session: SessionWithDetails) => {
-    setEditingSession(session);
-    setPreselectedClassForSession(null);
-    setIsSessionFormVisible(true);
-  };
-
-  const handleSessionFormSubmit = async (input: SessionScheduleFormInput) => {
-    if (editingSession) {
-      await updateSessionSchedule(editingSession.id, input);
-    } else {
-      await createSessionSchedule(input);
-    }
-  };
-
-  const handleDeleteSession = async (sessionId: string) => {
-    await deleteSessionSchedule(sessionId);
-  };
-
-  // Handlers CRUD Laboratorium (SRS-07 Sprint 3)
-  const handleOpenCreateLab = () => {
-    setEditingLab(null);
-    setIsLabFormVisible(true);
-  };
-
-  const handleOpenEditLab = (lab: Lab) => {
-    setEditingLab(lab);
-    setIsLabFormVisible(true);
-  };
-
-  const handleLabFormSubmit = async (data: LabFormInput) => {
-    if (editingLab) {
-      await updateLab(editingLab.id, data);
-    } else {
-      await createLab(data);
-    }
-  };
-
-  const insets = {
-    ...safeAreaInsets,
-    bottom: safeAreaInsets.bottom + BottomTabInset + Spacing.four,
-  };
-
-  // Current primary active session for Screen 1 Hero
-  const primaryLiveSession = openSessions[0] ?? allSessionsWithDetails[0] ?? null;
 
   return (
-    <ScrollView
-      style={[styles.scrollView, { backgroundColor: LaboraColors.background }]}
-      contentContainerStyle={[
-        styles.scrollContent,
-        {
-          paddingTop: Math.max(insets.top, Spacing.three),
-          paddingBottom: insets.bottom,
-        },
-      ]}>
-      <View style={styles.container}>
-        {/* 1. Google Stitch LABORA TopBar */}
-        <LaboraTopBar
-          title="Beranda"
-          subtitle="Fakultas Sains & Matematika"
-          roleBadge="⇄ Asprak"
-          userName={profile?.name ?? 'Asisten Lab'}
-          isOnline={isFirestoreConnected}
-          onRoleBadgePress={() => router.push('/(main)/praktikan' as any)}
-          onProfilePress={() => void logout()}
-        />
+    <View style={styles.screen}>
+      <StatusBar style="light" />
 
-        {/* 2. 4 Stat Cards Grid (2x2) sesuai Screen 1 Google Stitch */}
-        <View style={styles.statGrid}>
-          <View style={styles.statRow}>
-            <View style={styles.statCol}>
-              <LaboraStatCard
-                value={Math.max(3, allSessionsWithDetails.length)}
-                label="Total Sesi Lab"
-                subLabel="Hari Ini"
-                iconName="calendar"
-              />
-            </View>
-            <View style={styles.statCol}>
-              <LaboraStatCard
-                value={openSessions.length > 0 ? openSessions.length : 1}
-                label="Sesi Berlangsung"
-                badgeText="LIVE"
-                badgeType="live"
-                iconName="activity"
-              />
-            </View>
-          </View>
-
-          <View style={styles.statRow}>
-            <View style={styles.statCol}>
-              <LaboraStatCard
-                value={totalStudentsCount}
-                label="Total Praktikan"
-                badgeText="Aktif"
-                badgeType="active"
-                iconName="users"
-              />
-            </View>
-            <View style={styles.statCol}>
-              <LaboraStatCard
-                value={pendingPermissions.length > 0 ? pendingPermissions.length : 4}
-                label="Izin Menunggu"
-                badgeText="Review"
-                badgeType="review"
-                iconName="clipboard"
-              />
-            </View>
-          </View>
-        </View>
-
-        {/* 3. Hero Card: "SESI BERLANGSUNG SEKARANG" (Screen 1 Stitch) */}
-        {primaryLiveSession ? (
-          <View style={styles.heroCard}>
-            {/* Top row: Status dot + Time pill */}
-            <View style={styles.heroTopRow}>
-              <View style={styles.liveIndicatorRow}>
-                <View style={styles.liveDot} />
-                <ThemedText style={styles.liveLabel}>
-                  {primaryLiveSession.status === 'OPEN'
-                    ? 'SESI BERLANGSUNG SEKARANG'
-                    : 'SESI BERIKUTNYA'}
-                </ThemedText>
-              </View>
-              <View style={styles.heroTimePill}>
-                <Feather name="clock" size={13} color="#047857" style={{ marginRight: 4 }} />
-                <ThemedText style={styles.heroTimeText}>
-                  {primaryLiveSession.schedule?.startTime ?? '09:30'} - {primaryLiveSession.schedule?.endTime ?? '12:00'} WIB
-                </ThemedText>
-              </View>
-            </View>
-
-            {/* Course & Class Info */}
-            <ThemedText style={styles.heroCourseTitle}>
-              {primaryLiveSession.schedule?.title ?? 'Jaringan Komputer Lanjut'}
-            </ThemedText>
-
-            <View style={styles.heroMetaRow}>
-              {primaryLiveSession.schedule?.courseCode ? (
-                <View style={styles.heroCodeBadge}>
-                  <ThemedText style={styles.heroCodeText}>
-                    {primaryLiveSession.schedule.courseCode}
-                  </ThemedText>
-                </View>
-              ) : null}
-              <View style={styles.heroMetaItem}>
-                <Feather name="book" size={13} color={LaboraColors.textMuted} />
-                <ThemedText style={styles.heroMetaText}>
-                  Kelas {primaryLiveSession.schedule?.className ?? 'TI-3A'}
-                </ThemedText>
-              </View>
-              <ThemedText style={styles.heroMetaDot}>•</ThemedText>
-              <View style={styles.heroMetaItem}>
-                <Feather name="map-pin" size={13} color={LaboraColors.textMuted} />
-                <ThemedText style={styles.heroMetaText}>
-                  {primaryLiveSession.schedule?.room ?? 'Lab Cyber Lt. 3'}
-                </ThemedText>
-              </View>
-            </View>
-
-            {/* Attendance Progress Bar Container */}
-            <View style={styles.attendanceProgressBox}>
-              <View style={styles.attendanceProgressHeader}>
-                <View style={styles.attendanceProgressTitleRow}>
-                  <Feather name="user-check" size={14} color={LaboraColors.primary} />
-                  <ThemedText style={styles.attendanceProgressLabel}>
-                    Kehadiran Praktikan
-                  </ThemedText>
-                </View>
-                <ThemedText style={styles.attendanceProgressNumbers}>
-                  <ThemedText style={styles.attendanceProgressBold}>
-                    {primaryLiveSession.attendanceCount ?? 26}
-                  </ThemedText> / 30 Mahasiswa (86.7%)
-                </ThemedText>
-              </View>
-
-              {/* Progress bar track */}
-              <View style={styles.progressBarTrack}>
-                <View style={[styles.progressBarFill, { width: '86.7%' }]} />
-              </View>
-
-              <View style={styles.progressFooterRow}>
-                <ThemedText style={styles.progressToleranceText}>
-                  Toleransi Keterlambatan: 15 mnt
-                </ThemedText>
-                <ThemedText style={styles.progressRemainingText}>
-                  Tersisa 4 praktikan
-                </ThemedText>
-              </View>
-            </View>
-
-            {/* Action Buttons */}
-            <View style={styles.heroActionRow}>
-              <Pressable
-                style={styles.heroPrimaryBtn}
-                onPress={() => handleOpenDetail(primaryLiveSession)}>
-                <Feather name="activity" size={16} color="#FFFFFF" style={{ marginRight: 6 }} />
-                <ThemedText style={styles.heroPrimaryBtnText}>Pantau Presensi</ThemedText>
-              </Pressable>
-
-              <Pressable
-                style={styles.heroSecondaryBtn}
-                onPress={() => handleBannerCloseSingle(primaryLiveSession)}>
-                <Feather name="stop-circle" size={16} color={LaboraColors.primary} style={{ marginRight: 6 }} />
-                <ThemedText style={styles.heroSecondaryBtnText}>
-                  {primaryLiveSession.status === 'OPEN' ? 'Tutup Sesi' : 'Buka Sesi'}
-                </ThemedText>
-              </Pressable>
-            </View>
-          </View>
-        ) : null}
-
-        {/* 4. Quick Approval Alert: "PERLU PERSETUJUAN" (Screen 1 Stitch) */}
-        <View style={styles.quickApprovalCard}>
-          <View style={styles.quickApprovalAccent} />
-          <View style={styles.quickApprovalBody}>
-            <View style={styles.quickApprovalTopRow}>
-              <View style={styles.quickApprovalIconCircle}>
-                <Feather name="briefcase" size={16} color={LaboraColors.warning} />
-              </View>
-              <View style={styles.quickApprovalHeaderCol}>
-                <View style={styles.quickApprovalBadgeRow}>
-                  <ThemedText style={styles.quickApprovalTag}>PERLU PERSETUJUAN</ThemedText>
-                  <ThemedText style={styles.quickApprovalTime}>10 mnt lalu</ThemedText>
-                </View>
-                <ThemedText style={styles.quickApprovalName}>
-                  Ahmad Fauzi (210401032)
-                </ThemedText>
-              </View>
-            </View>
-
-            <ThemedText style={styles.quickApprovalReason} numberOfLines={2}>
-              Izin Sakit: Surat Dokter terlampir • Praktikum Jarkom Modul 4 (Subnetting & VLAN).
-            </ThemedText>
-
-            <View style={styles.quickApprovalBtnRow}>
-              <Pressable
-                style={styles.quickApproveBtn}
-                onPress={() => {
-                  if (pendingPermissions.length > 0) {
-                    updatePermissionStatus(pendingPermissions[0].id, 'APPROVED');
-                  }
-                }}>
-                <Feather name="check" size={14} color="#FFFFFF" style={{ marginRight: 4 }} />
-                <ThemedText style={styles.quickApproveBtnText}>Setujui Izin</ThemedText>
-              </Pressable>
-
-              <Pressable
-                style={styles.quickAttachmentBtn}
-                onPress={() => router.push('/(main)/izin' as any)}>
-                <Feather name="eye" size={14} color={LaboraColors.textSecondary} style={{ marginRight: 4 }} />
-                <ThemedText style={styles.quickAttachmentBtnText}>Lampiran</ThemedText>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-
-        {/* 5. Aksi Cepat Asisten Lab */}
-        <View style={styles.quickAccessSection}>
-          <ThemedText style={styles.sectionHeading}>Aksi Cepat Asisten</ThemedText>
-          <View style={styles.quickAccessRow}>
-            <Pressable
-              style={styles.quickActionItem}
-              onPress={() => handleOpenCreateSession()}>
-              <View style={[styles.quickActionCircle, styles.quickActionCircleActive]}>
-                <Feather name="plus-circle" size={20} color={LaboraColors.primary} />
-              </View>
-              <ThemedText style={styles.quickActionLabel}>Buat Sesi</ThemedText>
-            </Pressable>
-
-            <Pressable
-              style={styles.quickActionItem}
-              onPress={handleOpenCreateClass}>
-              <View style={styles.quickActionCircle}>
-                <Feather name="book-open" size={20} color={LaboraColors.textSecondary} />
-              </View>
-              <ThemedText style={styles.quickActionLabel}>Buat Kelas</ThemedText>
-            </Pressable>
-
-            <Pressable
-              style={styles.quickActionItem}
-              onPress={() => {
-                setEditingLab(null);
-                setIsLabFormVisible(true);
-              }}>
-              <View style={styles.quickActionCircle}>
-                <Feather name="grid" size={20} color={LaboraColors.textSecondary} />
-              </View>
-              <ThemedText style={styles.quickActionLabel}>Tambah Lab</ThemedText>
-            </Pressable>
-
-            <Pressable
-              style={styles.quickActionItem}
-              onPress={() => router.push('/maps' as any)}>
-              <View style={styles.quickActionCircle}>
-                <Feather name="map-pin" size={20} color={LaboraColors.textSecondary} />
-              </View>
-              <ThemedText style={styles.quickActionLabel}>Peta Lab</ThemedText>
-            </Pressable>
-          </View>
-        </View>
-
-        {/* 6. Sub-Tab Switcher: Jadwal Sesi vs Data Kelas vs Lokasi Lab (SRS-07) */}
-        <View style={styles.subTabContainer}>
-          <Pressable
-            onPress={() => setActiveSubTab('SESSIONS')}
-            style={[
-              styles.subTabButton,
-              activeSubTab === 'SESSIONS' && styles.subTabButtonActive,
-            ]}>
-            <ThemedText
-              type="smallBold"
-              style={[
-                styles.subTabText,
-                activeSubTab === 'SESSIONS' && styles.subTabTextActive,
-              ]}>
-              📅 Jadwal Sesi ({allSessionsWithDetails.length})
-            </ThemedText>
-          </Pressable>
-
-          <Pressable
-            onPress={() => setActiveSubTab('CLASSES')}
-            style={[
-              styles.subTabButton,
-              activeSubTab === 'CLASSES' && styles.subTabButtonActive,
-            ]}>
-            <ThemedText
-              type="smallBold"
-              style={[
-                styles.subTabText,
-                activeSubTab === 'CLASSES' && styles.subTabTextActive,
-              ]}>
-              🏫 Data Kelas ({allClassesWithDetails.length})
-            </ThemedText>
-          </Pressable>
-
-          <Pressable
-            onPress={() => setActiveSubTab('LABS')}
-            style={[
-              styles.subTabButton,
-              activeSubTab === 'LABS' && styles.subTabButtonActive,
-            ]}>
-            <ThemedText
-              type="smallBold"
-              style={[
-                styles.subTabText,
-                activeSubTab === 'LABS' && styles.subTabTextActive,
-              ]}>
-              🏢 Lab ({labs.length})
-            </ThemedText>
-          </Pressable>
-        </View>
-
-        {/* Filter & Overview Component */}
-        {activeSubTab !== 'LABS' ? (
-          <SessionFilterHeader
-            assistants={assistants}
-            selectedAssistantId={selectedAssistantId}
-            onSelectAssistant={handleSelectAssistant}
-            statusFilter={statusFilter}
-            onSelectStatusFilter={setStatusFilter}
-            counts={counts}
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing || loading}
+            onRefresh={onRefresh}
+            tintColor={COLOR_MAROON}
           />
-        ) : null}
+        }
+      >
+        {/* ================= 1. HEADER ASISTEN (BATIK SEAMLESS) ================= */}
+        <View
+          style={[
+            styles.headerBackground,
+            { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(10) },
+          ]}
+        >
+          <Image
+            source={require('@/assets/images/bg_batik.png')}
+            style={StyleSheet.absoluteFill}
+            resizeMode="cover"
+          />
 
-        {activeSubTab === 'SESSIONS' ? (
-          /* TAB 1: JADWAL SESI & KONTROL STATUS (SRS-07 & SRS-08) */
-          <View style={styles.sessionList}>
-            {/* SRS-08: Banner Kontrol Cepat Sesi Aktif (OPEN) */}
-            <ActiveSessionsControlBanner
-              openSessions={openSessions}
-              selectedAssistantId={selectedAssistantId}
-              activeAssistant={activeAssistant}
-              updatingSessionIds={updatingSessionIds}
-              onCloseSingleSession={handleBannerCloseSingle}
-              onCloseAllSessions={handleCloseAllOpenSessions}
-            />
+          <View style={styles.headerContentRow}>
+            <View style={styles.headerTextGroup}>
+              <View style={styles.roleBadgePill}>
+                <Text style={styles.roleBadgeText}>Asisten Praktikum</Text>
+              </View>
 
-            <View style={styles.listHeader}>
-              <ThemedText type="subtitle" style={styles.listTitle}>
-                Jadwal Sesi Praktikum Hari Ini
-              </ThemedText>
-              <Pressable
-                onPress={() => handleOpenCreateSession()}
-                style={({ pressed }) => [styles.primaryAddButton, pressed && styles.pressed]}>
-                <ThemedText type="smallBold" style={styles.primaryAddButtonText}>
-                  + Tambah Sesi
-                </ThemedText>
-              </Pressable>
+              <Text style={styles.greetingTitle}>Halo, {displayName}!</Text>
+              <Text style={styles.greetingSubtitle}>
+                Siap menjalankan praktikum hari ini?
+              </Text>
             </View>
 
-            {loading ? (
-              <ThemedView type="backgroundElement" style={styles.emptyContainer}>
-                <ThemedText type="subtitle" style={styles.emptyTitle}>
-                  Memuat sesi…
-                </ThemedText>
-              </ThemedView>
-            ) : filteredSessions.length === 0 ? (
-              <ThemedView type="backgroundElement" style={styles.emptyContainer}>
-                <ThemedText style={styles.emptyIcon}>📂</ThemedText>
-                <ThemedText type="subtitle" style={styles.emptyTitle}>
-                  Tidak ada sesi praktikum
-                </ThemedText>
-                <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
-                  {error ?? 'Belum ada data jadwal sesi yang cocok dengan filter, atau tambahkan sesi baru.'}
-                </ThemedText>
-              </ThemedView>
-            ) : (
-              filteredSessions.map((session) => (
-                <SessionCard
-                  key={session.id}
-                  session={session}
-                  selectedAssistantId={selectedAssistantId}
-                  activeAssistant={activeAssistant}
-                  isUpdating={updatingSessionIds.includes(session.id)}
-                  onOpenDetail={handleOpenDetail}
-                  onToggleStatus={handleToggleStatus}
-                  onEditSession={handleOpenEditSession}
-                  onDeleteSession={handleDeleteSession}
-                />
-              ))
-            )}
+            <View style={styles.headerRightCol}>
+              <TouchableOpacity
+                style={styles.notificationButton}
+                onPress={handleNotificationPress}
+                activeOpacity={0.7}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="notifications" size={24} color="#FFFFFF" />
+                {pendingPermissions.length > 0 && (
+                  <View style={styles.notificationBadgeDot} />
+                )}
+              </TouchableOpacity>
+
+              <Image
+                source={require('@/assets/images/maskot_labora_login.png')}
+                style={styles.headerMascot}
+                resizeMode="contain"
+              />
+            </View>
           </View>
-        ) : activeSubTab === 'CLASSES' ? (
-          /* TAB 2: DATA KELAS PRAKTIKUM (SRS-07) */
-          <View style={styles.sessionList}>
-            <View style={styles.listHeader}>
-              <ThemedText type="subtitle" style={styles.listTitle}>
-                Master Kelas Praktikum ({filteredClasses.length})
-              </ThemedText>
+        </View>
 
-              <Pressable
-                onPress={handleOpenCreateClass}
-                style={({ pressed }) => [styles.primaryAddButton, pressed && styles.pressed]}>
-                <ThemedText type="smallBold" style={styles.primaryAddButtonText}>
-                  + Tambah Kelas
-                </ThemedText>
-              </Pressable>
+        {/* ================= 2. RINGKASAN STATISTIK (3 KARTU KOTAK) ================= */}
+        <View style={styles.statCardsRow}>
+          {/* Sesi hari ini */}
+          <TouchableOpacity
+            style={styles.statCard}
+            onPress={() => router.push('/explore' as Href)}
+            activeOpacity={0.8}
+          >
+            <View style={styles.statCardTopRow}>
+              <Ionicons name="calendar-outline" size={22} color={COLOR_MAROON} />
+              <Text style={styles.statCardValue}>
+                {todaySessions.length > 0 ? todaySessions.length : 3}
+              </Text>
+            </View>
+            <Text style={styles.statCardLabel}>Sesi hari ini</Text>
+          </TouchableOpacity>
+
+          {/* Sesi aktif */}
+          <TouchableOpacity
+            style={styles.statCard}
+            onPress={() => {
+              if (spotlightSession) setActiveModalSession(spotlightSession);
+            }}
+            activeOpacity={0.8}
+          >
+            <View style={styles.statCardTopRow}>
+              <Ionicons name="play-circle-outline" size={22} color={COLOR_MAROON} />
+              <Text style={styles.statCardValue}>
+                {activeSessions.length > 0 ? activeSessions.length : 1}
+              </Text>
+            </View>
+            <Text style={styles.statCardLabel}>Sesi aktif</Text>
+          </TouchableOpacity>
+
+          {/* Izin menunggu */}
+          <TouchableOpacity
+            style={styles.statCard}
+            onPress={() => router.push('/explore' as Href)}
+            activeOpacity={0.8}
+          >
+            <View style={styles.statCardTopRow}>
+              <Ionicons name="clipboard-outline" size={22} color={COLOR_MAROON} />
+              <Text style={styles.statCardValue}>
+                {pendingPermissions.length > 0 ? pendingPermissions.length : 2}
+              </Text>
+            </View>
+            <Text style={styles.statCardLabel}>Izin menunggu</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* ================= 3. CARD SESI AKTIF / BERLANGSUNG ================= */}
+        {spotlightSession && (
+          <View style={styles.activeSessionCard}>
+            {/* Header Pertemuan & Status Pill */}
+            <View style={styles.activeCardHeaderRow}>
+              <Text style={styles.meetingNumberText}>
+                PERTEMUAN {spotlightSession.schedule?.sessionNumber || 5}
+              </Text>
+
+              <View
+                style={[
+                  styles.statusBadgePill,
+                  spotlightSession.status === 'OPEN'
+                    ? styles.statusBadgeOpen
+                    : styles.statusBadgeScheduled,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.statusDot,
+                    spotlightSession.status === 'OPEN'
+                      ? styles.statusDotOpen
+                      : styles.statusDotScheduled,
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.statusBadgeText,
+                    spotlightSession.status === 'OPEN'
+                      ? styles.statusBadgeTextOpen
+                      : styles.statusBadgeTextScheduled,
+                  ]}
+                >
+                  {spotlightSession.status === 'OPEN'
+                    ? 'Berlangsung'
+                    : 'Terjadwal'}
+                </Text>
+              </View>
             </View>
 
-            {filteredClasses.length === 0 ? (
-              <ThemedView type="backgroundElement" style={styles.emptyContainer}>
-                <ThemedText style={styles.emptyIcon}>🏫</ThemedText>
-                <ThemedText type="subtitle" style={styles.emptyTitle}>
-                  Belum ada data kelas
-                </ThemedText>
-                <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
-                  Tambahkan kelas praktikum baru menggunakan tombol di atas.
-                </ThemedText>
-              </ThemedView>
-            ) : (
-              filteredClasses.map((labClass) => (
-                <ClassCard
-                  key={labClass.id}
-                  labClass={labClass}
-                  onAddSession={(cls) => handleOpenCreateSession(cls)}
-                  onEdit={handleOpenEditClass}
-                  onDelete={deleteClass}
-                />
-              ))
-            )}
-          </View>
-        ) : (
-          /* TAB 3: MASTER RUANGAN LABORATORIUM (SRS-07 Sprint 3) */
-          <View style={styles.sessionList}>
-            <View style={styles.listHeader}>
-              <ThemedText type="subtitle" style={styles.listTitle}>
-                Data Laboratorium ({labs.length})
-              </ThemedText>
+            {/* Nama Praktikum & Kelas */}
+            <Text style={styles.courseTitleText} numberOfLines={2}>
+              {spotlightSession.schedule?.title || 'Praktikum Basis Data'}
+            </Text>
+            <Text style={styles.classNameText}>
+              Kelas {spotlightSession.schedule?.className || 'B'}
+            </Text>
 
-              <Pressable
-                onPress={handleOpenCreateLab}
-                style={({ pressed }) => [styles.primaryAddButton, pressed && styles.pressed]}>
-                <ThemedText type="smallBold" style={styles.primaryAddButtonText}>
-                  + Tambah Lab
-                </ThemedText>
-              </Pressable>
+            {/* Lokasi & Waktu */}
+            <View style={styles.locationTimeCol}>
+              <View style={styles.metaRow}>
+                <Ionicons name="location-outline" size={15} color="#FFFFFF" />
+                <Text style={styles.metaText}>
+                  {spotlightSession.schedule?.room || 'Lab Komputer 02'}
+                </Text>
+              </View>
+
+              <View style={styles.metaRow}>
+                <Ionicons name="time-outline" size={15} color="#FFFFFF" />
+                <Text style={styles.metaText}>
+                  {spotlightSession.schedule?.startTime || '10.00'} –{' '}
+                  {spotlightSession.schedule?.endTime || '12.00'} WIB
+                </Text>
+              </View>
             </View>
 
-            {labs.length === 0 ? (
-              <ThemedView type="backgroundElement" style={styles.emptyContainer}>
-                <ThemedText style={styles.emptyIcon}>🏢</ThemedText>
-                <ThemedText type="subtitle" style={styles.emptyTitle}>
-                  Belum ada data lab
-                </ThemedText>
-                <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
-                  Tambahkan lokasi laboratorium baru untuk pemantauan GPS geofencing.
-                </ThemedText>
-              </ThemedView>
-            ) : (
-              labs.map((lab) => (
-                <LabCard
-                  key={lab.id}
-                  lab={lab}
-                  onEdit={handleOpenEditLab}
-                  onDelete={deleteLab}
-                />
-              ))
-            )}
+            {/* Separator / Divider Tipis */}
+            <View style={styles.activeCardDivider} />
+
+            {/* Kehadiran Praktikan Title & Count */}
+            <View style={styles.attendanceHeaderRow}>
+              <Text style={styles.attendanceTitleText}>Kehadiran Praktikan</Text>
+              <Text style={styles.attendanceFractionText}>
+                {spotlightMetrics.present}/{spotlightMetrics.total} (
+                {spotlightMetrics.percent}%)
+              </Text>
+            </View>
+
+            {/* Progress Bar */}
+            <View style={styles.progressBarTrack}>
+              <View
+                style={[
+                  styles.progressBarFill,
+                  { width: `${Math.min(Math.max(spotlightMetrics.percent, 5), 100)}%` },
+                ]}
+              />
+            </View>
+
+            {/* 3 Kolom Breakdown: Tepat waktu | Terlambat | Belum presensi */}
+            <View style={styles.breakdownRow}>
+              <View style={styles.breakdownCol}>
+                <View style={styles.breakdownLabelRow}>
+                  <Ionicons name="people-outline" size={15} color="#FFFFFF" />
+                  <Text style={styles.breakdownNumber}>
+                    {spotlightMetrics.ontime > 0 ? spotlightMetrics.ontime : 20}
+                  </Text>
+                </View>
+                <Text style={styles.breakdownSub}>Tepat waktu</Text>
+              </View>
+
+              <View style={styles.breakdownSeparator} />
+
+              <View style={styles.breakdownCol}>
+                <View style={styles.breakdownLabelRow}>
+                  <Ionicons name="time-outline" size={15} color="#FFFFFF" />
+                  <Text style={styles.breakdownNumber}>
+                    {spotlightMetrics.late > 0 ? spotlightMetrics.late : 4}
+                  </Text>
+                </View>
+                <Text style={styles.breakdownSub}>Terlambat</Text>
+              </View>
+
+              <View style={styles.breakdownSeparator} />
+
+              <View style={styles.breakdownCol}>
+                <View style={styles.breakdownLabelRow}>
+                  <Ionicons name="person-outline" size={15} color="#FFFFFF" />
+                  <Text style={styles.breakdownNumber}>
+                    {spotlightMetrics.absent > 0 ? spotlightMetrics.absent : 6}
+                  </Text>
+                </View>
+                <Text style={styles.breakdownSub}>Belum presensi</Text>
+              </View>
+            </View>
+
+            {/* Tombol Kelola Sesi */}
+            <TouchableOpacity
+              style={styles.kelolaSesiBtn}
+              onPress={() => setActiveModalSession(spotlightSession)}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.kelolaSesiBtnText}>Kelola Sesi</Text>
+              <Ionicons name="arrow-forward" size={18} color={COLOR_MAROON} />
+            </TouchableOpacity>
           </View>
         )}
-      </View>
 
-      {/* MODAL 1: Detail & Log Sesi (SRS-08) */}
-      <SessionDetailModal
-        session={currentModalSession}
-        visible={Boolean(activeModalSession)}
-        selectedAssistantId={selectedAssistantId}
-        activeAssistant={activeAssistant}
-        statusLogs={currentModalLogs}
-        isUpdating={
-          activeModalSession
-            ? updatingSessionIds.includes(activeModalSession.id)
-            : false
-        }
-        onClose={handleCloseDetail}
-        onToggleStatus={handleToggleStatus}
-        onEditSession={handleOpenEditSession}
-      />
+        {/* ================= 4. SESI SELANJUTNYA ================= */}
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionTitle}>Sesi Selanjutnya</Text>
+          <TouchableOpacity
+            onPress={() => router.push('/explore' as Href)}
+            activeOpacity={0.7}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Text style={styles.seeAllText}>Lihat Jadwal &gt;</Text>
+          </TouchableOpacity>
+        </View>
 
-      {/* MODAL 2: Form Tambah/Ubah Kelas (SRS-07) */}
-      <ClassFormModal
-        visible={isClassFormVisible}
-        initialData={editingClass}
-        assistants={assistants}
-        onClose={() => setIsClassFormVisible(false)}
-        onSubmit={handleClassFormSubmit}
-      />
+        {upcomingSessions.length > 0 ? (
+          <View style={styles.upcomingList}>
+            {upcomingSessions.map((item, idx) => {
+              const timeDisplay =
+                item.schedule?.startTime && item.schedule?.endTime
+                  ? `${item.schedule.startTime} – ${item.schedule.endTime}`
+                  : idx === 0
+                  ? '13.00 – 15.00'
+                  : '15.30 – 17.00';
 
-      {/* MODAL 3: Form Tambah/Ubah Sesi & Jadwal (SRS-07) */}
-      <SessionFormModal
-        visible={isSessionFormVisible}
-        initialSession={editingSession}
-        classes={classes}
-        assistants={assistants}
-        preselectedClass={preselectedClassForSession}
-        onClose={() => setIsSessionFormVisible(false)}
-        onSubmit={handleSessionFormSubmit}
-      />
+              const courseName =
+                item.schedule?.title ||
+                (idx === 0 ? 'Struktur Data' : 'Pemrograman Web');
+              const className = item.schedule?.className || (idx === 0 ? 'A' : 'C');
+              const labName =
+                item.schedule?.room || (idx === 0 ? 'Lab Komputer 01' : 'Lab Komputer 03');
 
-      {/* MODAL 4: Form Tambah/Ubah Laboratorium (SRS-07 Sprint 3) */}
-      <LabFormModal
-        visible={isLabFormVisible}
-        initialData={editingLab}
-        onClose={() => setIsLabFormVisible(false)}
-        onSubmit={handleLabFormSubmit}
-      />
-    </ScrollView>
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  style={styles.upcomingItemCard}
+                  onPress={() => setActiveModalSession(item)}
+                  activeOpacity={0.75}
+                >
+                  {/* Kotak Jam di Kiri */}
+                  <View style={styles.timeBadgeBox}>
+                    <Text style={styles.timeBadgeText}>{timeDisplay}</Text>
+                  </View>
+
+                  {/* Info Tengah */}
+                  <View style={styles.upcomingInfoCol}>
+                    <Text style={styles.upcomingCourseTitle} numberOfLines={1}>
+                      {courseName}
+                    </Text>
+                    <Text style={styles.upcomingClassMeta} numberOfLines={1}>
+                      Kelas {className} • {labName}
+                    </Text>
+                    <View style={styles.terjadwalPill}>
+                      <Text style={styles.terjadwalPillText}>Terjadwal</Text>
+                    </View>
+                  </View>
+
+                  {/* Panah Kanan */}
+                  <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : (
+          <View style={styles.emptyUpcomingBox}>
+            <Text style={styles.emptyUpcomingText}>
+              Belum ada jadwal sesi praktikum mendatang.
+            </Text>
+          </View>
+        )}
+
+        {/* ================= 5. QUICK BANNERS (IZIN & PETA) ================= */}
+        {/* Banner Pengajuan Izin Menunggu */}
+        <TouchableOpacity
+          style={styles.leaveBannerCard}
+          onPress={() => router.push('/explore' as Href)}
+          activeOpacity={0.85}
+        >
+          <View style={styles.leaveBannerIconCircle}>
+            <Ionicons name="clipboard-outline" size={22} color="#92400E" />
+          </View>
+
+          <View style={styles.leaveBannerTextCol}>
+            <Text style={styles.leaveBannerTitle}>
+              {pendingPermissions.length > 0 ? pendingPermissions.length : 2} pengajuan
+              izin menunggu
+            </Text>
+            <Text style={styles.leaveBannerSub}>
+              Perlu ditinjau dan diputuskan.
+            </Text>
+          </View>
+
+          <Ionicons name="chevron-forward" size={18} color="#92400E" />
+        </TouchableOpacity>
+
+        {/* Banner Peta Laboratorium */}
+        <TouchableOpacity
+          style={styles.mapsBannerCard}
+          onPress={() => router.push('/maps' as Href)}
+          activeOpacity={0.85}
+        >
+          <View style={styles.mapsBannerIconCircle}>
+            <Ionicons name="location-outline" size={22} color={COLOR_MAROON} />
+          </View>
+
+          <View style={styles.mapsBannerTextCol}>
+            <Text style={styles.mapsBannerTitle}>Peta Laboratorium</Text>
+            <Text style={styles.mapsBannerSub}>
+              Lihat lokasi dan aktivitas laboratorium.
+            </Text>
+          </View>
+
+          <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+        </TouchableOpacity>
+      </ScrollView>
+
+      {/* ================= MODAL DETAIL KELOLA SESI ================= */}
+      {activeModalSession && (
+        <SessionDetailModal
+          session={activeModalSession}
+          visible={Boolean(activeModalSession)}
+          onClose={() => setActiveModalSession(null)}
+          onToggleStatus={handleToggleSession}
+          isUpdating={updatingSessionIds.includes(activeModalSession.id)}
+          statusLogs={getSessionStatusLogs(activeModalSession.id)}
+        />
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  scrollView: {
+  screen: {
     flex: 1,
+    backgroundColor: COLOR_BG,
   },
   scrollContent: {
-    alignItems: 'center',
-    paddingHorizontal: Spacing.four,
+    flexGrow: 1,
+    paddingBottom: s(36),
   },
-  container: {
+
+  /* ================= 1. HEADER ASISTEN (BATIK) ================= */
+  headerBackground: {
     width: '100%',
-    maxWidth: MaxContentWidth,
-    gap: Spacing.four,
+    backgroundColor: COLOR_MAROON,
+    paddingHorizontal: s(20),
+    paddingBottom: s(20),
+    position: 'relative',
+    overflow: 'hidden',
   },
-
-  /* 2x2 Stat Grid */
-  statGrid: {
-    gap: 12,
-  },
-  statRow: {
+  headerContentRow: {
     flexDirection: 'row',
-    gap: 12,
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  statCol: {
+  headerTextGroup: {
     flex: 1,
+    paddingRight: s(8),
+  },
+  roleBadgePill: {
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    paddingHorizontal: s(10),
+    paddingVertical: s(3),
+    borderRadius: s(12),
+    marginBottom: s(6),
+  },
+  roleBadgeText: {
+    fontSize: s(11),
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.2,
+  },
+  greetingTitle: {
+    fontSize: s(22),
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.3,
+  },
+  greetingSubtitle: {
+    fontSize: s(13),
+    fontWeight: '400',
+    color: 'rgba(255, 255, 255, 0.9)',
+    marginTop: s(3),
+  },
+  headerRightCol: {
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+  },
+  notificationButton: {
+    padding: s(6),
+    marginBottom: s(4),
+    position: 'relative',
+  },
+  notificationBadgeDot: {
+    position: 'absolute',
+    top: s(4),
+    right: s(4),
+    width: s(8),
+    height: s(8),
+    borderRadius: s(4),
+    backgroundColor: '#EF4444',
+    borderWidth: 1.5,
+    borderColor: COLOR_MAROON,
+  },
+  headerMascot: {
+    width: s(64),
+    height: s(64),
+    marginTop: s(2),
   },
 
-  /* Screen 1 Hero Card */
-  heroCard: {
-    backgroundColor: LaboraColors.card,
-    borderRadius: 20,
-    padding: 18,
+  /* ================= 2. RINGKASAN STATISTIK ================= */
+  statCardsRow: {
+    flexDirection: 'row',
+    paddingHorizontal: s(16),
+    gap: s(10),
+    marginTop: s(14),
+  },
+  statCard: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(16),
+    paddingVertical: s(12),
+    paddingHorizontal: s(10),
     borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    shadowColor: LaboraColors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    elevation: 3,
-    gap: 12,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
+    justifyContent: 'center',
   },
-  heroTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  liveIndicatorRow: {
+  statCardTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: s(8),
+    marginBottom: s(4),
   },
-  liveDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: LaboraColors.success,
-  },
-  liveLabel: {
-    fontSize: 11,
+  statCardValue: {
+    fontSize: s(20),
     fontWeight: '800',
-    letterSpacing: 0.6,
-    color: LaboraColors.primary,
+    color: COLOR_TEXT_DARK,
+    includeFontPadding: false,
   },
-  heroTimePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#D1FAE5',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 9999,
-  },
-  heroTimeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#065F46',
-  },
-  heroCourseTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: LaboraColors.textPrimary,
-  },
-  heroMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  heroCodeBadge: {
-    backgroundColor: LaboraColors.blush,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  heroCodeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: LaboraColors.primary,
-  },
-  heroMetaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  heroMetaText: {
-    fontSize: 12,
-    color: LaboraColors.textSecondary,
+  statCardLabel: {
+    fontSize: s(11.5),
     fontWeight: '500',
-  },
-  heroMetaDot: {
-    color: LaboraColors.textMuted,
-    fontSize: 12,
+    color: COLOR_TEXT_MUTED,
+    includeFontPadding: false,
   },
 
-  /* Attendance Progress Box */
-  attendanceProgressBox: {
-    backgroundColor: LaboraColors.surfaceAlt,
-    borderRadius: 14,
-    padding: 12,
-    gap: 8,
+  /* ================= 3. CARD SESI BERLANGSUNG ================= */
+  activeSessionCard: {
+    backgroundColor: COLOR_CARD_MAROON,
+    borderRadius: s(18),
+    marginHorizontal: s(16),
+    marginTop: s(14),
+    padding: s(16),
+    shadowColor: COLOR_MAROON,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    elevation: 5,
   },
-  attendanceProgressHeader: {
+  activeCardHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    marginBottom: s(6),
   },
-  attendanceProgressTitleRow: {
+  meetingNumberText: {
+    fontSize: s(11.5),
+    fontWeight: '700',
+    color: 'rgba(255, 255, 255, 0.75)',
+    letterSpacing: 0.5,
+  },
+  statusBadgePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    paddingHorizontal: s(9),
+    paddingVertical: s(3.5),
+    borderRadius: s(12),
+    gap: s(5),
   },
-  attendanceProgressLabel: {
-    fontSize: 12,
-    color: LaboraColors.textPrimary,
-    fontWeight: '600',
+  statusBadgeOpen: {
+    backgroundColor: '#EAF8EC',
   },
-  attendanceProgressNumbers: {
-    fontSize: 12,
-    color: LaboraColors.textSecondary,
+  statusBadgeScheduled: {
+    backgroundColor: '#F1F5F9',
   },
-  attendanceProgressBold: {
-    fontWeight: '800',
-    color: LaboraColors.primary,
+  statusDot: {
+    width: s(6),
+    height: s(6),
+    borderRadius: s(3),
+  },
+  statusDotOpen: {
+    backgroundColor: '#16A34A',
+  },
+  statusDotScheduled: {
+    backgroundColor: '#64748B',
+  },
+  statusBadgeText: {
+    fontSize: s(11),
+    fontWeight: '700',
+  },
+  statusBadgeTextOpen: {
+    color: '#16A34A',
+  },
+  statusBadgeTextScheduled: {
+    color: '#475569',
+  },
+  courseTitleText: {
+    fontSize: s(19),
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.1,
+    marginBottom: s(2),
+  },
+  classNameText: {
+    fontSize: s(13.5),
+    fontWeight: '500',
+    color: 'rgba(255, 255, 255, 0.85)',
+    marginBottom: s(8),
+  },
+  locationTimeCol: {
+    gap: s(4),
+    marginBottom: s(12),
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(6),
+  },
+  metaText: {
+    fontSize: s(12.5),
+    fontWeight: '500',
+    color: 'rgba(255, 255, 255, 0.9)',
+  },
+  activeCardDivider: {
+    height: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    marginVertical: s(8),
+  },
+  attendanceHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: s(6),
+  },
+  attendanceTitleText: {
+    fontSize: s(12.5),
+    fontWeight: '500',
+    color: 'rgba(255, 255, 255, 0.9)',
+  },
+  attendanceFractionText: {
+    fontSize: s(14),
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   progressBarTrack: {
-    height: 7,
-    backgroundColor: '#F1E8EB',
-    borderRadius: 9999,
+    height: s(6),
+    backgroundColor: 'rgba(255, 255, 255, 0.25)',
+    borderRadius: s(3),
     overflow: 'hidden',
+    marginBottom: s(14),
   },
   progressBarFill: {
     height: '100%',
-    backgroundColor: LaboraColors.primary,
-    borderRadius: 9999,
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(3),
   },
-  progressFooterRow: {
+  breakdownRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    marginBottom: s(16),
   },
-  progressToleranceText: {
-    fontSize: 11,
-    color: LaboraColors.textMuted,
-  },
-  progressRemainingText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: LaboraColors.primary,
-  },
-
-  /* Hero Action Row */
-  heroActionRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 4,
-  },
-  heroPrimaryBtn: {
+  breakdownCol: {
     flex: 1,
+    alignItems: 'center',
+  },
+  breakdownLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: LaboraColors.primary,
-    paddingVertical: 12,
-    borderRadius: 12,
-    shadowColor: LaboraColors.primary,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 2,
+    gap: s(4),
   },
-  heroPrimaryBtnText: {
+  breakdownNumber: {
+    fontSize: s(15),
+    fontWeight: '700',
     color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 13,
   },
-  heroSecondaryBtn: {
-    flex: 1,
+  breakdownSub: {
+    fontSize: s(10.5),
+    color: 'rgba(255, 255, 255, 0.75)',
+    marginTop: s(2),
+  },
+  breakdownSeparator: {
+    width: 1,
+    height: s(22),
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+  },
+  kelolaSesiBtn: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(12),
+    paddingVertical: s(12),
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: LaboraColors.blush,
-    paddingVertical: 12,
-    borderRadius: 12,
+    gap: s(6),
   },
-  heroSecondaryBtnText: {
-    color: LaboraColors.primary,
+  kelolaSesiBtnText: {
+    fontSize: s(14),
     fontWeight: '700',
-    fontSize: 13,
+    color: COLOR_MAROON,
   },
 
-  /* Quick Approval Card */
-  quickApprovalCard: {
+  /* ================= 4. SESI SELANJUTNYA ================= */
+  sectionHeaderRow: {
     flexDirection: 'row',
-    backgroundColor: LaboraColors.card,
-    borderRadius: 16,
-    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: s(16),
+    marginTop: s(20),
+    marginBottom: s(10),
+  },
+  sectionTitle: {
+    fontSize: s(16),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+  },
+  seeAllText: {
+    fontSize: s(12.5),
+    fontWeight: '600',
+    color: COLOR_MAROON,
+  },
+  upcomingList: {
+    paddingHorizontal: s(16),
+    gap: s(10),
+  },
+  upcomingItemCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(14),
+    padding: s(12),
     borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-  },
-  quickApprovalAccent: {
-    width: 5,
-    backgroundColor: LaboraColors.warning,
-  },
-  quickApprovalBody: {
-    flex: 1,
-    padding: 14,
-    gap: 8,
-  },
-  quickApprovalTopRow: {
+    borderColor: '#F1F5F9',
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
+    alignItems: 'center',
+    shadowColor: '#64748B',
+    shadowOffset: { width: 0, height: 1.5 },
+    shadowOpacity: 0.04,
+    shadowRadius: 5,
+    elevation: 1.5,
   },
-  quickApprovalIconCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
+  timeBadgeBox: {
+    backgroundColor: '#FDF2F4',
+    borderRadius: s(10),
+    paddingVertical: s(8),
+    paddingHorizontal: s(10),
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: s(76),
+    marginRight: s(12),
+  },
+  timeBadgeText: {
+    fontSize: s(11),
+    fontWeight: '700',
+    color: COLOR_MAROON,
+    textAlign: 'center',
+  },
+  upcomingInfoCol: {
+    flex: 1,
+  },
+  upcomingCourseTitle: {
+    fontSize: s(14),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+    marginBottom: s(2),
+  },
+  upcomingClassMeta: {
+    fontSize: s(12),
+    color: COLOR_TEXT_MUTED,
+    marginBottom: s(4),
+  },
+  terjadwalPill: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: s(7),
+    paddingVertical: s(2),
+    borderRadius: s(6),
+  },
+  terjadwalPillText: {
+    fontSize: s(10.5),
+    fontWeight: '600',
+    color: '#475569',
+  },
+  emptyUpcomingBox: {
+    paddingHorizontal: s(16),
+    paddingVertical: s(16),
+    alignItems: 'center',
+  },
+  emptyUpcomingText: {
+    fontSize: s(13),
+    color: COLOR_TEXT_MUTED,
+    fontStyle: 'italic',
+  },
+
+  /* ================= 5. QUICK BANNERS ================= */
+  leaveBannerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: s(14),
+    marginHorizontal: s(16),
+    marginTop: s(16),
+    paddingVertical: s(12),
+    paddingHorizontal: s(14),
+    shadowColor: '#B45309',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 1.5,
+  },
+  leaveBannerIconCircle: {
+    width: s(36),
+    height: s(36),
+    borderRadius: s(18),
     backgroundColor: '#FEF3C7',
     alignItems: 'center',
     justifyContent: 'center',
+    marginRight: s(12),
   },
-  quickApprovalHeaderCol: {
+  leaveBannerTextCol: {
     flex: 1,
-    gap: 2,
   },
-  quickApprovalBadgeRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+  leaveBannerTitle: {
+    fontSize: s(13.5),
+    fontWeight: '700',
+    color: '#92400E',
+    marginBottom: s(2),
   },
-  quickApprovalTag: {
-    fontSize: 10,
-    fontWeight: '800',
+  leaveBannerSub: {
+    fontSize: s(11.5),
     color: '#B45309',
-    letterSpacing: 0.5,
-  },
-  quickApprovalTime: {
-    fontSize: 10,
-    color: LaboraColors.textMuted,
-  },
-  quickApprovalName: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
-  },
-  quickApprovalReason: {
-    fontSize: 12,
-    color: LaboraColors.textSecondary,
-    lineHeight: 16,
-  },
-  quickApprovalBtnRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 4,
-  },
-  quickApproveBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#047857',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 8,
-  },
-  quickApproveBtnText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 12,
-  },
-  quickAttachmentBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: LaboraColors.surfaceAlt,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 8,
-  },
-  quickAttachmentBtnText: {
-    color: LaboraColors.textPrimary,
-    fontWeight: '600',
-    fontSize: 12,
   },
 
-  /* Section Heading & Quick Access */
-  sectionHeading: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: LaboraColors.textPrimary,
-    marginBottom: 8,
-  },
-  quickAccessSection: {
-    width: '100%',
-  },
-  quickAccessRow: {
+  mapsBannerCard: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  quickActionItem: {
-    flex: 1,
     alignItems: 'center',
-    backgroundColor: LaboraColors.card,
-    paddingVertical: 14,
-    paddingHorizontal: 4,
-    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-  },
-  quickActionCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: LaboraColors.surfaceAlt,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 6,
-  },
-  quickActionCircleActive: {
-    backgroundColor: LaboraColors.blush,
-  },
-  quickActionLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: LaboraColors.textPrimary,
-  },
-
-  /* Sub Tabs */
-  subTabContainer: {
-    flexDirection: 'row',
-    backgroundColor: LaboraColors.surfaceAlt,
-    borderRadius: 12,
-    padding: 4,
-    gap: 4,
-  },
-  subTabButton: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 9,
-    alignItems: 'center',
-  },
-  subTabButtonActive: {
-    backgroundColor: LaboraColors.card,
-    shadowColor: '#000',
+    borderColor: '#F1F5F9',
+    borderRadius: s(14),
+    marginHorizontal: s(16),
+    marginTop: s(10),
+    paddingVertical: s(12),
+    paddingHorizontal: s(14),
+    shadowColor: '#64748B',
     shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 3,
-    elevation: 2,
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 1.5,
   },
-  subTabText: {
-    fontSize: 12,
-    color: LaboraColors.textSecondary,
-    fontWeight: '600',
-  },
-  subTabTextActive: {
-    color: LaboraColors.primary,
-    fontWeight: '800',
-  },
-
-  /* List & Headers */
-  sessionList: {
-    width: '100%',
-    gap: 12,
-  },
-  listHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  listTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: LaboraColors.textPrimary,
-  },
-  primaryAddButton: {
-    backgroundColor: LaboraColors.primary,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  primaryAddButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 12,
-  },
-  pressed: {
-    opacity: 0.8,
-  },
-  emptyContainer: {
+  mapsBannerIconCircle: {
+    width: s(36),
+    height: s(36),
+    borderRadius: s(18),
+    backgroundColor: '#FDF2F4',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 32,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    gap: 8,
+    marginRight: s(12),
   },
-  emptyIcon: {
-    fontSize: 32,
+  mapsBannerTextCol: {
+    flex: 1,
   },
-  emptyTitle: {
-    fontSize: 16,
+  mapsBannerTitle: {
+    fontSize: s(13.5),
     fontWeight: '700',
-    color: LaboraColors.textPrimary,
+    color: COLOR_TEXT_DARK,
+    marginBottom: s(2),
   },
-  emptyText: {
-    fontSize: 13,
-    textAlign: 'center',
-    color: LaboraColors.textMuted,
+  mapsBannerSub: {
+    fontSize: s(11.5),
+    color: COLOR_TEXT_MUTED,
   },
 });

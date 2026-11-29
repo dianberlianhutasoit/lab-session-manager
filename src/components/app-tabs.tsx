@@ -78,6 +78,94 @@ function CustomLaboraTabBar() {
     }
   };
 
+  // Tab bar untuk Praktikan (5 tab dengan tombol QR melayang)
+  if (isPraktikan) {
+    return (
+      <View
+        style={[
+          styles.tabBarContainer,
+          { paddingBottom: Math.max(safeAreaInsets.bottom, 8) },
+        ]}
+      >
+        {/* 1. Beranda */}
+        <TouchableOpacity
+          style={styles.tabItem}
+          onPress={() => router.push('/praktikan' as Href)}
+          activeOpacity={0.7}
+        >
+          <Ionicons
+            name={isBeranda ? 'home' : 'home-outline'}
+            size={22}
+            color={isBeranda ? COLOR_MAROON : COLOR_MUTED}
+          />
+          <Text style={[styles.tabLabel, isBeranda && styles.tabLabelActive]}>
+            Beranda
+          </Text>
+        </TouchableOpacity>
+
+        {/* 2. Jadwal */}
+        <TouchableOpacity
+          style={styles.tabItem}
+          onPress={() => router.push('/praktikan/jadwal' as Href)}
+          activeOpacity={0.7}
+        >
+          <Ionicons
+            name={isJadwal ? 'calendar' : 'calendar-outline'}
+            size={22}
+            color={isJadwal ? COLOR_MAROON : COLOR_MUTED}
+          />
+          <Text style={[styles.tabLabel, isJadwal && styles.tabLabelActive]}>
+            Jadwal
+          </Text>
+        </TouchableOpacity>
+
+        {/* 3. Tombol Melayang Tengah (QR Scanner) */}
+        <View style={styles.floatingButtonWrapper}>
+          <TouchableOpacity
+            style={styles.floatingCenterButton}
+            onPress={handleQRScan}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="qr-code-outline" size={30} color="#FFFFFF" />
+          </TouchableOpacity>
+        </View>
+
+        {/* 4. Maps */}
+        <TouchableOpacity
+          style={styles.tabItem}
+          onPress={() => router.push('/maps' as Href)}
+          activeOpacity={0.7}
+        >
+          <Ionicons
+            name={isMaps ? 'location' : 'location-outline'}
+            size={22}
+            color={isMaps ? COLOR_MAROON : COLOR_MUTED}
+          />
+          <Text style={[styles.tabLabel, isMaps && styles.tabLabelActive]}>
+            Maps
+          </Text>
+        </TouchableOpacity>
+
+        {/* 5. Profil */}
+        <TouchableOpacity
+          style={styles.tabItem}
+          onPress={handleProfilPress}
+          activeOpacity={0.7}
+        >
+          <Ionicons
+            name={isProfil ? 'person' : 'person-outline'}
+            size={22}
+            color={isProfil ? COLOR_MAROON : COLOR_MUTED}
+          />
+          <Text style={[styles.tabLabel, isProfil && styles.tabLabelActive]}>
+            Profil
+          </Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  // Tab bar untuk Asisten Praktikum: 4 tab biasa tanpa bulatan melayang (QR diganti Izin)
   return (
     <View
       style={[
@@ -88,21 +176,15 @@ function CustomLaboraTabBar() {
       {/* 1. Beranda */}
       <TouchableOpacity
         style={styles.tabItem}
-        onPress={() => {
-          if (isPraktikan) {
-            router.push('/praktikan' as Href);
-          } else {
-            router.push('/' as Href);
-          }
-        }}
+        onPress={() => router.push('/' as Href)}
         activeOpacity={0.7}
       >
         <Ionicons
-          name={isBeranda ? 'home' : 'home-outline'}
+          name={pathname === '/' ? 'home' : 'home-outline'}
           size={22}
-          color={isBeranda ? COLOR_MAROON : COLOR_MUTED}
+          color={pathname === '/' ? COLOR_MAROON : COLOR_MUTED}
         />
-        <Text style={[styles.tabLabel, isBeranda && styles.tabLabelActive]}>
+        <Text style={[styles.tabLabel, pathname === '/' && styles.tabLabelActive]}>
           Beranda
         </Text>
       </TouchableOpacity>
@@ -110,64 +192,47 @@ function CustomLaboraTabBar() {
       {/* 2. Jadwal */}
       <TouchableOpacity
         style={styles.tabItem}
-        onPress={() => {
-          if (isPraktikan) {
-            router.push('/praktikan/jadwal' as Href);
-          } else {
-            router.push('/explore' as Href);
-          }
-        }}
+        onPress={() => router.push('/explore' as Href)}
         activeOpacity={0.7}
       >
         <Ionicons
-          name={isJadwal ? 'calendar' : 'calendar-outline'}
+          name={pathname === '/explore' ? 'calendar' : 'calendar-outline'}
           size={22}
-          color={isJadwal ? COLOR_MAROON : COLOR_MUTED}
+          color={pathname === '/explore' ? COLOR_MAROON : COLOR_MUTED}
         />
-        <Text style={[styles.tabLabel, isJadwal && styles.tabLabelActive]}>
+        <Text style={[styles.tabLabel, pathname === '/explore' && styles.tabLabelActive]}>
           Jadwal
         </Text>
       </TouchableOpacity>
 
-      {/* 3. Tombol Melayang Tengah (QR Scanner) */}
-      <View style={styles.floatingButtonWrapper}>
-        <TouchableOpacity
-          style={styles.floatingCenterButton}
-          onPress={handleQRScan}
-          activeOpacity={0.85}
-        >
-          <Ionicons name="qr-code-outline" size={30} color="#FFFFFF" />
-        </TouchableOpacity>
-      </View>
-
-      {/* 4. Maps */}
+      {/* 3. Izin (biasa seperti navbar lainnya, tidak dibungkus bulatan QR) */}
       <TouchableOpacity
         style={styles.tabItem}
-        onPress={() => router.push('/maps' as Href)}
+        onPress={() => router.push('/explore' as Href)}
         activeOpacity={0.7}
       >
         <Ionicons
-          name={isMaps ? 'location' : 'location-outline'}
+          name="clipboard-outline"
           size={22}
-          color={isMaps ? COLOR_MAROON : COLOR_MUTED}
+          color={COLOR_MUTED}
         />
-        <Text style={[styles.tabLabel, isMaps && styles.tabLabelActive]}>
-          Maps
+        <Text style={styles.tabLabel}>
+          Izin
         </Text>
       </TouchableOpacity>
 
-      {/* 5. Profil */}
+      {/* 4. Profil */}
       <TouchableOpacity
         style={styles.tabItem}
         onPress={handleProfilPress}
         activeOpacity={0.7}
       >
         <Ionicons
-          name={isProfil ? 'person' : 'person-outline'}
+          name="person-outline"
           size={22}
-          color={isProfil ? COLOR_MAROON : COLOR_MUTED}
+          color={COLOR_MUTED}
         />
-        <Text style={[styles.tabLabel, isProfil && styles.tabLabelActive]}>
+        <Text style={styles.tabLabel}>
           Profil
         </Text>
       </TouchableOpacity>
