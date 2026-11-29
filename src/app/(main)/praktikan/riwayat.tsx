@@ -22,7 +22,7 @@ const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
 const s = (val: number) => Math.round(val * SCALE);
 
 // Color tokens matching modern brand system
-const COLOR_BG = '#F8F5F2';
+const COLOR_BG = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
 const COLOR_TEXT_DARK = '#1E293B';
 const COLOR_TEXT_MUTED = '#64748B';
@@ -616,12 +616,14 @@ const styles = StyleSheet.create({
   /* ================= 2. SEGMENTED TAB SWITCHER ================= */
   tabSwitcherContainer: {
     flexDirection: 'row',
-    backgroundColor: '#F3E8EC',
+    backgroundColor: '#F8FAFC',
     borderRadius: s(24),
     padding: s(4),
     marginHorizontal: s(16),
     marginTop: s(14),
     marginBottom: s(4),
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
   tabButton: {
     flex: 1,
@@ -686,7 +688,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: s(4),
     paddingHorizontal: s(10),
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F8FAFC',
     borderRadius: s(12),
     borderWidth: 1,
     borderColor: '#E2E8F0',
@@ -718,10 +720,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: s(10),
-    shadowColor: '#000000',
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
     elevation: 2,
   },
   flaskAvatar: {
@@ -825,11 +829,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: s(5),
-    shadowColor: '#000000',
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 1,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
   },
   emptyTitle: {
     fontSize: s(15.5),
