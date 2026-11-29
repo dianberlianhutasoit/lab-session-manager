@@ -20,12 +20,12 @@ function CustomLaboraTabBar() {
   const router = useRouter();
   const pathname = usePathname();
   const safeAreaInsets = useSafeAreaInsets();
-  const { profile, logout } = useAuth();
+  const { profile } = useAuth();
   const { sessions } = useSessionContext();
 
   const isPraktikan = profile?.role === 'praktikan';
 
-  // Sembunyikan navbar pada sub-halaman praktikan (detail, riwayat, presensi, izin)
+  // Sembunyikan navbar pada sub-halaman praktikan (detail, riwayat, presensi, izin, notifikasi)
   // Tetap tampilkan navbar di Beranda, Jadwal, dan Profil
   const isSubPage =
     pathname.startsWith('/praktikan/') &&
@@ -60,22 +60,7 @@ function CustomLaboraTabBar() {
   };
 
   const handleProfilPress = () => {
-    if (isPraktikan) {
-      router.push('/praktikan/profil' as Href);
-    } else {
-      Alert.alert(
-        'Profil Pengguna',
-        `Nama: ${profile?.name || 'Mahasiswa'}\nNIM: ${profile?.nim || '-'}\nEmail: ${profile?.email || '-'}\nPeran: Asisten Lab`,
-        [
-          {
-            text: 'Keluar Akun',
-            style: 'destructive',
-            onPress: () => void logout(),
-          },
-          { text: 'Tutup', style: 'cancel' },
-        ]
-      );
-    }
+    router.push('/praktikan/profil' as Href);
   };
 
   // Tab bar untuk Praktikan (5 tab dengan tombol QR melayang)
@@ -228,11 +213,11 @@ function CustomLaboraTabBar() {
         activeOpacity={0.7}
       >
         <Ionicons
-          name="person-outline"
+          name={isProfil ? 'person' : 'person-outline'}
           size={22}
-          color={COLOR_MUTED}
+          color={isProfil ? COLOR_MAROON : COLOR_MUTED}
         />
-        <Text style={styles.tabLabel}>
+        <Text style={[styles.tabLabel, isProfil && styles.tabLabelActive]}>
           Profil
         </Text>
       </TouchableOpacity>
@@ -241,9 +226,6 @@ function CustomLaboraTabBar() {
 }
 
 export default function AppTabs() {
-  const { profile } = useAuth();
-  const isPraktikan = profile?.role === 'praktikan';
-
   return (
     <Tabs
       screenOptions={{
@@ -251,30 +233,10 @@ export default function AppTabs() {
       }}
       tabBar={() => <CustomLaboraTabBar />}
     >
-      <Tabs.Screen
-        name="praktikan"
-        options={{
-          href: isPraktikan ? '/praktikan' : null,
-        }}
-      />
-      <Tabs.Screen
-        name="index"
-        options={{
-          href: !isPraktikan ? '/' : null,
-        }}
-      />
-      <Tabs.Screen
-        name="explore"
-        options={{
-          href: !isPraktikan ? '/explore' : null,
-        }}
-      />
-      <Tabs.Screen
-        name="maps"
-        options={{
-          href: '/maps',
-        }}
-      />
+      <Tabs.Screen name="index" />
+      <Tabs.Screen name="explore" />
+      <Tabs.Screen name="praktikan" />
+      <Tabs.Screen name="maps" />
     </Tabs>
   );
 }

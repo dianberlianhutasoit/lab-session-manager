@@ -87,12 +87,30 @@ export default function PraktikanNotifikasiScreen() {
           time: s.openedAt ? formatTimeAgo(s.openedAt) : 'Sedang berlangsung',
           category: 'sesi',
           isRead: readNotifIds.has(notifId),
-          targetRoute: `/praktikan/${s.id}`,
+          targetRoute: profile?.role === 'asisten' ? '/' : `/praktikan/${s.id}`,
         });
       });
 
-    // 2. Status Pengajuan Izin Praktikan
-    if (profile?.id) {
+    // 2. Status Pengajuan Izin
+    if (profile?.role === 'asisten') {
+      // Untuk asisten: tampilkan pengajuan izin praktikan yang menunggu keputusan
+      leaveRequests.forEach((l) => {
+        const notifId = `notif-leave-${l.id}`;
+        const isPending = l.status === 'PENDING';
+        list.push({
+          id: notifId,
+          title: isPending ? 'Pengajuan izin baru' : 'Izin telah diproses',
+          message: isPending
+            ? `Pengajuan izin praktikan (${l.category}) menunggu keputusan Anda.`
+            : `Pengajuan izin praktikan (${l.category}) telah berstatus ${l.status}.`,
+          time: formatTimeAgo(l.reviewedAt || l.submittedAt),
+          category: 'izin',
+          isRead: readNotifIds.has(notifId),
+          targetRoute: '/explore',
+        });
+      });
+    } else if (profile?.id) {
+      // Untuk praktikan: tampilkan status izin miliknya sendiri
       leaveRequests
         .filter((l) => l.userId === profile.id)
         .forEach((l) => {
@@ -119,8 +137,8 @@ export default function PraktikanNotifikasiScreen() {
         });
     }
 
-    // 3. Tagihan Denda Praktikan
-    if (profile?.id) {
+    // 3. Tagihan Denda (khusus Praktikan)
+    if (profile?.id && profile.role === 'praktikan') {
       fines
         .filter((f) => !f.userId || f.userId === profile.id)
         .forEach((f) => {
@@ -244,7 +262,13 @@ export default function PraktikanNotifikasiScreen() {
         <View style={styles.headerContentRow}>
           <TouchableOpacity
             style={styles.backButton}
-            onPress={() => router.back()}
+            onPress={() => {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace((profile?.role === 'asisten' ? '/' : '/praktikan') as Href);
+              }
+            }}
             activeOpacity={0.7}
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
           >

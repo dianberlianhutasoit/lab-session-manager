@@ -57,13 +57,6 @@ export default function MainLayout() {
     return <Redirect href={'/praktikan' as Href} />;
   }
 
-  if (
-    profile.role === 'asisten' &&
-    (pathname === '/praktikan' || pathname.startsWith('/praktikan/'))
-  ) {
-    return <Redirect href={'/' as Href} />;
-  }
-
   return <AppTabs />;
 }
 

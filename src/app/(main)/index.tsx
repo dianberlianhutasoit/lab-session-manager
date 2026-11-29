@@ -1,6 +1,5 @@
 import React, { useState, useMemo } from 'react';
 import {
-  Alert,
   Dimensions,
   Image,
   RefreshControl,
@@ -141,17 +140,7 @@ export default function AsistenHomeScreen() {
   };
 
   const handleNotificationPress = () => {
-    Alert.alert(
-      'Notifikasi Asisten',
-      `Terdapat ${pendingPermissions.length} pengajuan izin menunggu konfirmasi dan ${activeSessions.length} sesi laboratorium aktif saat ini.`,
-      [
-        {
-          text: 'Lihat Izin',
-          onPress: () => router.push('/explore' as Href),
-        },
-        { text: 'Tutup', style: 'cancel' },
-      ]
-    );
+    router.push('/praktikan/notifikasi' as Href);
   };
 
   return (
