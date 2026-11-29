@@ -349,7 +349,7 @@ export default function DaftarSesiScreen() {
               <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
             </TouchableOpacity>
 
-            <Text style={styles.headerTitle}>Daftar Sesi</Text>
+            <Text style={styles.headerTitle}>Jadwal Praktikum</Text>
 
             <View style={styles.headerRightPlaceholder} />
           </View>
@@ -553,22 +553,9 @@ export default function DaftarSesiScreen() {
             <Text style={styles.emptyTitle}>Tidak ada sesi praktikum</Text>
             <Text style={styles.emptySubtitle}>
               {selectedDateStr
-                ? `Tidak ada sesi praktikum pada ${formatDateIndo(selectedDateStr)}.`
-                : 'Tidak ada sesi yang cocok dengan kriteria filter saat ini.'}
+                ? `Tidak ada sesi praktikum pada ${formatDateIndo(selectedDateStr)}`
+                : 'Tidak ada sesi yang cocok dengan kriteria filter saat ini'}
             </Text>
-            {(selectedDateStr !== null || classFilter !== 'all' || statusFilter !== 'all') && (
-              <TouchableOpacity
-                style={styles.emptyResetButton}
-                onPress={() => {
-                  setSelectedDateStr(null);
-                  setClassFilter('all');
-                  setStatusFilter('all');
-                }}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.emptyResetText}>Reset Semua Filter</Text>
-              </TouchableOpacity>
-            )}
           </View>
         }
         renderItem={({ item }) => {

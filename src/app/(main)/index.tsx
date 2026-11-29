@@ -109,19 +109,47 @@ export default function AsistenHomeScreen() {
   const spotlightMetrics = useMemo(() => {
     if (!spotlightSession) {
       return {
-        total: 30,
+        total: totalStudentsCount,
         present: 0,
         ontime: 0,
         late: 0,
-        absent: 30,
+        absent: totalStudentsCount,
         percent: 0,
       };
     }
+
     const sessionAttendance = attendance.filter((a) => a.sessionId === spotlightSession.id);
     const present = sessionAttendance.length;
-    // Anggap yang tercatat di awal on-time, jika ada flag method/waktu
-    const late = Math.floor(present * 0.15); // representasi proporsi jika ada yang terlambat
-    const ontime = Math.max(present - late, 0);
+
+    let late = 0;
+    let ontime = 0;
+
+    sessionAttendance.forEach((record) => {
+      let isLate = false;
+      try {
+        if (spotlightSession.schedule?.startTime && record.recordedAt) {
+          const recDate = new Date(record.recordedAt);
+          if (!isNaN(recDate.getTime())) {
+            const [startHour, startMin] = spotlightSession.schedule.startTime
+              .split(':')
+              .map(Number);
+            const scheduledStart = new Date(recDate);
+            scheduledStart.setHours(startHour, startMin, 0, 0);
+            const toleranceMs = 10 * 60 * 1000;
+            if (recDate.getTime() > scheduledStart.getTime() + toleranceMs) {
+              isLate = true;
+            }
+          }
+        }
+      } catch {}
+
+      if (isLate) {
+        late += 1;
+      } else {
+        ontime += 1;
+      }
+    });
+
     const total = totalStudentsCount;
     const absent = Math.max(total - present, 0);
     const percent = total > 0 ? Math.round((present / total) * 100) : 0;
@@ -201,9 +229,7 @@ export default function AsistenHomeScreen() {
           >
             <View style={styles.statCardTopRow}>
               <Ionicons name="calendar-outline" size={22} color={COLOR_MAROON} />
-              <Text style={styles.statCardValue}>
-                {todaySessions.length > 0 ? todaySessions.length : 3}
-              </Text>
+              <Text style={styles.statCardValue}>{todaySessions.length}</Text>
             </View>
             <Text style={styles.statCardLabel}>Sesi hari ini</Text>
           </TouchableOpacity>
@@ -218,9 +244,7 @@ export default function AsistenHomeScreen() {
           >
             <View style={styles.statCardTopRow}>
               <Ionicons name="play-circle-outline" size={22} color={COLOR_MAROON} />
-              <Text style={styles.statCardValue}>
-                {activeSessions.length > 0 ? activeSessions.length : 1}
-              </Text>
+              <Text style={styles.statCardValue}>{activeSessions.length}</Text>
             </View>
             <Text style={styles.statCardLabel}>Sesi aktif</Text>
           </TouchableOpacity>
@@ -233,9 +257,7 @@ export default function AsistenHomeScreen() {
           >
             <View style={styles.statCardTopRow}>
               <Ionicons name="clipboard-outline" size={22} color={COLOR_MAROON} />
-              <Text style={styles.statCardValue}>
-                {pendingPermissions.length > 0 ? pendingPermissions.length : 2}
-              </Text>
+              <Text style={styles.statCardValue}>{pendingPermissions.length}</Text>
             </View>
             <Text style={styles.statCardLabel}>Izin menunggu</Text>
           </TouchableOpacity>
@@ -324,12 +346,14 @@ export default function AsistenHomeScreen() {
 
             {/* Progress Bar */}
             <View style={styles.progressBarTrack}>
-              <View
-                style={[
-                  styles.progressBarFill,
-                  { width: `${Math.min(Math.max(spotlightMetrics.percent, 5), 100)}%` },
-                ]}
-              />
+              {spotlightMetrics.percent > 0 && (
+                <View
+                  style={[
+                    styles.progressBarFill,
+                    { width: `${Math.min(spotlightMetrics.percent, 100)}%` },
+                  ]}
+                />
+              )}
             </View>
 
             {/* 3 Kolom Breakdown: Tepat waktu | Terlambat | Belum presensi */}
@@ -338,7 +362,7 @@ export default function AsistenHomeScreen() {
                 <View style={styles.breakdownLabelRow}>
                   <Ionicons name="people-outline" size={15} color="#FFFFFF" />
                   <Text style={styles.breakdownNumber}>
-                    {spotlightMetrics.ontime > 0 ? spotlightMetrics.ontime : 20}
+                    {spotlightMetrics.ontime}
                   </Text>
                 </View>
                 <Text style={styles.breakdownSub}>Tepat waktu</Text>
@@ -350,7 +374,7 @@ export default function AsistenHomeScreen() {
                 <View style={styles.breakdownLabelRow}>
                   <Ionicons name="time-outline" size={15} color="#FFFFFF" />
                   <Text style={styles.breakdownNumber}>
-                    {spotlightMetrics.late > 0 ? spotlightMetrics.late : 4}
+                    {spotlightMetrics.late}
                   </Text>
                 </View>
                 <Text style={styles.breakdownSub}>Terlambat</Text>
@@ -362,7 +386,7 @@ export default function AsistenHomeScreen() {
                 <View style={styles.breakdownLabelRow}>
                   <Ionicons name="person-outline" size={15} color="#FFFFFF" />
                   <Text style={styles.breakdownNumber}>
-                    {spotlightMetrics.absent > 0 ? spotlightMetrics.absent : 6}
+                    {spotlightMetrics.absent}
                   </Text>
                 </View>
                 <Text style={styles.breakdownSub}>Belum presensi</Text>
@@ -463,8 +487,7 @@ export default function AsistenHomeScreen() {
 
           <View style={styles.leaveBannerTextCol}>
             <Text style={styles.leaveBannerTitle}>
-              {pendingPermissions.length > 0 ? pendingPermissions.length : 2} pengajuan
-              izin menunggu
+              {pendingPermissions.length} pengajuan izin menunggu
             </Text>
             <Text style={styles.leaveBannerSub}>
               Perlu ditinjau dan diputuskan.
