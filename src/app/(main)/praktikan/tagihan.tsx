@@ -163,7 +163,7 @@ export default function PraktikanTagihanScreen() {
         : payableFines.map((f) => f.id);
 
     if (targetIds.length === 0) {
-      Alert.alert('Informasi Tagihan', 'Tidak ada tagihan yang perlu dibayar saat ini.');
+      Alert.alert('Informasi Tagihan', 'Tidak ada tagihan yang perlu dibayar saat ini');
       return;
     }
 
@@ -204,7 +204,7 @@ export default function PraktikanTagihanScreen() {
             setSelectedFineIds([]);
             Alert.alert(
               'Pembayaran Berhasil',
-              `Pembayaran ${formatRupiah(totalToPay)} berhasil diverifikasi. Bukti pembayaran tersimpan di tab Riwayat.`
+              `Pembayaran ${formatRupiah(totalToPay)} berhasil diverifikasi. Bukti pembayaran tersimpan di tab Riwayat`
             );
           },
         },
@@ -254,7 +254,7 @@ export default function PraktikanTagihanScreen() {
             );
             Alert.alert(
               'Pembayaran Diterima',
-              `Denda ${item.courseName} berhasil dibayarkan dan telah berstatus Lunas.`
+              `Denda ${item.courseName} berhasil dibayarkan dan telah berstatus Lunas`
             );
           },
         },
@@ -362,7 +362,7 @@ export default function PraktikanTagihanScreen() {
                   <Text style={styles.summaryLabel}>
                     {selectedFineIds.length > 0
                       ? `Total ${selectedFineIds.length} Tagihan Terpilih`
-                      : 'Total Tagihan Belum Dibayar'}
+                      : 'Total Tagihan'}
                   </Text>
                   <Text style={styles.summaryAmount}>
                     {formatRupiah(totalUnpaidAmount)}
@@ -379,7 +379,7 @@ export default function PraktikanTagihanScreen() {
                 activeOpacity={0.85}
                 disabled={payableFines.length === 0}
               >
-                <Text style={styles.bayarSemuaBtnText}>Bayar Semua</Text>
+                <Text style={styles.bayarSemuaBtnText}>Bayar</Text>
               </TouchableOpacity>
             </View>
 
@@ -413,7 +413,7 @@ export default function PraktikanTagihanScreen() {
               )}
             </View>
 
-            {/* List Kartu Denda Aktif */}
+            {/* List Denda Aktif (Divided List tanpa border) */}
             {activeFines.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <Ionicons name="checkmark-circle-outline" size={48} color="#16A34A" />
@@ -423,79 +423,85 @@ export default function PraktikanTagihanScreen() {
                 </Text>
               </View>
             ) : (
-              activeFines.map((item) => {
-                const isPayable = item.status === 'BELUM_DIBAYAR';
-                const isSelected = selectedFineIds.includes(item.id);
+              <View style={styles.groupedListContainer}>
+                {activeFines.map((item, index) => {
+                  const isPayable = item.status === 'BELUM_DIBAYAR';
+                  const isSelected = selectedFineIds.includes(item.id);
+                  const isLast = index === activeFines.length - 1;
 
-                return (
-                  <TouchableOpacity
-                    key={item.id}
-                    style={[
-                      styles.fineCard,
-                      isSelected && styles.fineCardSelected,
-                    ]}
-                    onPress={() => setSelectedDetailFine(item)}
-                    activeOpacity={0.75}
-                  >
-                    {/* Checkbox Pemilihan Satu-satu */}
-                    {isPayable && (
+                  return (
+                    <React.Fragment key={item.id}>
                       <TouchableOpacity
-                        style={styles.checkboxTouch}
-                        onPress={() => handleToggleSelectFine(item.id)}
-                        hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                      >
-                        <Ionicons
-                          name={isSelected ? 'checkbox' : 'square-outline'}
-                          size={22}
-                          color={isSelected ? COLOR_MAROON : '#94A3B8'}
-                        />
-                      </TouchableOpacity>
-                    )}
-
-                    {/* Flask Avatar */}
-                    <View style={styles.flaskAvatar}>
-                      <Ionicons name="flask-outline" size={20} color={COLOR_MAROON} />
-                    </View>
-
-                    {/* Info Tengah */}
-                    <View style={styles.cardInfoCol}>
-                      <Text style={styles.cardTitle} numberOfLines={1}>
-                        {item.title}
-                      </Text>
-                      <Text style={styles.cardSubtitle} numberOfLines={1}>
-                        {item.courseName}
-                      </Text>
-                    </View>
-
-                    {/* Kolom Kanan: Nominal & Status Badge */}
-                    <View style={styles.cardRightCol}>
-                      <Text style={styles.cardAmount}>
-                        {formatRupiah(item.amount)}
-                      </Text>
-
-                      <View
                         style={[
-                          styles.statusBadge,
-                          item.status === 'BELUM_DIBAYAR'
-                            ? styles.statusBadgeUnpaid
-                            : styles.statusBadgePending,
+                          styles.listItemRow,
+                          isSelected && styles.listItemRowSelected,
                         ]}
+                        onPress={() => setSelectedDetailFine(item)}
+                        activeOpacity={0.7}
                       >
-                        <Text
-                          style={[
-                            styles.statusBadgeText,
-                            item.status === 'BELUM_DIBAYAR'
-                              ? styles.statusBadgeTextUnpaid
-                              : styles.statusBadgeTextPending,
-                          ]}
-                        >
-                          {item.status === 'BELUM_DIBAYAR' ? 'Belum Dibayar' : 'Menunggu'}
-                        </Text>
-                      </View>
-                    </View>
-                  </TouchableOpacity>
-                );
-              })
+                        {/* Checkbox Pemilihan Satu-satu */}
+                        {isPayable && (
+                          <TouchableOpacity
+                            style={styles.checkboxTouch}
+                            onPress={() => handleToggleSelectFine(item.id)}
+                            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                          >
+                            <Ionicons
+                              name={isSelected ? 'checkbox' : 'square-outline'}
+                              size={20}
+                              color={isSelected ? COLOR_MAROON : '#CBD5E1'}
+                            />
+                          </TouchableOpacity>
+                        )}
+
+                        {/* Flask Avatar */}
+                        <View style={styles.flaskAvatar}>
+                          <Ionicons name="flask-outline" size={19} color={COLOR_MAROON} />
+                        </View>
+
+                        {/* Info Tengah */}
+                        <View style={styles.cardInfoCol}>
+                          <Text style={styles.cardTitle} numberOfLines={1}>
+                            {item.title}
+                          </Text>
+                          <Text style={styles.cardSubtitle} numberOfLines={1}>
+                            {item.courseName}
+                          </Text>
+                        </View>
+
+                        {/* Kolom Kanan: Nominal & Status Badge */}
+                        <View style={styles.cardRightCol}>
+                          <Text style={styles.cardAmount}>
+                            {formatRupiah(item.amount)}
+                          </Text>
+
+                          <View
+                            style={[
+                              styles.statusBadge,
+                              item.status === 'BELUM_DIBAYAR'
+                                ? styles.statusBadgeUnpaid
+                                : styles.statusBadgePending,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.statusBadgeText,
+                                item.status === 'BELUM_DIBAYAR'
+                                  ? styles.statusBadgeTextUnpaid
+                                  : styles.statusBadgeTextPending,
+                              ]}
+                            >
+                              {item.status === 'BELUM_DIBAYAR' ? 'Belum Dibayar' : 'Menunggu'}
+                            </Text>
+                          </View>
+                        </View>
+                      </TouchableOpacity>
+
+                      {!isLast && <View style={styles.listDivider} />}
+                    </React.Fragment>
+                  );
+                })}
+              </View>
             )}
           </View>
         )}
@@ -515,7 +521,7 @@ export default function PraktikanTagihanScreen() {
               </Text>
             </View>
 
-            {/* List Kartu Riwayat */}
+            {/* List Riwayat (Divided List tanpa border dan tanpa icon) */}
             {historyFines.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <Ionicons name="time-outline" size={48} color="#94A3B8" />
@@ -525,72 +531,65 @@ export default function PraktikanTagihanScreen() {
                 </Text>
               </View>
             ) : (
-              historyFines.map((item) => (
-                <TouchableOpacity
-                  key={item.id}
-                  style={styles.fineCard}
-                  onPress={() => setSelectedDetailFine(item)}
-                  activeOpacity={0.75}
-                >
-                  {/* Status Circle Avatar */}
-                  <View
-                    style={[
-                      styles.flaskAvatar,
-                      item.status === 'LUNAS'
-                        ? styles.avatarLunas
-                        : styles.avatarDibebaskan,
-                    ]}
-                  >
-                    <Ionicons
-                      name={item.status === 'LUNAS' ? 'checkmark' : 'shield-checkmark-outline'}
-                      size={20}
-                      color={item.status === 'LUNAS' ? '#16A34A' : '#9333EA'}
-                    />
-                  </View>
+              <View style={styles.groupedListContainer}>
+                {historyFines.map((item, index) => {
+                  const isLast = index === historyFines.length - 1;
 
-                  {/* Info Tengah */}
-                  <View style={styles.cardInfoCol}>
-                    <Text style={styles.cardTitle} numberOfLines={1}>
-                      {item.title}
-                    </Text>
-                    <Text style={styles.cardSubtitle} numberOfLines={1}>
-                      {item.courseName}
-                    </Text>
-                    {item.paymentDate && (
-                      <Text style={styles.cardDateText}>
-                        {item.paymentDate}
-                      </Text>
-                    )}
-                  </View>
-
-                  {/* Kolom Kanan: Nominal & Status Badge */}
-                  <View style={styles.cardRightCol}>
-                    <Text style={styles.cardAmount}>
-                      {formatRupiah(item.amount)}
-                    </Text>
-
-                    <View
-                      style={[
-                        styles.statusBadge,
-                        item.status === 'LUNAS'
-                          ? styles.statusBadgeLunas
-                          : styles.statusBadgeDibebaskan,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.statusBadgeText,
-                          item.status === 'LUNAS'
-                            ? styles.statusBadgeTextLunas
-                            : styles.statusBadgeTextDibebaskan,
-                        ]}
+                  return (
+                    <React.Fragment key={item.id}>
+                      <TouchableOpacity
+                        style={styles.listItemRow}
+                        onPress={() => setSelectedDetailFine(item)}
+                        activeOpacity={0.7}
                       >
-                        {item.status === 'LUNAS' ? 'Lunas' : 'Dibebaskan'}
-                      </Text>
-                    </View>
-                  </View>
-                </TouchableOpacity>
-              ))
+                        {/* Info Tengah (Tanpa Icon) */}
+                        <View style={styles.cardInfoCol}>
+                          <Text style={styles.cardTitle} numberOfLines={1}>
+                            {item.title}
+                          </Text>
+                          <Text style={styles.cardSubtitle} numberOfLines={1}>
+                            {item.courseName}
+                          </Text>
+                          {item.paymentDate && (
+                            <Text style={styles.cardDateText}>
+                              {item.paymentDate}
+                            </Text>
+                          )}
+                        </View>
+
+                        {/* Kolom Kanan: Nominal & Status Badge */}
+                        <View style={styles.cardRightCol}>
+                          <Text style={styles.cardAmount}>
+                            {formatRupiah(item.amount)}
+                          </Text>
+
+                          <View
+                            style={[
+                              styles.statusBadge,
+                              item.status === 'LUNAS'
+                                ? styles.statusBadgeLunas
+                                : styles.statusBadgeDibebaskan,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.statusBadgeText,
+                                item.status === 'LUNAS'
+                                  ? styles.statusBadgeTextLunas
+                                  : styles.statusBadgeTextDibebaskan,
+                              ]}
+                            >
+                              {item.status === 'LUNAS' ? 'Lunas' : 'Dibebaskan'}
+                            </Text>
+                          </View>
+                        </View>
+                      </TouchableOpacity>
+
+                      {!isLast && <View style={styles.listDivider} />}
+                    </React.Fragment>
+                  );
+                })}
+              </View>
             )}
           </View>
         )}
@@ -738,7 +737,7 @@ export default function PraktikanTagihanScreen() {
                   <View style={styles.modalPendingInfoBox}>
                     <Ionicons name="time" size={16} color="#D97706" />
                     <Text style={styles.modalPendingInfoText}>
-                      Bukti transfer sedang dalam antrean verifikasi kasir lab.
+                      Bukti transfer sedang dalam antrean verifikasi
                     </Text>
                   </View>
                 ) : (
@@ -966,34 +965,41 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= FINE CARDS ================= */
-  fineCard: {
+  /* ================= GROUPED LIST / INSET GROUPED LIST ================= */
+  groupedListContainer: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(16),
-    padding: s(12),
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: s(10),
+    paddingVertical: s(4),
+    paddingHorizontal: s(6),
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
     shadowRadius: 6,
     elevation: 2,
-    borderWidth: 1,
-    borderColor: '#F1E8EC',
   },
-  fineCardSelected: {
-    borderColor: COLOR_MAROON,
-    backgroundColor: '#FFFDFD',
+  listItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: s(12),
+    paddingHorizontal: s(10),
+    borderRadius: s(10),
+  },
+  listItemRowSelected: {
+    backgroundColor: '#FFF7F8',
+  },
+  listDivider: {
+    height: 1,
+    backgroundColor: '#F1F5F9',
+    marginHorizontal: s(8),
   },
   checkboxTouch: {
-    marginRight: s(8),
+    marginRight: s(6),
     padding: s(2),
   },
   flaskAvatar: {
-    width: s(40),
-    height: s(40),
-    borderRadius: s(20),
+    width: s(36),
+    height: s(36),
+    borderRadius: s(18),
     backgroundColor: '#FDE8EC',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1010,7 +1016,7 @@ const styles = StyleSheet.create({
     paddingRight: s(8),
   },
   cardTitle: {
-    fontSize: s(13.5),
+    fontSize: s(13),
     fontWeight: '700',
     color: COLOR_TEXT_DARK,
     marginBottom: s(2),
