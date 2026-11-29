@@ -4,6 +4,7 @@ import {
   Dimensions,
   FlatList,
   Image,
+  Modal,
   RefreshControl,
   StyleSheet,
   Text,
@@ -73,6 +74,47 @@ function getWeekDates(refDate: Date) {
   return week;
 }
 
+function getMonthCalendarDays(year: number, month: number) {
+  const firstDay = new Date(year, month, 1);
+  let startDayOfWeek = firstDay.getDay() - 1;
+  if (startDayOfWeek === -1) startDayOfWeek = 6;
+
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const days: { day: number; dateStr: string; isCurrentMonth: boolean }[] = [];
+
+  const prevMonthLastDate = new Date(year, month, 0).getDate();
+  for (let i = startDayOfWeek - 1; i >= 0; i--) {
+    const d = prevMonthLastDate - i;
+    const dateObj = new Date(year, month - 1, d);
+    days.push({
+      day: d,
+      dateStr: dateObj.toISOString().slice(0, 10),
+      isCurrentMonth: false,
+    });
+  }
+
+  for (let i = 1; i <= daysInMonth; i++) {
+    const dateObj = new Date(year, month, i);
+    days.push({
+      day: i,
+      dateStr: dateObj.toISOString().slice(0, 10),
+      isCurrentMonth: true,
+    });
+  }
+
+  const remaining = (7 - (days.length % 7)) % 7;
+  for (let i = 1; i <= remaining; i++) {
+    const dateObj = new Date(year, month + 1, i);
+    days.push({
+      day: i,
+      dateStr: dateObj.toISOString().slice(0, 10),
+      isCurrentMonth: false,
+    });
+  }
+
+  return days;
+}
+
 export default function PraktikanJadwalScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
@@ -86,6 +128,10 @@ export default function PraktikanJadwalScreen() {
   const [currentWeekRef, setCurrentWeekRef] = useState<Date>(() => new Date());
   const [selectedDateStr, setSelectedDateStr] = useState<string | null>(todayStr);
   const [activeFilter, setActiveFilter] = useState<FilterType | null>(null);
+
+  // Modal Date Picker State
+  const [showDatePickerModal, setShowDatePickerModal] = useState(false);
+  const [modalMonthRef, setModalMonthRef] = useState<Date>(() => new Date());
 
   const weekDays = useMemo(() => getWeekDates(currentWeekRef), [currentWeekRef]);
   const monthYearLabel = useMemo(() => {
@@ -235,24 +281,44 @@ export default function PraktikanJadwalScreen() {
         <View style={styles.calendarCard}>
           {/* Month / Year Navigator */}
           <View style={styles.monthNavRow}>
+            {/* Center cluster: Left arrow, Month Year title, Right arrow */}
+            <View style={styles.monthNavCenterCluster}>
+              <TouchableOpacity
+                onPress={handlePrevWeek}
+                style={styles.navArrowBtn}
+                activeOpacity={0.7}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="chevron-back" size={20} color={COLOR_MAROON} />
+              </TouchableOpacity>
+
+              <Text style={styles.monthNavTitle}>{monthYearLabel}</Text>
+
+              <TouchableOpacity
+                onPress={handleNextWeek}
+                style={styles.navArrowBtn}
+                activeOpacity={0.7}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="chevron-forward" size={20} color={COLOR_MAROON} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Tombol Garis Tiga (Pilih Tanggal Kalender) di sisi kanan */}
             <TouchableOpacity
-              onPress={handlePrevWeek}
-              style={styles.navArrowBtn}
+              onPress={() => {
+                setModalMonthRef(new Date(selectedDateStr || currentWeekRef));
+                setShowDatePickerModal(true);
+              }}
+              style={styles.datePickerTriggerBtn}
               activeOpacity={0.7}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             >
-              <Ionicons name="chevron-back" size={20} color={COLOR_MAROON} />
-            </TouchableOpacity>
-
-            <Text style={styles.monthNavTitle}>{monthYearLabel}</Text>
-
-            <TouchableOpacity
-              onPress={handleNextWeek}
-              style={styles.navArrowBtn}
-              activeOpacity={0.7}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            >
-              <Ionicons name="chevron-forward" size={20} color={COLOR_MAROON} />
+              <View style={styles.filterBarsIcon}>
+                <View style={[styles.filterBarLine, { width: s(15) }]} />
+                <View style={[styles.filterBarLine, { width: s(10) }]} />
+                <View style={[styles.filterBarLine, { width: s(5) }]} />
+              </View>
             </TouchableOpacity>
           </View>
 
@@ -388,7 +454,7 @@ export default function PraktikanJadwalScreen() {
             <Text style={styles.emptySubtitle}>
               {selectedDateStr
                 ? `Tidak ada jadwal praktikum pada ${formatDateIndo(selectedDateStr)}.`
-                : 'Tidak ada jadwal praktikum pada periode ini.'}
+                : 'Tidak ada jadwal praktikum pada periode ini'}
             </Text>
             {selectedDateStr && (
               <TouchableOpacity
@@ -462,6 +528,150 @@ export default function PraktikanJadwalScreen() {
           );
         }}
       />
+
+      {/* ================= MODAL PICKER KALENDER LENGKAP ================= */}
+      <Modal
+        visible={showDatePickerModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowDatePickerModal(false)}
+      >
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setShowDatePickerModal(false)}
+        >
+          <View style={styles.modalCard} onStartShouldSetResponder={() => true}>
+            <View style={styles.modalHeaderRow}>
+              <View style={styles.modalTitleWrap}>
+                <Ionicons name="calendar-outline" size={20} color={COLOR_MAROON} />
+                <Text style={styles.modalTitle}>Pilih Tanggal</Text>
+              </View>
+
+              <TouchableOpacity
+                onPress={() => setShowDatePickerModal(false)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Ionicons name="close" size={22} color={COLOR_TEXT_MUTED} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Modal Month Nav */}
+            <View style={styles.modalMonthNavRow}>
+              <TouchableOpacity
+                onPress={() => {
+                  const prev = new Date(modalMonthRef);
+                  prev.setMonth(prev.getMonth() - 1);
+                  setModalMonthRef(prev);
+                }}
+                style={styles.modalNavBtn}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="chevron-back" size={18} color={COLOR_MAROON} />
+              </TouchableOpacity>
+
+              <Text style={styles.modalMonthNavTitle}>
+                {`${MONTH_NAMES_INDO[modalMonthRef.getMonth()]} ${modalMonthRef.getFullYear()}`}
+              </Text>
+
+              <TouchableOpacity
+                onPress={() => {
+                  const next = new Date(modalMonthRef);
+                  next.setMonth(next.getMonth() + 1);
+                  setModalMonthRef(next);
+                }}
+                style={styles.modalNavBtn}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="chevron-forward" size={18} color={COLOR_MAROON} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Weekday Labels */}
+            <View style={styles.modalWeekHeaderRow}>
+              {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((day) => (
+                <Text key={day} style={styles.modalWeekHeaderDay}>
+                  {day}
+                </Text>
+              ))}
+            </View>
+
+            {/* Calendar Days Grid */}
+            <View style={styles.modalDaysGrid}>
+              {getMonthCalendarDays(
+                modalMonthRef.getFullYear(),
+                modalMonthRef.getMonth()
+              ).map((cell, idx) => {
+                const isSelected = selectedDateStr === cell.dateStr;
+                const hasDot = datesWithSessions.has(cell.dateStr);
+
+                return (
+                  <TouchableOpacity
+                    key={`m-day-${idx}-${cell.dateStr}`}
+                    style={[
+                      styles.modalDayCell,
+                      isSelected && styles.modalDayCellSelected,
+                      !cell.isCurrentMonth && styles.modalDayCellOutside,
+                    ]}
+                    onPress={() => {
+                      const pickedDate = new Date(cell.dateStr);
+                      setCurrentWeekRef(pickedDate);
+                      setSelectedDateStr(cell.dateStr);
+                      setActiveFilter(null);
+                      setShowDatePickerModal(false);
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <Text
+                      style={[
+                        styles.modalDayCellText,
+                        isSelected && styles.modalDayCellTextSelected,
+                        !cell.isCurrentMonth && styles.modalDayCellTextOutside,
+                      ]}
+                    >
+                      {cell.day}
+                    </Text>
+
+                    {hasDot && (
+                      <View
+                        style={[
+                          styles.modalCellDot,
+                          isSelected && styles.modalCellDotSelected,
+                        ]}
+                      />
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {/* Footer Buttons */}
+            <View style={styles.modalFooterRow}>
+              <TouchableOpacity
+                style={styles.modalTodayBtn}
+                onPress={() => {
+                  const now = new Date();
+                  setCurrentWeekRef(now);
+                  setSelectedDateStr(todayStr);
+                  setActiveFilter('today');
+                  setShowDatePickerModal(false);
+                }}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.modalTodayBtnText}>Hari Ini</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.modalCloseBtn}
+                onPress={() => setShowDatePickerModal(false)}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.modalCloseBtnText}>Tutup</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </TouchableOpacity>
+      </Modal>
     </View>
   );
 }
@@ -515,12 +725,36 @@ const styles = StyleSheet.create({
   monthNavRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
+    position: 'relative',
     paddingHorizontal: s(6),
     marginBottom: s(14),
   },
+  monthNavCenterCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: s(12),
+  },
   navArrowBtn: {
     padding: s(4),
+  },
+  datePickerTriggerBtn: {
+    position: 'absolute',
+    right: s(4),
+    padding: s(6),
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  filterBarsIcon: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: s(3),
+  },
+  filterBarLine: {
+    height: s(2),
+    backgroundColor: COLOR_MAROON,
+    borderRadius: s(1),
   },
   monthNavTitle: {
     fontSize: s(16),
@@ -717,5 +951,139 @@ const styles = StyleSheet.create({
     fontSize: s(12.5),
     fontWeight: '600',
     color: COLOR_MAROON,
+  },
+
+  /* ================= MODAL PICKER ================= */
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: s(20),
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: s(360),
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(20),
+    padding: s(18),
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 6,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: s(14),
+  },
+  modalTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(8),
+  },
+  modalTitle: {
+    fontSize: s(16),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+  },
+  modalMonthNavRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: s(8),
+    marginBottom: s(12),
+  },
+  modalNavBtn: {
+    padding: s(6),
+  },
+  modalMonthNavTitle: {
+    fontSize: s(15),
+    fontWeight: '700',
+    color: COLOR_MAROON,
+  },
+  modalWeekHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    marginBottom: s(8),
+  },
+  modalWeekHeaderDay: {
+    width: `${100 / 7}%`,
+    textAlign: 'center',
+    fontSize: s(12),
+    fontWeight: '600',
+    color: COLOR_TEXT_MUTED,
+  },
+  modalDaysGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginBottom: s(14),
+  },
+  modalDayCell: {
+    width: `${100 / 7}%`,
+    height: s(38),
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: s(10),
+    marginVertical: s(2),
+  },
+  modalDayCellSelected: {
+    backgroundColor: COLOR_MAROON,
+  },
+  modalDayCellOutside: {
+    opacity: 0.35,
+  },
+  modalDayCellText: {
+    fontSize: s(13),
+    fontWeight: '600',
+    color: COLOR_TEXT_DARK,
+  },
+  modalDayCellTextSelected: {
+    color: '#FFFFFF',
+  },
+  modalDayCellTextOutside: {
+    color: COLOR_TEXT_MUTED,
+  },
+  modalCellDot: {
+    width: s(4),
+    height: s(4),
+    borderRadius: s(2),
+    backgroundColor: COLOR_MAROON,
+    marginTop: s(2),
+  },
+  modalCellDotSelected: {
+    backgroundColor: '#FFFFFF',
+  },
+  modalFooterRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: s(10),
+    paddingTop: s(10),
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  modalTodayBtn: {
+    paddingVertical: s(8),
+    paddingHorizontal: s(14),
+    borderRadius: s(12),
+    backgroundColor: '#FDE8EC',
+  },
+  modalTodayBtnText: {
+    fontSize: s(13),
+    fontWeight: '600',
+    color: COLOR_MAROON,
+  },
+  modalCloseBtn: {
+    paddingVertical: s(8),
+    paddingHorizontal: s(14),
+    borderRadius: s(12),
+    backgroundColor: '#F1F5F9',
+  },
+  modalCloseBtnText: {
+    fontSize: s(13),
+    fontWeight: '600',
+    color: COLOR_TEXT_MUTED,
   },
 });
