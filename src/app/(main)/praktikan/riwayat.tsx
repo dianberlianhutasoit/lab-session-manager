@@ -65,8 +65,9 @@ export default function PraktikanRiwayatScreen() {
   const { profile } = useAuth();
   const practitionerId = profile?.id;
 
-  // 1. Data Riwayat Kehadiran Pengguna
+  // 1. Data Riwayat Kehadiran Pengguna (100% Real-time dari Database / Context)
   const attendanceList = useMemo(() => {
+    // Ambil data presensi pengguna yang sedang login
     const userRecords = attendance
       .filter((record) => !practitionerId || record.userId === practitionerId)
       .flatMap((record) => {
@@ -75,50 +76,72 @@ export default function PraktikanRiwayatScreen() {
           ? schedules.find((item) => item.id === session.scheduleId)
           : undefined;
         return schedule ? [{ record, schedule, session }] : [];
-      })
-      .sort((a, b) => b.record.recordedAt.localeCompare(a.record.recordedAt));
+      });
 
-    if (userRecords.length === 0) {
-      // Fallback representatif sesuai mockup & instruksi pengguna
-      return [
-        {
-          record: { id: 'att-1', sessionId: 'sess-1', userId: 'user-1', recordedAt: '2025-03-05T09:02:00Z' },
-          schedule: { id: 'sch-1', title: 'Praktikum Kimia Dasar', sessionNumber: 2, room: 'Lab. A', date: '2025-03-05' },
-          session: { id: 'sess-1' },
-          status: 'Hadir',
-          statusType: 'hadir' as AttendanceStatusType,
-        },
-        {
-          record: { id: 'att-2', sessionId: 'sess-2', userId: 'user-1', recordedAt: '2025-02-26T09:18:00Z' },
-          schedule: { id: 'sch-2', title: 'Praktikum Instrumentasi', sessionNumber: 1, room: 'Lab. B', date: '2025-02-26' },
-          session: { id: 'sess-2' },
-          status: 'Terlambat',
-          statusType: 'terlambat' as AttendanceStatusType,
-        },
-        {
-          record: { id: 'att-3', sessionId: 'sess-3', userId: 'user-1', recordedAt: '2025-02-19T09:00:00Z' },
-          schedule: { id: 'sch-3', title: 'Praktikum Operasi Teknik Kimia', sessionNumber: 1, room: 'Lab. C', date: '2025-02-19' },
-          session: { id: 'sess-3' },
+    // Ambil izin yang telah disetujui (APPROVED) sebagai bagian dari riwayat kehadiran berstatus Izin
+    const approvedLeaves = leaveRequests
+      .filter(
+        (req) =>
+          (!practitionerId || req.userId === practitionerId) &&
+          req.status === 'APPROVED'
+      )
+      .flatMap((req) => {
+        const session = sessions.find((item) => item.id === req.sessionId);
+        const schedule = session
+          ? schedules.find((item) => item.id === session.scheduleId)
+          : undefined;
+        // Hindari duplikasi jika sudah tercatat presensi
+        const alreadyInAttendance = userRecords.some((r) => r.session?.id === session?.id);
+        if (alreadyInAttendance) return [];
+        return schedule
+          ? [
+              {
+                record: {
+                  id: `leave-att-${req.id}`,
+                  sessionId: req.sessionId,
+                  userId: req.userId,
+                  recordedAt: req.reviewedAt || req.submittedAt,
+                },
+                schedule,
+                session,
+                isApprovedLeave: true,
+              },
+            ]
+          : [];
+      });
+
+    const combined = [...userRecords, ...approvedLeaves].sort((a, b) =>
+      b.record.recordedAt.localeCompare(a.record.recordedAt)
+    );
+
+    return combined.map((item) => {
+      if ('isApprovedLeave' in item && item.isApprovedLeave) {
+        return {
+          ...item,
           status: 'Izin',
           statusType: 'izin' as AttendanceStatusType,
-        },
-      ];
-    }
-
-    return userRecords.map((item, index) => {
-      const hasLeave = leaveRequests.some(
-        (req) => req.sessionId === item.session?.id && req.userId === practitionerId && req.status === 'APPROVED'
-      );
-      let status = 'Hadir';
-      let statusType: AttendanceStatusType = 'hadir';
-
-      if (hasLeave) {
-        status = 'Izin';
-        statusType = 'izin';
-      } else if (index === 1) {
-        status = 'Terlambat';
-        statusType = 'terlambat';
+        };
       }
+
+      // Hitung keterlambatan berdasarkan waktu sesi + toleransi 10 menit
+      let isLate = false;
+      try {
+        if (item.schedule?.startTime && item.record?.recordedAt) {
+          const recDate = new Date(item.record.recordedAt);
+          if (!isNaN(recDate.getTime())) {
+            const [startHour, startMin] = item.schedule.startTime.split(':').map(Number);
+            const scheduledStart = new Date(recDate);
+            scheduledStart.setHours(startHour, startMin, 0, 0);
+            const toleranceMs = 10 * 60 * 1000;
+            if (recDate.getTime() > scheduledStart.getTime() + toleranceMs) {
+              isLate = true;
+            }
+          }
+        }
+      } catch {}
+
+      const status = isLate ? 'Terlambat' : 'Hadir';
+      const statusType: AttendanceStatusType = isLate ? 'terlambat' : 'hadir';
 
       return {
         ...item,
@@ -137,7 +160,7 @@ export default function PraktikanRiwayatScreen() {
     return attendanceList;
   }, [attendanceList, statusFilter]);
 
-  // 2. Data Riwayat Izin Pengguna
+  // 2. Data Riwayat Izin Pengguna (100% Real-time dari Database / Context)
   const leaveList = useMemo(() => {
     const userLeaves = leaveRequests
       .filter((req) => !practitionerId || req.userId === practitionerId)
@@ -151,52 +174,8 @@ export default function PraktikanRiwayatScreen() {
           schedule,
           session,
         };
-      });
-
-    if (userLeaves.length === 0) {
-      // Fallback representatif sesuai mockup
-      return [
-        {
-          req: {
-            id: 'leave-mock-1',
-            category: 'SAKIT',
-            status: 'PENDING',
-            submittedAt: '2025-03-12',
-            reason: 'Sakit flu berat disertai demam.',
-          },
-          schedule: { id: 'sch-1', title: 'Praktikum Kimia Dasar', sessionNumber: 3, date: '2025-03-12' },
-          session: { id: 'sess-1' },
-          statusText: 'Menunggu',
-          statusType: 'pending' as const,
-        },
-        {
-          req: {
-            id: 'leave-mock-2',
-            category: 'DISPENSASI',
-            status: 'APPROVED',
-            submittedAt: '2025-02-19',
-            reason: 'Mewakili universitas lomba nasional.',
-          },
-          schedule: { id: 'sch-3', title: 'Praktikum Operasi Teknik Kimia', sessionNumber: 1, date: '2025-02-19' },
-          session: { id: 'sess-3' },
-          statusText: 'Disetujui',
-          statusType: 'approved' as const,
-        },
-        {
-          req: {
-            id: 'leave-mock-3',
-            category: 'LAINNYA',
-            status: 'REJECTED',
-            submittedAt: '2025-01-22',
-            reason: 'Keperluan mendadak keluarga.',
-          },
-          schedule: { id: 'sch-2', title: 'Praktikum Instrumentasi', sessionNumber: 1, date: '2025-01-22' },
-          session: { id: 'sess-2' },
-          statusText: 'Ditolak',
-          statusType: 'rejected' as const,
-        },
-      ];
-    }
+      })
+      .sort((a, b) => b.req.submittedAt.localeCompare(a.req.submittedAt));
 
     return userLeaves.map((item) => {
       let statusText = 'Menunggu';
@@ -318,26 +297,32 @@ export default function PraktikanRiwayatScreen() {
           />
         }
       >
-        {/* ================= 3. TAB CONTENT: RIWAYAT KEHADIRAN ================= */}
-        {activeTab === 'kehadiran' && (
-          <View style={styles.sectionContainer}>
-            {/* Backdrop untuk menutup dropdown saat klik di luar */}
-            {dropdownOpen && (
-              <TouchableOpacity
-                style={styles.dropdownBackdrop}
-                activeOpacity={1}
-                onPress={() => setDropdownOpen(false)}
+        {/* ================= 3. SEKSI KONTEN RIWAYAT (KEHADIRAN & IZIN) ================= */}
+        <View style={styles.sectionContainer}>
+          {/* Backdrop untuk menutup dropdown saat klik di luar */}
+          {activeTab === 'kehadiran' && dropdownOpen && (
+            <TouchableOpacity
+              style={styles.dropdownBackdrop}
+              activeOpacity={1}
+              onPress={() => setDropdownOpen(false)}
+            />
+          )}
+
+          {/* Header Bagian - Posisi & Ketinggian Presisi Sama Antara Kehadiran & Izin */}
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionTitleLeft}>
+              <Ionicons
+                name={activeTab === 'kehadiran' ? 'calendar-outline' : 'paper-plane-outline'}
+                size={18}
+                color={COLOR_MAROON}
               />
-            )}
+              <Text style={styles.sectionTitle}>
+                {activeTab === 'kehadiran' ? 'Riwayat Kehadiran' : 'Riwayat Izin'}
+              </Text>
+            </View>
 
-            {/* Header Bagian Kehadiran */}
-            <View style={styles.sectionHeaderRow}>
-              <View style={styles.sectionTitleLeft}>
-                <Ionicons name="calendar-outline" size={18} color={COLOR_MAROON} />
-                <Text style={styles.sectionTitle}>Riwayat Kehadiran</Text>
-              </View>
-
-              {/* Anchor Dropdown: Opsinya muncul langsung di dropdown-nya */}
+            {/* Aksi Kanan - Sama-sama memiliki ketinggian s(32) yang seragam */}
+            {activeTab === 'kehadiran' ? (
               <View style={styles.dropdownAnchorContainer}>
                 <TouchableOpacity
                   style={[
@@ -400,15 +385,25 @@ export default function PraktikanRiwayatScreen() {
                   </View>
                 )}
               </View>
-            </View>
+            ) : (
+              <TouchableOpacity
+                style={styles.actionHeaderBtn}
+                onPress={handleAjukanIzinPress}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.actionHeaderText}>Ajukan Izin +</Text>
+              </TouchableOpacity>
+            )}
+          </View>
 
-            {/* List Kartu Kehadiran */}
-            {attendanceList.length === 0 ? (
+          {/* ================= KONTEN TAB: RIWAYAT KEHADIRAN ================= */}
+          {activeTab === 'kehadiran' &&
+            (attendanceList.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <Ionicons name="calendar-outline" size={44} color="#CBD5E1" />
                 <Text style={styles.emptyTitle}>Belum Ada Riwayat Kehadiran</Text>
                 <Text style={styles.emptySubtitle}>
-                  Data kehadiran Anda pada praktikum semester ini akan muncul di sini.
+                  Data kehadiran Anda pada praktikum semester ini akan muncul di sini
                 </Text>
               </View>
             ) : filteredAttendanceList.length === 0 ? (
@@ -494,44 +489,17 @@ export default function PraktikanRiwayatScreen() {
                   </TouchableOpacity>
                 );
               })
-            )}
-          </View>
-        )}
+            ))}
 
-        {/* ================= 4. TAB CONTENT: RIWAYAT IZIN ================= */}
-        {activeTab === 'izin' && (
-          <View style={styles.sectionContainer}>
-            {/* Header Bagian Izin */}
-            <View style={styles.sectionHeaderRow}>
-              <View style={styles.sectionTitleLeft}>
-                <Ionicons name="paper-plane-outline" size={18} color={COLOR_MAROON} />
-                <Text style={styles.sectionTitle}>Riwayat Izin</Text>
-              </View>
-
-              <TouchableOpacity
-                style={styles.actionHeaderBtn}
-                onPress={handleAjukanIzinPress}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.actionHeaderText}>Ajukan Izin +</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* List Kartu Izin */}
-            {leaveList.length === 0 ? (
+          {/* ================= KONTEN TAB: RIWAYAT IZIN ================= */}
+          {activeTab === 'izin' &&
+            (leaveList.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <Ionicons name="mail-outline" size={44} color="#CBD5E1" />
                 <Text style={styles.emptyTitle}>Belum Ada Pengajuan Izin</Text>
                 <Text style={styles.emptySubtitle}>
-                  Jika berhalangan hadir pada sesi praktikum, Anda dapat mengajukan izin di sini.
+                  Jika berhalangan hadir pada sesi praktikum, Anda dapat mengajukan izin di sini
                 </Text>
-                <TouchableOpacity
-                  style={styles.emptyActionBtn}
-                  onPress={handleAjukanIzinPress}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.emptyActionBtnText}>Ajukan Izin Sekarang</Text>
-                </TouchableOpacity>
               </View>
             ) : (
               leaveList.map((item, index) => {
@@ -601,9 +569,8 @@ export default function PraktikanRiwayatScreen() {
                   </TouchableOpacity>
                 );
               })
-            )}
-          </View>
-        )}
+            ))}
+        </View>
       </ScrollView>
     </View>
   );
@@ -690,6 +657,7 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
   sectionHeaderRow: {
+    height: s(36),
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -699,21 +667,24 @@ const styles = StyleSheet.create({
     zIndex: 50,
   },
   sectionTitleLeft: {
+    height: s(36),
     flexDirection: 'row',
     alignItems: 'center',
     gap: s(6),
   },
   sectionTitle: {
     fontSize: s(15.5),
+    lineHeight: s(22),
     fontWeight: '700',
     color: COLOR_MAROON,
     includeFontPadding: false,
   },
   statusFilterDropdownBtn: {
+    height: s(32),
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: s(4),
-    paddingVertical: s(5),
     paddingHorizontal: s(10),
     backgroundColor: '#FFFFFF',
     borderRadius: s(12),
@@ -727,8 +698,10 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   actionHeaderBtn: {
-    paddingVertical: s(4),
-    paddingHorizontal: s(8),
+    height: s(32),
+    paddingHorizontal: s(10),
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   actionHeaderText: {
     fontSize: s(13),
@@ -851,7 +824,7 @@ const styles = StyleSheet.create({
     padding: s(24),
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: s(14),
+    marginTop: s(5),
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,

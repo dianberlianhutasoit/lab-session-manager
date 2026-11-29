@@ -133,11 +133,7 @@ export default function PraktikanHomeScreen() {
   };
 
   const handleTagihanPress = () => {
-    Alert.alert(
-      'Informasi Tagihan Denda',
-      'Terdapat 1 tagihan denda praktikum yang belum dibayar sebesar Rp50.000 (Keterlambatan / Sanksi Lab). Silakan lakukan penyelesaian di administrasi lab.',
-      [{ text: 'Mengerti' }]
-    );
+    router.push('/praktikan/tagihan' as Href);
   };
 
   const handleNotificationPress = () => {
