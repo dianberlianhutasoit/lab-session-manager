@@ -21,7 +21,7 @@ const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
 const s = (val: number) => Math.round(val * SCALE);
 
 // Color tokens matching modern brand system
-const COLOR_BG = '#F8F5F2';
+const COLOR_BG = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
 const COLOR_BUTTON = '#791636';
 const COLOR_TEXT_DARK = '#1E293B';
@@ -504,10 +504,12 @@ const styles = StyleSheet.create({
     marginTop: s(14),
     paddingVertical: s(14),
     paddingHorizontal: s(12),
-    shadowColor: '#000000',
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
     elevation: 2,
   },
   monthNavRow: {
@@ -584,8 +586,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: s(16),
-    marginTop: s(12),
-    marginBottom: s(6),
+    marginTop: s(10),
+    marginBottom: s(2),
     gap: s(6),
   },
   filterPill: {
@@ -593,7 +595,7 @@ const styles = StyleSheet.create({
     paddingVertical: s(8),
     paddingHorizontal: s(4),
     borderRadius: s(20),
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#E2E8F0',
     alignItems: 'center',
@@ -616,9 +618,9 @@ const styles = StyleSheet.create({
   /* ================= 4. SCHEDULE CARDS LIST ================= */
   listContentContainer: {
     paddingHorizontal: s(16),
-    paddingTop: s(6),
+    paddingTop: s(2),
     paddingBottom: s(36),
-    gap: s(12),
+    gap: s(10),
   },
   scheduleCard: {
     backgroundColor: '#FFFFFF',
@@ -626,10 +628,12 @@ const styles = StyleSheet.create({
     padding: s(14),
     flexDirection: 'row',
     alignItems: 'center',
-    shadowColor: '#000000',
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
     elevation: 2,
   },
   flaskAvatar: {
@@ -679,12 +683,15 @@ const styles = StyleSheet.create({
     padding: s(24),
     alignItems: 'center',
     justifyContent: 'center',
-    marginVertical: s(12),
-    shadowColor: '#000000',
+    marginTop: s(4),
+    marginBottom: s(14),
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 1,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
   },
   emptyTitle: {
     fontSize: s(16),
