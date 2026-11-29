@@ -13,7 +13,7 @@ export default function PraktikanLayout() {
       <Stack.Screen name="jadwal" options={{ title: "Jadwal Praktikum", headerShown: false }} />
       <Stack.Screen name="[id]" options={{ title: "Detail Praktikum", headerShown: false }} />
       <Stack.Screen name="presensi" options={{ title: "Presensi", headerShown: false }} />
-      <Stack.Screen name="riwayat" options={{ title: "Riwayat Kehadiran" }} />
+      <Stack.Screen name="riwayat" options={{ title: "Riwayat Kehadiran", headerShown: false }} />
     </Stack>
   );
 }
