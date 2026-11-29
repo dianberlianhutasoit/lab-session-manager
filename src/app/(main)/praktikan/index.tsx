@@ -22,11 +22,11 @@ const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
 const s = (val: number) => Math.round(val * SCALE);
 
 // Modern color tokens
-const COLOR_BG = '#F8F5F2';
+const COLOR_BG = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
 const COLOR_TEXT_DARK = '#1E293B';
 const COLOR_TEXT_MUTED = '#64748B';
-const COLOR_DIVIDER = '#F1E9E9';
+const COLOR_DIVIDER = '#F1F5F9';
 
 type ScheduledSession = { session: Session; schedule: Schedule };
 
@@ -120,6 +120,10 @@ export default function PraktikanHomeScreen() {
   const terlambatCount = 1;
   const izinCount = myPermissions.length > 0 ? myPermissions.length : 1;
 
+  // Status denda belum dibayar (jika tidak ada / 0, banner tidak akan ditampilkan)
+  const unpaidFineCount = 1;
+  const hasUnpaidFines = unpaidFineCount > 0;
+
   const onRefresh = () => {
     setRefreshing(true);
     setTimeout(() => {
@@ -186,7 +190,29 @@ export default function PraktikanHomeScreen() {
           </View>
         </View>
 
-        {/* ================= 2. TOMBOL AKSI CEPAT: RIWAYAT & TAGIHAN ================= */}
+        {/* ================= 2. BANNER PERINGATAN TAGIHAN DENDA (PALING ATAS, HANYA MUNCUL JIKA ADA) ================= */}
+        {hasUnpaidFines && (
+          <TouchableOpacity
+            style={styles.penaltyBannerCard}
+            onPress={handleTagihanPress}
+            activeOpacity={0.85}
+          >
+            <View style={styles.penaltyIconContainer}>
+              <Ionicons name="alert-circle-outline" size={26} color={COLOR_MAROON} />
+            </View>
+
+            <View style={styles.penaltyTextCol}>
+              <Text style={styles.penaltyTitle}>Ada tagihan denda belum dibayar</Text>
+              <Text style={styles.penaltySubtitle}>
+                <Text style={styles.penaltyAmount}>Rp50.000</Text> ({unpaidFineCount} denda)
+              </Text>
+            </View>
+
+            <Ionicons name="chevron-forward" size={18} color={COLOR_MAROON} />
+          </TouchableOpacity>
+        )}
+
+        {/* ================= 3. TOMBOL AKSI CEPAT: RIWAYAT & TAGIHAN ================= */}
         <View style={styles.quickActionsRow}>
           <TouchableOpacity
             style={styles.actionCard}
@@ -347,26 +373,6 @@ export default function PraktikanHomeScreen() {
             </TouchableOpacity>
           </View>
         </View>
-
-        {/* ================= 6. BANNER CARD: TAGIHAN DENDA ================= */}
-        <TouchableOpacity
-          style={styles.penaltyBannerCard}
-          onPress={handleTagihanPress}
-          activeOpacity={0.85}
-        >
-          <View style={styles.penaltyIconContainer}>
-            <Ionicons name="alert-circle-outline" size={26} color={COLOR_MAROON} />
-          </View>
-
-          <View style={styles.penaltyTextCol}>
-            <Text style={styles.penaltyTitle}>Ada tagihan denda belum dibayar</Text>
-            <Text style={styles.penaltySubtitle}>
-              <Text style={styles.penaltyAmount}>Rp50.000</Text> (1 denda)
-            </Text>
-          </View>
-
-          <Ionicons name="chevron-forward" size={18} color={COLOR_MAROON} />
-        </TouchableOpacity>
       </ScrollView>
     </View>
   );
@@ -421,16 +427,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     paddingHorizontal: s(16),
     gap: s(12),
-    marginTop: s(14),
+    marginTop: s(12),
   },
   actionCard: {
     flex: 1,
     height: s(60),
-    backgroundColor: '#F5E6EA',
-    borderRadius: s(12),
+    backgroundColor: '#FDF2F4',
+    borderWidth: 1,
+    borderColor: '#F8D2DB',
+    borderRadius: s(14),
     alignItems: 'center',
     justifyContent: 'center',
     gap: s(3),
+    shadowColor: COLOR_MAROON,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.03,
+    shadowRadius: 4,
+    elevation: 1,
   },
   actionCardText: {
     fontSize: s(13.5),
@@ -447,10 +460,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: s(16),
     paddingTop: s(16),
     paddingBottom: s(16),
-    shadowColor: '#000000',
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
     elevation: 2,
   },
   cardHeaderRow: {
@@ -563,19 +578,24 @@ const styles = StyleSheet.create({
     backgroundColor: '#F3EEFF',
   },
 
-  /* ================= 6. BANNER TAGIHAN DENDA ================= */
+  /* ================= BANNER TAGIHAN DENDA ================= */
   penaltyBannerCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FDE8EC',
+    backgroundColor: '#FDF2F4',
     borderWidth: 1,
     borderColor: '#F8D2DB',
     borderRadius: s(14),
     marginHorizontal: s(16),
     marginTop: s(14),
-    marginBottom: s(24),
+    marginBottom: s(2),
     paddingVertical: s(12),
     paddingHorizontal: s(14),
+    shadowColor: COLOR_MAROON,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 1.5,
   },
   penaltyIconContainer: {
     marginRight: s(10),
