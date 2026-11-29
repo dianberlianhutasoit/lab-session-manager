@@ -1,8 +1,7 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Stack, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import {
   ActivityIndicator,
-  Alert,
   Dimensions,
   Image,
   ScrollView,
@@ -14,7 +13,6 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import * as Location from 'expo-location';
 import { useSessionContext } from '@/context/session-context';
 import { useAuth } from '@/context/auth-context';
 
@@ -55,9 +53,7 @@ export default function PraktikanDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
-  const [submitting, setSubmitting] = useState(false);
-
-  const { sessions, schedules, attendance, recordAttendance, loading, users, classes } =
+  const { sessions, schedules, attendance, loading, users, classes } =
     useSessionContext();
   const { profile } = useAuth();
 
@@ -141,61 +137,8 @@ export default function PraktikanDetailScreen() {
     ? timeRange
     : 'Data tidak ditemukan';
 
-  const handlePresensi = async () => {
-    if (hasAttended) {
-      Alert.alert('Presensi', 'Anda sudah melakukan presensi pada sesi praktikum ini.');
-      return;
-    }
-
-    if (!isOpen) {
-      Alert.alert(
-        'Sesi Ditutup',
-        'Sesi praktikum ini belum dibuka atau sudah ditutup oleh asisten laboratorium.'
-      );
-      return;
-    }
-
-    if (!practitioner) return;
-
-    try {
-      setSubmitting(true);
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (permission.status !== Location.PermissionStatus.GRANTED) {
-        Alert.alert(
-          'Izin Lokasi Diperlukan',
-          'Izin lokasi GPS diperlukan untuk memverifikasi kehadiran Anda di laboratorium.'
-        );
-        return;
-      }
-
-      const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
-      });
-
-      const success = await recordAttendance(
-        session.id,
-        practitioner.id,
-        new Date().toISOString(),
-        {
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-          accuracy: position.coords.accuracy,
-        }
-      );
-
-      if (success) {
-        Alert.alert('Presensi Berhasil', 'Presensi Anda telah berhasil diverifikasi dan dicatat.');
-      } else {
-        Alert.alert('Informasi Presensi', 'Presensi Anda pada sesi ini sudah tercatat sebelumnya.');
-      }
-    } catch (err) {
-      Alert.alert(
-        'Presensi Gagal',
-        err instanceof Error ? err.message : 'Terjadi kesalahan saat memverifikasi lokasi presensi.'
-      );
-    } finally {
-      setSubmitting(false);
-    }
+  const handlePresensi = () => {
+    router.push(`/praktikan/presensi?id=${session.id}` as Href);
   };
 
   const handleLihatLokasiLab = () => {
@@ -332,38 +275,31 @@ export default function PraktikanDetailScreen() {
 
           {/* 5. Box Status Kehadiran Anda */}
           <View style={styles.attendanceBox}>
-            <Ionicons
-              name={hasAttended ? 'checkmark-circle' : 'checkmark-circle'}
-              size={24}
-              color="#16A34A"
-            />
-            <View style={styles.attendanceBoxCol}>
-              <View style={styles.attendanceHeaderRow}>
-                <Text style={styles.attendanceBoxTitle}>Status Kehadiran Anda</Text>
-                <View
+            <View style={styles.attendanceHeaderRow}>
+              <Text style={styles.attendanceBoxTitle}>Status Kehadiran Anda</Text>
+              <View
+                style={[
+                  styles.attendanceBadge,
+                  hasAttended ? styles.attendanceBadgeAttended : styles.attendanceBadgePending,
+                ]}
+              >
+                <Text
                   style={[
-                    styles.attendanceBadge,
-                    hasAttended ? styles.attendanceBadgeAttended : styles.attendanceBadgePending,
+                    styles.attendanceBadgeText,
+                    hasAttended
+                      ? styles.attendanceBadgeTextAttended
+                      : styles.attendanceBadgeTextPending,
                   ]}
                 >
-                  <Text
-                    style={[
-                      styles.attendanceBadgeText,
-                      hasAttended
-                        ? styles.attendanceBadgeTextAttended
-                        : styles.attendanceBadgeTextPending,
-                    ]}
-                  >
-                    {hasAttended ? 'Hadir' : 'Belum Presensi'}
-                  </Text>
-                </View>
+                  {hasAttended ? 'Hadir' : 'Belum Presensi'}
+                </Text>
               </View>
-              <Text style={styles.attendanceBoxSubtext}>
-                {hasAttended
-                  ? 'Presensi Anda telah berhasil tercatat pada sesi ini.'
-                  : 'Anda belum melakukan presensi pada sesi ini.'}
-              </Text>
             </View>
+            <Text style={styles.attendanceBoxSubtext}>
+              {hasAttended
+                ? 'Presensi Anda telah berhasil tercatat pada sesi ini.'
+                : 'Anda belum melakukan presensi pada sesi ini.'}
+            </Text>
           </View>
         </View>
 
@@ -376,19 +312,12 @@ export default function PraktikanDetailScreen() {
               (hasAttended || !isOpen) && styles.primaryButtonDisabled,
             ]}
             onPress={handlePresensi}
-            disabled={submitting}
             activeOpacity={0.85}
           >
-            {submitting ? (
-              <ActivityIndicator color="#FFFFFF" size="small" />
-            ) : (
-              <>
-                <Ionicons name="qr-code-outline" size={20} color="#FFFFFF" />
-                <Text style={styles.primaryButtonText}>
-                  {hasAttended ? 'Sudah Presensi' : 'Presensi'}
-                </Text>
-              </>
-            )}
+            <Ionicons name="qr-code-outline" size={20} color="#FFFFFF" />
+            <Text style={styles.primaryButtonText}>
+              {hasAttended ? 'Sudah Presensi' : 'Presensi'}
+            </Text>
           </TouchableOpacity>
 
           {/* Tombol Kedua: Lihat Lokasi Lab */}
@@ -578,12 +507,6 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
     padding: s(12),
     marginTop: s(12),
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: s(10),
-  },
-  attendanceBoxCol: {
-    flex: 1,
   },
   attendanceHeaderRow: {
     flexDirection: 'row',
