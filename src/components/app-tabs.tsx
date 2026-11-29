@@ -190,7 +190,23 @@ function CustomLaboraTabBar() {
         </Text>
       </TouchableOpacity>
 
-      {/* 3. Izin (biasa seperti navbar lainnya, tidak dibungkus bulatan QR) */}
+      {/* 3. Maps (berada di antara Jadwal dan Izin) */}
+      <TouchableOpacity
+        style={styles.tabItem}
+        onPress={() => router.push('/maps' as Href)}
+        activeOpacity={0.7}
+      >
+        <Ionicons
+          name={isMaps ? 'location' : 'location-outline'}
+          size={22}
+          color={isMaps ? COLOR_MAROON : COLOR_MUTED}
+        />
+        <Text style={[styles.tabLabel, isMaps && styles.tabLabelActive]}>
+          Maps
+        </Text>
+      </TouchableOpacity>
+
+      {/* 4. Izin (biasa seperti navbar lainnya, tidak dibungkus bulatan QR) */}
       <TouchableOpacity
         style={styles.tabItem}
         onPress={() => router.push('/explore' as Href)}
@@ -206,7 +222,7 @@ function CustomLaboraTabBar() {
         </Text>
       </TouchableOpacity>
 
-      {/* 4. Profil */}
+      {/* 5. Profil */}
       <TouchableOpacity
         style={styles.tabItem}
         onPress={handleProfilPress}
