@@ -26,10 +26,12 @@ function CustomLaboraTabBar() {
   const isPraktikan = profile?.role === 'praktikan';
 
   // Sembunyikan navbar pada sub-halaman praktikan (detail, riwayat, presensi, izin)
+  // Tetap tampilkan navbar di Beranda, Jadwal, dan Profil
   const isSubPage =
     pathname.startsWith('/praktikan/') &&
     pathname !== '/praktikan' &&
-    pathname !== '/praktikan/jadwal';
+    pathname !== '/praktikan/jadwal' &&
+    pathname !== '/praktikan/profil';
 
   if (isSubPage) {
     return null;

@@ -49,14 +49,6 @@ export default function PraktikanProfilScreen() {
   const displayRole =
     profile?.role === 'asisten' ? 'Asisten Praktikum' : 'Praktikan';
 
-  const handleBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace('/praktikan' as Href);
-    }
-  };
-
   const handleConfirmLogout = async () => {
     try {
       setIsLoggingOut(true);
@@ -141,11 +133,11 @@ export default function PraktikanProfilScreen() {
       <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* ================= 1. HEADER BATIK DENGAN TOMBOL BACK ================= */}
+      {/* ================= 1. HEADER BATIK ================= */}
       <View
         style={[
           styles.headerBackground,
-          { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(10) },
+          { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(14) },
         ]}
       >
         <Image
@@ -154,19 +146,8 @@ export default function PraktikanProfilScreen() {
           resizeMode="cover"
         />
 
-        <View style={styles.headerContentRow}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={handleBack}
-            activeOpacity={0.7}
-            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-          >
-            <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
-          </TouchableOpacity>
-
+        <View style={styles.headerTitleContainer}>
           <Text style={styles.headerTitle}>Profil</Text>
-
-          <View style={styles.headerRightPlaceholder} />
         </View>
       </View>
 
@@ -174,7 +155,7 @@ export default function PraktikanProfilScreen() {
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: Math.max(safeAreaInsets.bottom, s(20)) + s(30) },
+          { paddingBottom: Math.max(safeAreaInsets.bottom, s(20)) + s(84) },
         ]}
         showsVerticalScrollIndicator={false}
       >
@@ -371,29 +352,22 @@ const styles = StyleSheet.create({
   headerBackground: {
     width: '100%',
     backgroundColor: COLOR_MAROON,
-    paddingHorizontal: s(16),
-    paddingBottom: s(18),
+    paddingHorizontal: s(20),
+    paddingBottom: s(22),
     position: 'relative',
     overflow: 'hidden',
   },
-  headerContentRow: {
-    flexDirection: 'row',
+  headerTitleContainer: {
     alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  backButton: {
-    padding: s(6),
-    borderRadius: s(12),
+    justifyContent: 'center',
   },
   headerTitle: {
-    fontSize: s(17),
+    fontSize: s(20),
     fontWeight: '700',
     color: '#FFFFFF',
+    letterSpacing: 0.3,
     textAlign: 'center',
     includeFontPadding: false,
-  },
-  headerRightPlaceholder: {
-    width: s(36),
   },
 
   /* ================= PROFILE CARD ================= */
