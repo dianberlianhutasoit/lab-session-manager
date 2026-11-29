@@ -41,7 +41,7 @@ function CustomLaboraTabBar() {
     pathname === '/praktikan/riwayat' ||
     pathname === '/explore';
   const isMaps = pathname === '/maps';
-  const isProfil = false;
+  const isProfil = pathname === '/praktikan/profil';
 
   const handleQRScan = () => {
     // Cari sesi yang sedang OPEN
@@ -58,18 +58,22 @@ function CustomLaboraTabBar() {
   };
 
   const handleProfilPress = () => {
-    Alert.alert(
-      'Profil Pengguna',
-      `Nama: ${profile?.name || 'Mahasiswa'}\nNIM: ${profile?.nim || '-'}\nEmail: ${profile?.email || '-'}\nPeran: ${profile?.role === 'praktikan' ? 'Praktikan' : 'Asisten Lab'}`,
-      [
-        {
-          text: 'Keluar Akun',
-          style: 'destructive',
-          onPress: () => void logout(),
-        },
-        { text: 'Tutup', style: 'cancel' },
-      ]
-    );
+    if (isPraktikan) {
+      router.push('/praktikan/profil' as Href);
+    } else {
+      Alert.alert(
+        'Profil Pengguna',
+        `Nama: ${profile?.name || 'Mahasiswa'}\nNIM: ${profile?.nim || '-'}\nEmail: ${profile?.email || '-'}\nPeran: Asisten Lab`,
+        [
+          {
+            text: 'Keluar Akun',
+            style: 'destructive',
+            onPress: () => void logout(),
+          },
+          { text: 'Tutup', style: 'cancel' },
+        ]
+      );
+    }
   };
 
   return (
