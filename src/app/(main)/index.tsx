@@ -474,7 +474,7 @@ export default function AsistenHomeScreen() {
           </View>
         )}
 
-        {/* ================= 5. QUICK BANNERS (IZIN & PETA) ================= */}
+        {/* ================= 5. QUICK BANNERS (IZIN) ================= */}
         {/* Banner Pengajuan Izin Menunggu */}
         <TouchableOpacity
           style={styles.leaveBannerCard}
@@ -495,26 +495,6 @@ export default function AsistenHomeScreen() {
           </View>
 
           <Ionicons name="chevron-forward" size={18} color="#92400E" />
-        </TouchableOpacity>
-
-        {/* Banner Peta Laboratorium */}
-        <TouchableOpacity
-          style={styles.mapsBannerCard}
-          onPress={() => router.push('/maps' as Href)}
-          activeOpacity={0.85}
-        >
-          <View style={styles.mapsBannerIconCircle}>
-            <Ionicons name="location-outline" size={22} color={COLOR_MAROON} />
-          </View>
-
-          <View style={styles.mapsBannerTextCol}>
-            <Text style={styles.mapsBannerTitle}>Peta Laboratorium</Text>
-            <Text style={styles.mapsBannerSub}>
-              Lihat lokasi dan aktivitas laboratorium.
-            </Text>
-          </View>
-
-          <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
         </TouchableOpacity>
       </ScrollView>
 
@@ -924,45 +904,5 @@ const styles = StyleSheet.create({
   leaveBannerSub: {
     fontSize: s(11.5),
     color: '#B45309',
-  },
-
-  mapsBannerCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#F1F5F9',
-    borderRadius: s(14),
-    marginHorizontal: s(16),
-    marginTop: s(10),
-    paddingVertical: s(12),
-    paddingHorizontal: s(14),
-    shadowColor: '#64748B',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1.5,
-  },
-  mapsBannerIconCircle: {
-    width: s(36),
-    height: s(36),
-    borderRadius: s(18),
-    backgroundColor: '#FDF2F4',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: s(12),
-  },
-  mapsBannerTextCol: {
-    flex: 1,
-  },
-  mapsBannerTitle: {
-    fontSize: s(13.5),
-    fontWeight: '700',
-    color: COLOR_TEXT_DARK,
-    marginBottom: s(2),
-  },
-  mapsBannerSub: {
-    fontSize: s(11.5),
-    color: COLOR_TEXT_MUTED,
   },
 });

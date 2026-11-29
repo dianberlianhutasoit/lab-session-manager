@@ -399,7 +399,7 @@ export default function SessionDetailScreen() {
             {/* Card Monitoring Presensi */}
             <TouchableOpacity
               style={styles.navMenuCard}
-              onPress={() => setShowMonitoringModal(true)}
+              onPress={() => router.push(`/praktikan/monitoring?sessionId=${session.id}` as any)}
               activeOpacity={0.75}
             >
               <View style={styles.navMenuLeftGroup}>
