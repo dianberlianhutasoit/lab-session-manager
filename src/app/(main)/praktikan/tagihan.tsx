@@ -21,7 +21,7 @@ const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
 const s = (val: number) => Math.round(val * SCALE);
 
 // Color tokens matching modern brand system
-const COLOR_BG = '#F8F5F2';
+const COLOR_BG = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
 const COLOR_BUTTON = '#791636';
 const COLOR_TEXT_DARK = '#1E293B';
@@ -818,7 +818,7 @@ const styles = StyleSheet.create({
     marginHorizontal: s(16),
     marginTop: s(14),
     marginBottom: s(6),
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F8FAFC',
     borderRadius: s(24),
     padding: s(4),
     borderWidth: 1,
@@ -971,10 +971,12 @@ const styles = StyleSheet.create({
     borderRadius: s(16),
     paddingVertical: s(4),
     paddingHorizontal: s(6),
-    shadowColor: '#000000',
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
     elevation: 2,
   },
   listItemRow: {
@@ -1092,11 +1094,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: s(12),
-    shadowColor: '#000000',
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 1,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
   },
   emptyTitle: {
     fontSize: s(15.5),
