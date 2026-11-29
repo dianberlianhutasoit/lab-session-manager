@@ -37,6 +37,7 @@ import {
   firestoreDeleteClass,
   firestoreDeleteLab,
   firestoreDeleteSessionAndSchedule,
+  firestorePayFine,
   firestoreRecordAttendance,
   firestoreReviewLeaveRequest,
   firestoreSubmitLeaveRequest,
@@ -51,6 +52,7 @@ import type {
   Attendance,
   AttendanceLocationPayload,
   AttendanceRecord,
+  FineItem,
   Lab,
   LabClass,
   LabClassFormInput,
@@ -162,6 +164,9 @@ interface SessionContextValue {
     ongoing: { session: Session; schedule: Schedule } | null;
     next: { session: Session; schedule: Schedule } | null;
   };
+  // Tagihan & Denda Praktikan
+  fines: FineItem[];
+  payFine: (fineId: string, paymentMethod?: string) => Promise<boolean>;
 }
 
 const SessionContext = createContext<SessionContextValue | undefined>(undefined);
@@ -178,6 +183,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [attendance, setAttendance] = useState<Attendance[]>(initialAttendance);
   const [labs, setLabs] = useState<Lab[]>(initialLabs);
   const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>(initialLeaveRequests);
+  const [fines, setFines] = useState<FineItem[]>([]);
   const [reviewingLeaveIds, setReviewingLeaveIds] = useState<string[]>([]);
   const [lastRealtimeSyncAt, setLastRealtimeSyncAt] = useState<string>(
     () => new Date().toISOString()
@@ -237,29 +243,25 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       });
 
     const unsubClasses = subscribeToCollection<LabClass>(COLLECTIONS.CLASSES, (items) => {
-      if (items.length > 0) setClasses(items);
+      setClasses(items);
     });
 
     const unsubSchedules = subscribeToCollection<Schedule>(COLLECTIONS.SCHEDULES, (items) => {
-      if (items.length > 0) setSchedules(items);
+      setSchedules(items);
     });
 
     const unsubSessions = subscribeToCollection<Session>(COLLECTIONS.SESSIONS, (items) => {
-      if (items.length > 0) {
-        setSessions(items);
-        markRealtimeSync();
-      }
+      setSessions(items);
+      markRealtimeSync();
     });
 
     const unsubLogs = subscribeToCollection<SessionStatusLog>(
       COLLECTIONS.STATUS_LOGS,
       (items) => {
-        if (items.length > 0) {
-          const sorted = [...items].sort((a, b) =>
-            b.changedAt.localeCompare(a.changedAt)
-          );
-          setStatusLogs(sorted);
-        }
+        const sorted = [...items].sort((a, b) =>
+          b.changedAt.localeCompare(a.changedAt)
+        );
+        setStatusLogs(sorted);
       }
     );
 
@@ -271,30 +273,28 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     const unsubLeaves = subscribeToCollection<LeaveRequest>(
       COLLECTIONS.LEAVE_REQUESTS,
       (items) => {
-        if (items.length > 0) {
-          const sorted = [...items].sort((a, b) =>
-            b.submittedAt.localeCompare(a.submittedAt)
-          );
-          setLeaveRequests(sorted);
+        const sorted = [...items].sort((a, b) =>
+          b.submittedAt.localeCompare(a.submittedAt)
+        );
+        setLeaveRequests(sorted);
 
-          // Sinkronisasi real-time ke model permissions agar antarmuka riwayat praktikan ter-update otomatis
-          const mappedPermissions: Permission[] = sorted.map((req) => ({
-            id: req.id,
-            sessionId: req.sessionId,
-            userId: req.userId,
-            studentName: req.userName,
-            studentEmail: req.userEmail,
-            reason: req.reason,
-            sentiment: req.sentiment,
-            category: req.category as PermissionCategory,
-            aiAnalysis: req.aiAnalysis,
-            status: req.status,
-            createdAt: req.submittedAt,
-          }));
-          setPermissions(mappedPermissions);
+        // Sinkronisasi real-time ke model permissions agar antarmuka riwayat praktikan ter-update otomatis
+        const mappedPermissions: Permission[] = sorted.map((req) => ({
+          id: req.id,
+          sessionId: req.sessionId,
+          userId: req.userId,
+          studentName: req.userName,
+          studentEmail: req.userEmail,
+          reason: req.reason,
+          sentiment: req.sentiment,
+          category: req.category as PermissionCategory,
+          aiAnalysis: req.aiAnalysis,
+          status: req.status,
+          createdAt: req.submittedAt,
+        }));
+        setPermissions(mappedPermissions);
 
-          markRealtimeSync();
-        }
+        markRealtimeSync();
       }
     );
 
@@ -303,10 +303,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     });
 
     const unsubLabs = subscribeToCollection<Lab>(COLLECTIONS.LABS, (items) => {
-      if (items.length > 0) {
-        setLabs(items);
-        markRealtimeSync();
-      }
+      setLabs(items);
+      markRealtimeSync();
+    });
+
+    const unsubFines = subscribeToCollection<FineItem>(COLLECTIONS.FINES, (items) => {
+      setFines(items);
+      markRealtimeSync();
     });
 
     return () => {
@@ -319,6 +322,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       unsubLeaves?.();
       unsubUsers?.();
       unsubLabs?.();
+      unsubFines?.();
     };
   }, [markRealtimeSync]);
 
@@ -1415,6 +1419,36 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [labs, schedules, sessions]
   );
 
+  const payFine = useCallback(
+    async (fineId: string, paymentMethod?: string): Promise<boolean> => {
+      try {
+        await firestorePayFine(fineId, paymentMethod);
+        const today = new Date().toLocaleDateString('id-ID', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+        });
+        setFines((prev) =>
+          prev.map((f) =>
+            f.id === fineId
+              ? {
+                  ...f,
+                  status: 'LUNAS',
+                  paymentDate: today,
+                  paymentMethod: paymentMethod || 'QRIS Laboratorium',
+                }
+              : f
+          )
+        );
+        return true;
+      } catch (err) {
+        console.warn('[SessionContext] Gagal bayar denda:', err);
+        return false;
+      }
+    },
+    []
+  );
+
   const value = useMemo(
     () => ({
       classes,
@@ -1468,6 +1502,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       deleteLab,
       getLabById,
       getLabActivity,
+      fines,
+      payFine,
     }),
     [
       classes,
@@ -1520,6 +1556,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       deleteLab,
       getLabById,
       getLabActivity,
+      fines,
+      payFine,
     ]
   );
 

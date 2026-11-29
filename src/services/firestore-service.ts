@@ -44,6 +44,7 @@ export const COLLECTIONS = {
   LEAVE_REQUESTS: "leave_requests",
   USERS: "users",
   LABS: "labs",
+  FINES: "fines",
 } as const;
 
 /**
@@ -555,4 +556,28 @@ export async function firestoreUpdateLab(
 export async function firestoreDeleteLab(labId: string): Promise<void> {
   if (!db) return;
   await deleteDoc(doc(db, COLLECTIONS.LABS, labId));
+}
+
+/**
+ * Update status pembayaran denda di Firestore (collection: fines)
+ */
+export async function firestorePayFine(
+  fineId: string,
+  paymentMethod: string = "QRIS Laboratorium",
+): Promise<void> {
+  if (!db) return;
+  const today = new Date().toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+  await updateDoc(
+    doc(db, COLLECTIONS.FINES, fineId),
+    stripUndefined({
+      status: "LUNAS",
+      paymentDate: today,
+      paymentMethod,
+      updatedAt: new Date().toISOString(),
+    }),
+  );
 }

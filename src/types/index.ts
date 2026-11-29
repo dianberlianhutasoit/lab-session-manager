@@ -252,3 +252,23 @@ export interface SessionScheduleFormInput {
   assistantId: string;
   status?: SessionStatus;
 }
+
+/**
+ * Representasi Tagihan & Denda Praktikan (collection: fines)
+ */
+export type FineStatus = "BELUM_DIBAYAR" | "MENUNGGU" | "LUNAS" | "DIBEBASKAN";
+
+export interface FineItem {
+  id: string;
+  userId?: string;
+  title: string;
+  courseName: string;
+  sessionFull: string;
+  tolerance: string;
+  checkInTime: string;
+  reason: string;
+  amount: number;
+  status: FineStatus;
+  paymentDate?: string;
+  paymentMethod?: string;
+}
