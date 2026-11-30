@@ -156,6 +156,9 @@ export function LabActivitySheet({
       >
         <View style={styles.dragHandle} />
         <View style={styles.swipeHintRow}>
+          <Text style={styles.swipeHintText}>
+            {isExpanded ? 'Geser ke bawah untuk ringkas' : 'Geser ke atas untuk detail'}
+          </Text>
         </View>
       </TouchableOpacity>
 
@@ -201,56 +204,19 @@ export function LabActivitySheet({
       {/* Divider */}
       <View style={styles.divider} />
 
-      {/* Activity Rows */}
-      <View style={styles.activityContainer}>
-        <View style={styles.activityRow}>
-          <Ionicons
-            name="calendar-outline"
-            size={15}
-            color="#64102A"
-            style={styles.calendarIcon}
-          />
-          <Text style={styles.activityText} numberOfLines={1}>
-            <Text style={styles.activityLabel}>Sedang berlangsung: </Text>
-            <Text style={styles.activityValue}>
-              {activity.ongoing
-                ? activity.ongoing.schedule.title
-                : 'Praktikum Basis Data'}
-            </Text>
-          </Text>
-        </View>
-
-        <View style={styles.activityRow}>
-          <Ionicons
-            name="calendar-outline"
-            size={15}
-            color="#64102A"
-            style={styles.calendarIcon}
-          />
-          <Text style={styles.activityText} numberOfLines={1}>
-            <Text style={styles.activityLabel}>Jadwal berikutnya: </Text>
-            <Text style={styles.activityValue}>
-              {activity.next
-                ? `Selasa, 21 Jan 2025 • ${activity.next.schedule.startTime} – ${activity.next.schedule.endTime} WIB`
-                : 'Selasa, 21 Jan 2025 • 15.30 – 17.30 WIB'}
-            </Text>
-          </Text>
-        </View>
-      </View>
-
-      {/* ================= DETAIL LABORATORIUM (DITAMPILKAN KETIKA DI-SWIPE UP) ================= */}
+      {/* ================= DETAIL LABORATORIUM (DITAMPILKAN KETIKA DI-SWIPE UP SEBAGAI LIST DENGAN GARIS TIPIS) ================= */}
       {isExpanded ? (
         <ScrollView
           style={styles.expandedScrollView}
           showsVerticalScrollIndicator={false}
           bounces={false}
         >
-          <View style={styles.detailCard}>
+          <View style={styles.detailListContainer}>
             <Text style={styles.detailSectionTitle}>Informasi Laboratorium</Text>
 
-            <View style={styles.detailRow}>
+            <View style={styles.detailListItem}>
               <View style={styles.detailLabelCol}>
-                <Ionicons name="business-outline" size={14} color="#64102A" style={{ marginRight: 6 }} />
+                <Ionicons name="business-outline" size={15} color="#64102A" style={{ marginRight: 8 }} />
                 <Text style={styles.detailLabel}>Gedung & Ruangan</Text>
               </View>
               <Text style={styles.detailValue}>
@@ -258,17 +224,17 @@ export function LabActivitySheet({
               </Text>
             </View>
 
-            <View style={styles.detailRow}>
+            <View style={styles.detailListItem}>
               <View style={styles.detailLabelCol}>
-                <Ionicons name="radio-outline" size={14} color="#64102A" style={{ marginRight: 6 }} />
+                <Ionicons name="radio-outline" size={15} color="#64102A" style={{ marginRight: 8 }} />
                 <Text style={styles.detailLabel}>Radius Geofence</Text>
               </View>
               <Text style={styles.detailValue}>{lab.radius || 30} meter</Text>
             </View>
 
-            <View style={styles.detailRow}>
+            <View style={styles.detailListItem}>
               <View style={styles.detailLabelCol}>
-                <Ionicons name="people-outline" size={14} color="#64102A" style={{ marginRight: 6 }} />
+                <Ionicons name="people-outline" size={15} color="#64102A" style={{ marginRight: 8 }} />
                 <Text style={styles.detailLabel}>Kapasitas</Text>
               </View>
               <Text style={styles.detailValue}>
@@ -276,9 +242,9 @@ export function LabActivitySheet({
               </Text>
             </View>
 
-            <View style={styles.detailRow}>
+            <View style={styles.detailListItem}>
               <View style={styles.detailLabelCol}>
-                <Ionicons name="location-outline" size={14} color="#64102A" style={{ marginRight: 6 }} />
+                <Ionicons name="location-outline" size={15} color="#64102A" style={{ marginRight: 8 }} />
                 <Text style={styles.detailLabel}>Jarak & Status</Text>
               </View>
               <View style={styles.distanceBadgeRow}>
@@ -308,9 +274,9 @@ export function LabActivitySheet({
             </View>
 
             {ongoingAssistant ? (
-              <View style={styles.detailRow}>
+              <View style={styles.detailListItem}>
                 <View style={styles.detailLabelCol}>
-                  <Ionicons name="person-outline" size={14} color="#64102A" style={{ marginRight: 6 }} />
+                  <Ionicons name="person-outline" size={15} color="#64102A" style={{ marginRight: 8 }} />
                   <Text style={styles.detailLabel}>Asisten Jaga</Text>
                 </View>
                 <Text style={styles.detailValue}>{ongoingAssistant.name}</Text>
@@ -318,9 +284,9 @@ export function LabActivitySheet({
             ) : null}
 
             {lab.description ? (
-              <View style={[styles.detailRow, { alignItems: 'flex-start' }]}>
+              <View style={[styles.detailListItem, { alignItems: 'flex-start' }]}>
                 <View style={[styles.detailLabelCol, { marginTop: 2 }]}>
-                  <Ionicons name="information-circle-outline" size={14} color="#64102A" style={{ marginRight: 6 }} />
+                  <Ionicons name="information-circle-outline" size={15} color="#64102A" style={{ marginRight: 8 }} />
                   <Text style={styles.detailLabel}>Keterangan</Text>
                 </View>
                 <Text style={[styles.detailValue, { flex: 1, textAlign: 'right' }]}>
@@ -486,51 +452,28 @@ const styles = StyleSheet.create({
     backgroundColor: '#F1E9E9',
     marginVertical: 10,
   },
-  activityContainer: {
-    gap: 7,
-    marginBottom: 12,
-  },
-  activityRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  calendarIcon: {
-    marginRight: 8,
-  },
-  activityText: {
-    fontSize: 12,
-    flex: 1,
-  },
-  activityLabel: {
-    fontWeight: '700',
-    color: '#1E293B',
-  },
-  activityValue: {
-    color: '#475569',
-  },
   expandedScrollView: {
     maxHeight: 250,
     marginBottom: 10,
   },
-  detailCard: {
-    backgroundColor: '#FDFBFB',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#F1E5E5',
-    padding: 12,
-    gap: 8,
+  detailListContainer: {
+    paddingVertical: 4,
     marginBottom: 8,
   },
   detailSectionTitle: {
     fontSize: 13,
     fontWeight: '700',
     color: '#64102A',
-    marginBottom: 4,
+    marginBottom: 6,
+    paddingBottom: 4,
   },
-  detailRow: {
+  detailListItem: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#F1E9E9',
   },
   detailLabelCol: {
     flexDirection: 'row',

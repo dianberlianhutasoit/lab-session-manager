@@ -268,7 +268,7 @@ export default function MapsScreen() {
             <Ionicons name="search" size={17} color="#8E7F7F" style={styles.searchIcon} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Cari laboratorium (mis. Lab. Basis Data)"
+              placeholder="Cari Laboratorium"
               placeholderTextColor="#8E7F7F"
               value={searchQuery}
               onChangeText={setSearchQuery}
@@ -676,7 +676,7 @@ const styles = StyleSheet.create({
   zoomControlsContainer: {
     position: 'absolute',
     right: 14,
-    bottom: 250,
+    bottom: 160,
     width: 40,
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
