@@ -1,7 +1,6 @@
 import React from 'react';
 import { Tabs, useRouter, usePathname, type Href } from 'expo-router';
 import {
-  Alert,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -25,14 +24,15 @@ function CustomLaboraTabBar() {
 
   const isPraktikan = profile?.role === 'praktikan';
 
-  // Sembunyikan navbar pada sub-halaman praktikan (detail, riwayat, presensi, notifikasi)
-  // Tetap tampilkan navbar di Beranda, Jadwal, Izin, dan Profil
+  // Sembunyikan navbar pada sub-halaman tertentu (detail sesi [id], detail izin, notifikasi)
+  // Tetap tampilkan navbar di Beranda, Jadwal, Izin, Profil, dan Scan Presensi (sesuai mockup)
   const isSubPage =
     pathname.startsWith('/praktikan/') &&
     pathname !== '/praktikan' &&
     pathname !== '/praktikan/jadwal' &&
     pathname !== '/praktikan/izin' &&
-    pathname !== '/praktikan/profil';
+    pathname !== '/praktikan/profil' &&
+    pathname !== '/praktikan/presensi';
 
   if (isSubPage) {
     return null;
@@ -51,13 +51,9 @@ function CustomLaboraTabBar() {
     // Cari sesi yang sedang OPEN
     const openSession = sessions.find((s) => s.status === 'OPEN');
     if (openSession) {
-      router.push(`/praktikan/${openSession.id}` as Href);
+      router.push(`/praktikan/presensi?sessionId=${openSession.id}` as Href);
     } else {
-      Alert.alert(
-        'Presensi QR',
-        'Belum ada sesi praktikum yang sedang aktif dibuka untuk presensi QR saat ini.',
-        [{ text: 'Mengerti' }]
-      );
+      router.push('/praktikan/presensi' as Href);
     }
   };
 

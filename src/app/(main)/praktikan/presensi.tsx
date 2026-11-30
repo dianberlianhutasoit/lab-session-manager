@@ -1,48 +1,76 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Ionicons } from "@expo/vector-icons";
+import * as Location from "expo-location";
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Dimensions,
+  Animated,
+  Easing,
   Image,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
-} from 'react-native';
-import { StatusBar } from 'expo-status-bar';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
-import * as Location from 'expo-location';
-import { useSessionContext } from '@/context/session-context';
-import { useAuth } from '@/context/auth-context';
-import { findLabForRoom, distanceInMeters } from '@/utils/attendance-location';
-import { getLabLocationForRoom, formatDistance } from '@/constants/lab-location';
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
-const s = (val: number) => Math.round(val * SCALE);
+import { formatDistance, getLabLocationForRoom } from "@/constants/lab-location";
+import { useAuth } from "@/context/auth-context";
+import { useSessionContext } from "@/context/session-context";
+import { distanceInMeters, findLabForRoom } from "@/utils/attendance-location";
 
-// Brand theme colors
-const COLOR_BG = '#FFFFFF';
-const COLOR_MAROON = '#64102A';
-const COLOR_BUTTON = '#791636';
-const COLOR_TEXT_DARK = '#1E293B';
-const COLOR_TEXT_MUTED = '#64748B';
-const COLOR_DIVIDER = '#F1F5F9';
+const COLOR_MAROON = "#64102A";
+const COLOR_BG = "#FDFBF9";
+const COLOR_TEXT_PRIMARY = "#0F172A";
+const COLOR_TEXT_SECONDARY = "#64748B";
+const COLOR_BORDER = "#E2E8F0";
 
-export default function PraktikanPresensiScreen() {
-  const params = useLocalSearchParams<{ id?: string; sessionId?: string }>();
-  const sessionId = params.sessionId || params.id;
+function formatDateIndo(dateStr?: string): string {
+  if (!dateStr) return "Selasa, 21 Jan 2025";
+  const dateObj = new Date(dateStr);
+  if (isNaN(dateObj.getTime())) return dateStr;
+  const days = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+  const months = [
+    "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+    "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+  ];
+  const dayName = days[dateObj.getDay()];
+  const dayNum = dateObj.getDate();
+  const monthName = months[dateObj.getMonth()];
+  const year = dateObj.getFullYear();
+  return `${dayName}, ${dayNum} ${monthName} ${year}`;
+}
+
+function formatTime(timeStr?: string): string {
+  if (!timeStr) return "-";
+  return timeStr.replace(":", ".");
+}
+
+export default function ScanPresensiScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ id?: string; sessionId?: string }>();
+  const targetSessionId = params.sessionId || params.id;
 
-  const [submitting, setSubmitting] = useState(false);
+  const {
+    sessions,
+    schedules,
+    attendance,
+    recordAttendance,
+    labs,
+  } = useSessionContext();
+  const { profile } = useAuth();
+
+  // State hardware & scanner
   const [gpsLoading, setGpsLoading] = useState(true);
   const [permissionStatus, setPermissionStatus] = useState<
-    Location.PermissionStatus | 'undetermined'
-  >('undetermined');
+    Location.PermissionStatus | "undetermined"
+  >("undetermined");
   const [gpsServicesEnabled, setGpsServicesEnabled] = useState(true);
   const [currentCoords, setCurrentCoords] = useState<{
     latitude: number;
@@ -50,50 +78,71 @@ export default function PraktikanPresensiScreen() {
     accuracy: number | null;
   } | null>(null);
 
-  const { sessions, schedules, attendance, recordAttendance, loading, labs } =
-    useSessionContext();
-  const { profile } = useAuth();
+  const [torchOn, setTorchOn] = useState(false);
+  const [cameraFacingBack, setCameraFacingBack] = useState(true);
+  const [isScanning, setIsScanning] = useState(false);
+  const [showManualModal, setShowManualModal] = useState(false);
+  const [manualCode, setManualCode] = useState("");
+  const [submittingManual, setSubmittingManual] = useState(false);
+
+  // Animasi Laser Scanner
+  const [scanLineAnim] = useState(() => new Animated.Value(0));
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(scanLineAnim, {
+          toValue: 1,
+          duration: 1800,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(scanLineAnim, {
+          toValue: 0,
+          duration: 1800,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [scanLineAnim]);
 
   // Temukan sesi aktif atau yang diteruskan dari id
   const session = useMemo(() => {
-    if (sessionId) {
-      return sessions.find((item) => item.id === sessionId);
+    if (targetSessionId) {
+      const match = sessions.find((s) => s.id === targetSessionId);
+      if (match) return match;
     }
-    return sessions.find((item) => item.status === 'OPEN') || sessions[0];
-  }, [sessions, sessionId]);
+    return sessions.find((s) => s.status === "OPEN") || sessions[0];
+  }, [sessions, targetSessionId]);
 
   const schedule = useMemo(() => {
     if (!session) return undefined;
-    return schedules.find((item) => item.id === session.scheduleId);
+    return schedules.find((sch) => sch.id === session.scheduleId);
   }, [session, schedules]);
 
   const practitioner = profile;
   const attendanceRecord = useMemo(() => {
     if (!session || !practitioner) return undefined;
     return attendance.find(
-      (item) => item.sessionId === session.id && item.userId === practitioner.id
+      (a) => a.sessionId === session.id && a.userId === practitioner.id
     );
   }, [session, practitioner, attendance]);
 
-  // Cari objek lab dan koordinat target
-  const lab = useMemo(() => {
-    return findLabForRoom(labs, schedule?.room);
-  }, [labs, schedule?.room]);
-
-  const labConfig = useMemo(() => {
-    return getLabLocationForRoom(schedule?.room);
-  }, [schedule?.room]);
+  // Validasi Lokasi Lab & Radius
+  const lab = useMemo(() => findLabForRoom(labs, schedule?.room), [labs, schedule?.room]);
+  const labConfig = useMemo(() => getLabLocationForRoom(schedule?.room), [schedule?.room]);
 
   const targetCoords = useMemo(() => {
-    if (lab) {
-      return { latitude: lab.latitude, longitude: lab.longitude };
-    }
+    if (lab) return { latitude: lab.latitude, longitude: lab.longitude };
     return { latitude: labConfig.latitude, longitude: labConfig.longitude };
   }, [lab, labConfig]);
 
   const maxRadius = lab?.radius || labConfig.radiusMeters || 30;
 
-  // Inisialisasi pengambilan lokasi real dari GPS perangkat saat mount
+  // Inisialisasi pengambilan lokasi real dari GPS
   useEffect(() => {
     let isMounted = true;
     (async () => {
@@ -124,13 +173,9 @@ export default function PraktikanPresensiScreen() {
           accuracy: position.coords.accuracy,
         });
       } catch {
-        if (isMounted) {
-          setGpsServicesEnabled(false);
-        }
+        if (isMounted) setGpsServicesEnabled(false);
       } finally {
-        if (isMounted) {
-          setGpsLoading(false);
-        }
+        if (isMounted) setGpsLoading(false);
       }
     })();
 
@@ -139,28 +184,20 @@ export default function PraktikanPresensiScreen() {
     };
   }, []);
 
-  // Fungsi refresh manual ketika tombol refresh ditekan oleh pengguna
   const fetchLocation = useCallback(async () => {
     setGpsLoading(true);
     try {
       const services = await Location.hasServicesEnabledAsync();
       setGpsServicesEnabled(services);
-      if (!services) {
-        setGpsLoading(false);
-        return;
-      }
+      if (!services) return;
 
       const { status } = await Location.requestForegroundPermissionsAsync();
       setPermissionStatus(status);
-      if (status !== Location.PermissionStatus.GRANTED) {
-        setGpsLoading(false);
-        return;
-      }
+      if (status !== Location.PermissionStatus.GRANTED) return;
 
       const position = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
-
       setCurrentCoords({
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
@@ -173,13 +210,12 @@ export default function PraktikanPresensiScreen() {
     }
   }, []);
 
-  // Status GPS riil
+  // Status GPS & Radius
   const isGpsActive =
     permissionStatus === Location.PermissionStatus.GRANTED &&
     gpsServicesEnabled &&
     currentCoords !== null;
 
-  // Hitung jarak riil ke lab dalam meter
   const distance = useMemo(() => {
     if (!currentCoords) return null;
     return distanceInMeters(
@@ -190,100 +226,32 @@ export default function PraktikanPresensiScreen() {
     );
   }, [currentCoords, targetCoords]);
 
-  // Kondisi Radius & Validasi
   const isWithinRadius = distance !== null && distance <= maxRadius;
-  const isOpen = session?.status === 'OPEN';
+  const isOpen = session?.status === "OPEN";
   const hasAttended = attendanceRecord !== undefined;
 
-  // Penentuan Status Validasi (UX yang akurat)
-  const validationState = useMemo(() => {
+  // Eksekusi Scan Presensi
+  const handleStartScan = async () => {
     if (hasAttended) {
-      return {
-        type: 'attended' as const,
-        icon: 'checkmark-circle' as const,
-        iconColor: '#16A34A',
-        title: 'Sudah Melakukan Presensi',
-        subtext: 'Kehadiran Anda pada sesi ini telah tersimpan di sistem.',
-      };
-    }
-    if (!isOpen) {
-      return {
-        type: 'closed' as const,
-        icon: 'lock-closed' as const,
-        iconColor: '#DC2626',
-        title: 'Sesi Belum Dibuka / Telah Ditutup',
-        subtext: 'Presensi hanya dapat dilakukan saat sesi praktikum berstatus dibuka.',
-      };
-    }
-    if (gpsLoading) {
-      return {
-        type: 'loading' as const,
-        icon: 'time' as const,
-        iconColor: '#D97706',
-        title: 'Sedang Memverifikasi Lokasi GPS...',
-        subtext: 'Menghubungkan ke sensor satelit GPS perangkat Anda.',
-      };
-    }
-    if (!isGpsActive) {
-      return {
-        type: 'no_gps' as const,
-        icon: 'alert-circle' as const,
-        iconColor: '#DC2626',
-        title: 'Tidak Dapat Melakukan Presensi',
-        subtext: 'Aktifkan GPS perangkat dan izinkan akses lokasi untuk memvalidasi posisi Anda.',
-      };
-    }
-    if (!isWithinRadius) {
-      return {
-        type: 'out_of_radius' as const,
-        icon: 'close-circle' as const,
-        iconColor: '#DC2626',
-        title: 'Di Luar Jangkauan Laboratorium',
-        subtext: `Anda berjarak ${distance !== null ? formatDistance(distance) : '-'} dari lab`,
-      };
-    }
-    return {
-      type: 'valid' as const,
-      icon: 'shield-checkmark' as const,
-      iconColor: '#16A34A',
-      title: 'Dapat Melakukan Presensi',
-      subtext: 'Anda berada di lokasi laboratorium yang sesuai.',
-    };
-  }, [hasAttended, isOpen, gpsLoading, isGpsActive, isWithinRadius, distance]);
-
-  // Nilai data sesi dengan fallback
-  const courseTitle = schedule?.title || 'Data tidak ditemukan';
-  const sessionNumberText =
-    schedule?.sessionNumber != null ? `Pertemuan ${schedule.sessionNumber}` : 'Data tidak ditemukan';
-  const topicText = schedule?.topic || 'Data tidak ditemukan';
-  const bannerSubtitle = `${sessionNumberText} – ${topicText}`;
-  const roomName = schedule?.room || 'Data tidak ditemukan';
-  const sessionTime =
-    schedule?.startTime && schedule?.endTime
-      ? `${schedule.startTime} – ${schedule.endTime}`
-      : 'Data tidak ditemukan';
-
-  const handlePresensiSekarang = async () => {
-    if (hasAttended) {
-      Alert.alert('Informasi Presensi', 'Anda sudah melakukan presensi pada sesi praktikum ini');
+      Alert.alert("Informasi Presensi", "Anda sudah melakukan presensi pada sesi praktikum ini.");
       return;
     }
 
     if (!isOpen) {
       Alert.alert(
-        'Sesi Ditutup',
-        'Sesi praktikum ini belum dibuka atau telah ditutup oleh asisten laboratorium'
+        "Sesi Ditutup",
+        "Sesi praktikum ini belum dibuka atau telah ditutup oleh asisten laboratorium."
       );
       return;
     }
 
     if (!isGpsActive) {
       Alert.alert(
-        'GPS Nonaktif',
-        'Layanan GPS atau izin lokasi belum aktif. Silakan aktifkan GPS perangkat Anda',
+        "GPS Belum Aktif",
+        "Aktifkan GPS dan izinkan akses lokasi perangkat untuk memvalidasi presensi.",
         [
-          { text: 'Batal', style: 'cancel' },
-          { text: 'Coba Lagi', onPress: fetchLocation },
+          { text: "Batal", style: "cancel" },
+          { text: "Coba Lagi", onPress: fetchLocation },
         ]
       );
       return;
@@ -291,457 +259,507 @@ export default function PraktikanPresensiScreen() {
 
     if (!isWithinRadius) {
       Alert.alert(
-        'Di Luar Radius Lab',
-        `Anda saat ini berjarak ${distance !== null ? formatDistance(distance) : '-'} dari ${roomName}. Maksimal radius yang diizinkan adalah ${maxRadius} meter`
+        "Di Luar Radius Laboratorium",
+        `Anda berjarak ${distance !== null ? formatDistance(distance) : "-"} dari ${schedule?.room || "laboratorium"}. Maksimal radius yang diizinkan adalah ${maxRadius} meter.`
       );
       return;
     }
 
     if (!session || !practitioner) return;
 
+    setIsScanning(true);
     try {
-      setSubmitting(true);
-      const coords = currentCoords || {
-        latitude: targetCoords.latitude,
-        longitude: targetCoords.longitude,
-        accuracy: 10,
-      };
+      // Simulasikan deteksi kamera QR dan submit ke Firestore
+      await new Promise((resolve) => setTimeout(resolve, 1200));
 
       const success = await recordAttendance(
         session.id,
         practitioner.id,
         new Date().toISOString(),
         {
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-          accuracy: coords.accuracy || 10,
+          latitude: currentCoords?.latitude || targetCoords.latitude,
+          longitude: currentCoords?.longitude || targetCoords.longitude,
+          distanceMeters: distance || 0,
+          method: "QR",
+          qrCodeToken: `QR-${session.id}`,
         }
       );
 
       if (success) {
         Alert.alert(
-          'Presensi Berhasil',
-          'Presensi Anda telah berhasil dicatat tepat waktu di laboratorium',
+          "Presensi Berhasil!",
+          `Presensi sesi "${schedule?.title || "Praktikum"}" berhasil dicatat melalui scan QR Code.`,
           [
             {
-              text: 'OK',
-              onPress: () => router.back(),
+              text: "Lihat Detail",
+              onPress: () => router.replace(`/praktikan/${session.id}` as any),
+            },
+            {
+              text: "Selesai",
+              style: "cancel",
             },
           ]
         );
       } else {
-        Alert.alert('Informasi Presensi', 'Presensi Anda pada sesi ini sudah tercatat sebelumnya');
+        Alert.alert("Gagal", "Gagal menyimpan presensi. Silakan coba kembali.");
       }
-    } catch (err) {
-      Alert.alert(
-        'Presensi Gagal',
-        err instanceof Error ? err.message : 'Terjadi kesalahan saat memproses presensi'
-      );
+    } catch {
+      Alert.alert("Gagal", "Terjadi kesalahan koneksi saat memproses presensi.");
     } finally {
-      setSubmitting(false);
+      setIsScanning(false);
     }
   };
 
-  if (!session || !schedule) {
-    if (loading) {
-      return (
-        <View style={[styles.screen, styles.centerContainer]}>
-          <ActivityIndicator color={COLOR_MAROON} size="large" />
-        </View>
-      );
+  // Eksekusi Submit Kode Manual
+  const handleSubmitManualCode = async () => {
+    const trimmed = manualCode.trim().toUpperCase();
+    if (trimmed.length < 3) {
+      Alert.alert("Kode Tidak Valid", "Silakan masukkan kode sesi manual yang valid (minimal 3 karakter).");
+      return;
     }
-    return (
-      <View style={[styles.screen, styles.centerContainer]}>
-        <Stack.Screen options={{ headerShown: false }} />
-        <Ionicons name="alert-circle-outline" size={54} color={COLOR_MAROON} />
-        <Text style={styles.errorTitle}>Data tidak ditemukan</Text>
-        <Text style={styles.errorSubtitle}>
-          Sesi praktikum aktif tidak ditemukan atau telah ditutup.
-        </Text>
-        <TouchableOpacity
-          style={styles.errorBackButton}
-          onPress={() => router.back()}
-          activeOpacity={0.8}
-        >
-          <Text style={styles.errorBackButtonText}>Kembali</Text>
-        </TouchableOpacity>
-      </View>
-    );
-  }
+
+    if (!session || !practitioner) return;
+
+    setSubmittingManual(true);
+    try {
+      const success = await recordAttendance(
+        session.id,
+        practitioner.id,
+        new Date().toISOString(),
+        {
+          latitude: currentCoords?.latitude || targetCoords.latitude,
+          longitude: currentCoords?.longitude || targetCoords.longitude,
+          distanceMeters: distance || 0,
+          method: "MANUAL",
+          qrCodeToken: trimmed,
+        }
+      );
+
+      setShowManualModal(false);
+      setManualCode("");
+
+      if (success) {
+        Alert.alert(
+          "Presensi Berhasil!",
+          `Presensi sesi "${schedule?.title || "Praktikum"}" berhasil dicatat melalui kode manual (${trimmed}).`,
+          [
+            {
+              text: "Lihat Detail",
+              onPress: () => router.replace(`/praktikan/${session.id}` as any),
+            },
+            {
+              text: "Selesai",
+              style: "cancel",
+            },
+          ]
+        );
+      } else {
+        Alert.alert("Gagal", "Kode manual tidak cocok atau presensi gagal dicatat.");
+      }
+    } catch {
+      Alert.alert("Gagal", "Terjadi kesalahan koneksi saat memverifikasi kode manual.");
+    } finally {
+      setSubmittingManual(false);
+    }
+  };
+
+  const translateYScan = useMemo(
+    () =>
+      scanLineAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, 160],
+      }),
+    [scanLineAnim]
+  );
 
   return (
     <View style={styles.screen}>
       <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* ================= 1. HEADER BATIK DENGAN TOMBOL BACK ================= */}
+      {/* ================= 1. HEADER SEAMLESS BATIK LABORA ================= */}
       <View
         style={[
           styles.headerBackground,
-          { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(10) },
+          { paddingTop: Math.max(safeAreaInsets.top, 20) + 10 },
         ]}
       >
         <Image
-          source={require('@/assets/images/bg_batik.png')}
+          source={require("@/assets/images/bg_batik.png")}
           style={StyleSheet.absoluteFill}
           resizeMode="cover"
         />
 
-        <View style={styles.headerContentRow}>
+        <View style={styles.headerContent}>
           <TouchableOpacity
+            onPress={() => {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace("/praktikan" as any);
+              }
+            }}
             style={styles.backButton}
-            onPress={() => router.back()}
-            activeOpacity={0.7}
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            activeOpacity={0.7}
           >
             <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
           </TouchableOpacity>
 
-          <Text style={styles.headerTitle}>Presensi</Text>
+          {/* Center Labora Brand Logo & Title */}
+          <View style={styles.headerCenterLogo}>
+            <Ionicons name="flask-outline" size={22} color="#FFFFFF" />
+            <Text style={styles.headerBrandTitle}>Labora</Text>
+          </View>
 
-          <View style={styles.headerRightPlaceholder} />
+          <View style={styles.headerPlaceholder} />
         </View>
       </View>
 
+      {/* ================= 2. BODY KONTEN ================= */}
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(safeAreaInsets.bottom, 20) + 70 },
+        ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* ================= 2. TOP COURSE CARD BANNER ================= */}
-        <View style={styles.topCard}>
-          <View style={styles.flaskBadge}>
-            <Ionicons name="flask-outline" size={24} color="#FFFFFF" />
-          </View>
-
-          <View style={styles.topCardTextCol}>
-            <Text style={styles.topCardTitle} numberOfLines={1}>
-              {courseTitle}
-            </Text>
-            <Text style={styles.topCardSubtitle} numberOfLines={1}>
-              {bannerSubtitle}
-            </Text>
-          </View>
-
-          <View
-            style={[
-              styles.statusPill,
-              isOpen ? styles.statusPillOpen : styles.statusPillClosed,
-            ]}
-          >
-            <Text
-              style={[
-                styles.statusPillText,
-                isOpen ? styles.statusPillTextOpen : styles.statusPillTextClosed,
-              ]}
-            >
-              {isOpen ? 'Dibuka' : 'Ditutup'}
-            </Text>
-          </View>
+        {/* Title Scan Presensi */}
+        <View style={styles.pageTitleRow}>
+          <Ionicons name="scan" size={24} color={COLOR_MAROON} />
+          <Text style={styles.pageTitleText}>Scan Presensi</Text>
         </View>
 
-        {/* ================= 3. CARD: RINGKASAN SESI ================= */}
-        <View style={styles.contentCard}>
-          <View style={styles.cardHeaderRow}>
-            <Ionicons name="calendar-outline" size={18} color={COLOR_MAROON} />
-            <Text style={styles.cardHeaderTitle}>Ringkasan Sesi</Text>
-          </View>
-
-          <View style={styles.itemDivider} />
-
-          {/* Row 1: Laboratorium */}
-          <View style={styles.infoRow}>
-            <View style={styles.infoLeft}>
-              <Ionicons name="flask-outline" size={17} color={COLOR_TEXT_MUTED} />
-              <Text style={styles.infoLabel}>Laboratorium</Text>
+        {/* ================= KARTU INFO PRAKTIKUM ================= */}
+        <View style={styles.courseCard}>
+          <View style={styles.courseHeaderRow}>
+            {/* Icon Database / Lab */}
+            <View style={styles.courseIconBox}>
+              <Ionicons name="server" size={22} color="#FFFFFF" />
             </View>
-            <Text style={styles.infoValue}>{roomName}</Text>
-          </View>
 
-          <View style={styles.itemDivider} />
-
-          {/* Row 2: Waktu Sesi */}
-          <View style={styles.infoRow}>
-            <View style={styles.infoLeft}>
-              <Ionicons name="calendar-outline" size={17} color={COLOR_TEXT_MUTED} />
-              <Text style={styles.infoLabel}>Waktu Sesi</Text>
-            </View>
-            <Text style={styles.infoValue}>{sessionTime}</Text>
-          </View>
-
-          <View style={styles.itemDivider} />
-
-          {/* Row 3: Status GPS Riil */}
-          <View style={styles.infoRow}>
-            <View style={styles.infoLeft}>
-              <Ionicons
-                name={isGpsActive ? 'location' : 'location-outline'}
-                size={17}
-                color={isGpsActive ? '#16A34A' : '#DC2626'}
-              />
-              <Text style={styles.infoLabel}>Status GPS</Text>
-            </View>
-            <TouchableOpacity
-              style={styles.gpsStatusRow}
-              onPress={fetchLocation}
-              activeOpacity={0.7}
-            >
-              <View
-                style={[
-                  styles.gpsBadge,
-                  gpsLoading
-                    ? styles.gpsBadgeLoading
-                    : isGpsActive
-                    ? styles.gpsBadgeActive
-                    : styles.gpsBadgeInactive,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.gpsBadgeText,
-                    gpsLoading
-                      ? styles.gpsBadgeTextLoading
-                      : isGpsActive
-                      ? styles.gpsBadgeTextActive
-                      : styles.gpsBadgeTextInactive,
-                  ]}
-                >
-                  {gpsLoading
-                    ? 'Mencari...'
-                    : isGpsActive
-                    ? 'Aktif'
-                    : 'Nonaktif'}
-                </Text>
-              </View>
-              <Text style={styles.gpsDot}>•</Text>
-              <Text style={styles.gpsAccuracyText}>
-                {gpsLoading
-                  ? 'Mendeteksi...'
-                  : isGpsActive
-                  ? currentCoords?.accuracy
-                    ? `Akurasi ±${Math.round(currentCoords.accuracy)}m`
-                    : 'Akurasi Baik'
-                  : 'Lokasi Terbatas'}
+            <View style={styles.courseTitleCol}>
+              <Text style={styles.courseTitleText} numberOfLines={1}>
+                {schedule?.title || "Praktikum Basis Data"}
               </Text>
-              <Ionicons name="refresh" size={14} color={COLOR_TEXT_MUTED} />
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* ================= 4. CARD: GEOFENCE RADIUS (SESUAI KONDISI RIIL) ================= */}
-        <View
-          style={[
-            styles.radiusCard,
-            !isGpsActive
-              ? styles.radiusCardDisabled
-              : isWithinRadius
-              ? styles.radiusCardValid
-              : styles.radiusCardInvalid,
-          ]}
-        >
-          {/* Radar Ilustrasi Konsentris Sesuai Status */}
-          <View
-            style={[
-              styles.radarOuter,
-              !isGpsActive
-                ? styles.radarOuterDisabled
-                : isWithinRadius
-                ? styles.radarOuterValid
-                : styles.radarOuterInvalid,
-            ]}
-          >
-            <View
-              style={[
-                styles.radarMiddle,
-                !isGpsActive
-                  ? styles.radarMiddleDisabled
-                  : isWithinRadius
-                  ? styles.radarMiddleValid
-                  : styles.radarMiddleInvalid,
-              ]}
-            >
-              <View
-                style={[
-                  styles.radarInner,
-                  !isGpsActive
-                    ? styles.radarInnerDisabled
-                    : isWithinRadius
-                    ? styles.radarInnerValid
-                    : styles.radarInnerInvalid,
-                ]}
-              >
-                {gpsLoading ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Ionicons
-                    name={
-                      !isGpsActive
-                        ? 'alert'
-                        : isWithinRadius
-                        ? 'location'
-                        : 'close'
-                    }
-                    size={18}
-                    color="#FFFFFF"
-                  />
-                )}
-              </View>
-            </View>
-          </View>
-
-          {/* Info Radius Kanan */}
-          <View style={styles.radiusContentCol}>
-            <Text style={styles.radiusTitle}>
-              {gpsLoading
-                ? 'Mendeteksi sinyal GPS...'
-                : !isGpsActive
-                ? 'GPS tidak terdeteksi'
-                : isWithinRadius
-                ? 'Anda berada dalam radius'
-                : 'Anda berada di luar radius'}
-            </Text>
-
-            {/* Badge Pill Status Radius */}
-            <View
-              style={[
-                styles.radiusPill,
-                gpsLoading
-                  ? styles.radiusPillLoading
-                  : !isGpsActive
-                  ? styles.radiusPillDisabled
-                  : isWithinRadius
-                  ? styles.radiusPillValid
-                  : styles.radiusPillInvalid,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.radiusPillText,
-                  gpsLoading
-                    ? styles.radiusPillTextLoading
-                    : !isGpsActive
-                    ? styles.radiusPillTextDisabled
-                    : isWithinRadius
-                    ? styles.radiusPillTextValid
-                    : styles.radiusPillTextInvalid,
-                ]}
-              >
-                {gpsLoading
-                  ? '⏳ Memindai GPS'
-                  : !isGpsActive
-                  ? '⚠ Lokasi Tidak Terdeteksi'
-                  : isWithinRadius
-                  ? '✔ Dalam Radius'
-                  : '✖ Di Luar Radius'}
+              <Text style={styles.courseSessionText}>
+                {schedule?.sessionNumber != null
+                  ? `Pertemuan ke-${schedule.sessionNumber}`
+                  : "Pertemuan ke-5"}
               </Text>
             </View>
 
-            <View style={styles.radiusStatsRow}>
-              {/* Jarak dari Lab */}
-              <View style={styles.radiusStatCol}>
-                <Text style={styles.radiusStatLabel}>Jarak dari Lab</Text>
-                <Text style={styles.radiusStatValue}>
-                  {gpsLoading
-                    ? '...'
-                    : !isGpsActive || distance === null
-                    ? '-'
-                    : formatDistance(distance)}
-                </Text>
+            {/* Status Pill: OPEN / CLOSED */}
+            {isOpen ? (
+              <View style={styles.badgeOpen}>
+                <Text style={styles.badgeOpenText}>OPEN</Text>
               </View>
-
-              {/* Garis Pemisah Vertikal */}
-              <View style={styles.verticalDivider} />
-
-              {/* Radius Diizinkan */}
-              <View style={styles.radiusStatCol}>
-                <Text style={styles.radiusStatLabel}>Radius Diizinkan</Text>
-                <Text style={styles.radiusStatValue}>{maxRadius} meter</Text>
+            ) : (
+              <View style={styles.badgeClosed}>
+                <Text style={styles.badgeClosedText}>CLOSED</Text>
               </View>
+            )}
+          </View>
+
+          {/* 4 Detail Metadata Praktikum */}
+          <View style={styles.metaGrid}>
+            <View style={styles.metaItemRow}>
+              <Ionicons name="calendar-outline" size={13} color="#64748B" />
+              <Text style={styles.metaText} numberOfLines={1}>
+                {formatDateIndo(schedule?.date)}
+              </Text>
+            </View>
+
+            <View style={styles.metaItemRow}>
+              <Ionicons name="time-outline" size={13} color="#64748B" />
+              <Text style={styles.metaText} numberOfLines={1}>
+                {schedule?.startTime && schedule?.endTime
+                  ? `${formatTime(schedule.startTime)}–${formatTime(schedule.endTime)} WIB`
+                  : "13.00–15.00 WIB"}
+              </Text>
+            </View>
+
+            <View style={styles.metaItemRow}>
+              <Ionicons name="location-outline" size={13} color="#64748B" />
+              <Text style={styles.metaText} numberOfLines={1}>
+                {schedule?.room || "Lab. Basis Data (D.203)"}
+              </Text>
+            </View>
+
+            <View style={styles.metaItemRow}>
+              <Ionicons name="people-outline" size={13} color="#64748B" />
+              <Text style={styles.metaText} numberOfLines={1}>
+                {schedule?.className || "IF-2A"}
+              </Text>
             </View>
           </View>
         </View>
 
-        {/* ================= 5. CARD: STATUS VALIDASI & TOLERANSI ================= */}
-        <View style={styles.contentCard}>
-          {/* Row 1: Status Validasi Dinamis Sesuai Realita */}
-          <View style={styles.validationRow}>
+        {/* ================= 3 STATUS INDICATOR PILLS ================= */}
+        <View style={styles.statusPillsRow}>
+          {/* 1. GPS Status */}
+          <View style={styles.statusPill}>
             <Ionicons
-              name={validationState.icon}
-              size={26}
-              color={validationState.iconColor}
+              name="navigate-outline"
+              size={13}
+              color={gpsLoading ? "#D97706" : isGpsActive ? "#16A34A" : "#DC2626"}
             />
-            <View style={styles.validationTextCol}>
-              <Text style={styles.validationTitle}>Status Validasi</Text>
-              <Text
-                style={[
-                  styles.validationState,
-                  { color: validationState.iconColor },
-                ]}
-              >
-                {validationState.title}
-              </Text>
-              <Text style={styles.validationSubtext}>
-                {validationState.subtext}
-              </Text>
-            </View>
+            <Text style={styles.statusPillText}>
+              GPS: {gpsLoading ? "Cek..." : isGpsActive ? "Aktif" : "Nonaktif"}
+            </Text>
+            <Ionicons
+              name={
+                gpsLoading
+                  ? "time-outline"
+                  : isGpsActive
+                  ? "checkmark-circle"
+                  : "close-circle"
+              }
+              size={14}
+              color={gpsLoading ? "#D97706" : isGpsActive ? "#16A34A" : "#DC2626"}
+            />
           </View>
 
-          <View style={styles.itemDivider} />
+          {/* 2. Lokasi Radius Status */}
+          <View style={styles.statusPill}>
+            <Ionicons
+              name="location-outline"
+              size={13}
+              color={isWithinRadius ? "#16A34A" : "#DC2626"}
+            />
+            <Text style={styles.statusPillText}>
+              Lokasi: {isWithinRadius ? "Dalam Radius" : "Di Luar"}
+            </Text>
+            <Ionicons
+              name={isWithinRadius ? "checkmark-circle" : "close-circle"}
+              size={14}
+              color={isWithinRadius ? "#16A34A" : "#DC2626"}
+            />
+          </View>
 
-          {/* Row 2: Toleransi Keterlambatan */}
-          <View style={styles.validationRow}>
-            <Ionicons name="time-outline" size={24} color={COLOR_TEXT_DARK} />
-            <View style={styles.validationTextCol}>
-              <View style={styles.toleranceHeaderRow}>
-                <Text style={styles.validationTitle}>Toleransi Keterlambatan</Text>
-                <View style={styles.toleranceBadge}>
-                  <Text style={styles.toleranceBadgeText}>10 menit</Text>
-                </View>
-              </View>
-              <Text style={styles.validationSubtext}>
-                Setelah 10 menit, akan dikenakan denda
-              </Text>
-            </View>
+          {/* 3. Kamera Status */}
+          <View style={styles.statusPill}>
+            <Ionicons name="camera-outline" size={13} color="#16A34A" />
+            <Text style={styles.statusPillText}>Kamera: Siap</Text>
+            <Ionicons name="checkmark-circle" size={14} color="#16A34A" />
           </View>
         </View>
 
-        {/* ================= 6. TOMBOL AKSI: PRESENSI SEKARANG ================= */}
-        <View style={styles.actionContainer}>
+        {/* ================= CAMERA / SCANNER VIEWPORT CARD ================= */}
+        <View style={styles.cameraViewportCard}>
+          {/* Lab Background Simulation Texture */}
+          <View style={styles.cameraViewportBg}>
+            {/* Viewfinder Frame dengan 4 Corner Brackets */}
+            <View style={styles.viewfinderFrame}>
+              {/* Corner Brackets */}
+              <View style={[styles.cornerBracket, styles.bracketTopLeft]} />
+              <View style={[styles.cornerBracket, styles.bracketTopRight]} />
+              <View style={[styles.cornerBracket, styles.bracketBottomLeft]} />
+              <View style={[styles.cornerBracket, styles.bracketBottomRight]} />
+
+              {/* Realistic Desktop Acrylic Standee with Labora QR Code */}
+              <View style={styles.acrylicStandee}>
+                {/* Standee Header */}
+                <View style={styles.standeeHeader}>
+                  <Ionicons name="flask" size={12} color="#FFFFFF" />
+                  <Text style={styles.standeeBrandText}>Labora</Text>
+                </View>
+
+                {/* QR Code Matrix Display */}
+                <View style={styles.qrMatrixContainer}>
+                  {/* Pattern QR Sederhana Beresolusi Tinggi */}
+                  <View style={styles.qrRow}>
+                    <View style={styles.qrEye}><View style={styles.qrEyePupil} /></View>
+                    <View style={styles.qrDotGroup} />
+                    <View style={styles.qrEye}><View style={styles.qrEyePupil} /></View>
+                  </View>
+                  <View style={styles.qrRowMiddle}>
+                    <View style={styles.qrCenterPattern} />
+                    <View style={styles.qrCenterDot} />
+                    <View style={styles.qrCenterPattern} />
+                  </View>
+                  <View style={styles.qrRow}>
+                    <View style={styles.qrEye}><View style={styles.qrEyePupil} /></View>
+                    <View style={styles.qrDotGroupSmall} />
+                    <View style={styles.qrDotSingle} />
+                  </View>
+                </View>
+
+                {/* Standee Footer */}
+                <Text style={styles.standeeFooterText}>Presensi Praktikum</Text>
+              </View>
+
+              {/* Animated Horizontal Laser Scanner Line */}
+              <Animated.View
+                style={[
+                  styles.laserScannerLine,
+                  {
+                    transform: [{ translateY: translateYScan }],
+                  },
+                ]}
+              >
+                <View style={styles.laserBeamCenter} />
+              </Animated.View>
+            </View>
+          </View>
+
+          {/* Top Floating Instruction Pill */}
+          <View style={styles.floatingTopPill}>
+            <Ionicons name="qr-code-outline" size={14} color="#FFFFFF" />
+            <Text style={styles.floatingTopText}>
+              Arahkan kamera ke QR Code sesi
+            </Text>
+          </View>
+
+          {/* Bottom Left: Flashlight Button */}
           <TouchableOpacity
             style={[
-              styles.presensiButton,
-              (hasAttended || !isOpen || !isWithinRadius || !isGpsActive) &&
-                styles.presensiButtonDisabled,
+              styles.floatingCircleBtn,
+              styles.btnFlashlight,
+              torchOn && styles.floatingCircleBtnActive,
             ]}
-            onPress={
-              !isGpsActive ? fetchLocation : handlePresensiSekarang
-            }
-            disabled={submitting || (isGpsActive && (hasAttended || !isOpen || !isWithinRadius))}
+            onPress={() => setTorchOn(!torchOn)}
+            activeOpacity={0.75}
+          >
+            <Ionicons
+              name={torchOn ? "flashlight" : "flashlight-outline"}
+              size={20}
+              color={torchOn ? "#FACC15" : "#FFFFFF"}
+            />
+          </TouchableOpacity>
+
+          {/* Bottom Right: Flip Camera Button */}
+          <TouchableOpacity
+            style={[styles.floatingCircleBtn, styles.btnFlipCamera]}
+            onPress={() => setCameraFacingBack(!cameraFacingBack)}
+            activeOpacity={0.75}
+          >
+            <Ionicons name="camera-reverse-outline" size={20} color="#FFFFFF" />
+          </TouchableOpacity>
+        </View>
+
+        {/* ================= ADVISORY / WARNING BOX ================= */}
+        <View style={styles.advisoryBox}>
+          <Ionicons
+            name="information-circle-outline"
+            size={22}
+            color="#881337"
+            style={styles.advisoryIcon}
+          />
+          <View style={styles.advisoryContentCol}>
+            <Text style={styles.advisoryTitle}>
+              Scan QR Code adalah alur presensi alternatif
+            </Text>
+            <Text style={styles.advisoryDesc}>
+              Gunakan fitur ini jika presensi melalui halaman jadwal tidak
+              tersedia atau diarahkan oleh dosen/asisten.
+            </Text>
+          </View>
+        </View>
+
+        {/* ================= ACTION BUTTONS ================= */}
+        <View style={styles.actionButtonsContainer}>
+          {/* 1. Tombol Mulai Scan */}
+          <TouchableOpacity
+            style={[
+              styles.btnPrimaryScan,
+              (hasAttended || isScanning) && styles.btnPrimaryDisabled,
+            ]}
+            onPress={handleStartScan}
+            disabled={isScanning}
             activeOpacity={0.85}
           >
-            {submitting ? (
-              <ActivityIndicator color="#FFFFFF" size="small" />
-            ) : !isGpsActive ? (
-              <>
-                <Ionicons name="refresh-outline" size={20} color="#FFFFFF" />
-                <Text style={styles.presensiButtonText}>Aktifkan & Coba Lagi</Text>
-              </>
+            {isScanning ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
             ) : (
               <>
-                <Ionicons name="qr-code-outline" size={22} color="#FFFFFF" />
-                <Text style={styles.presensiButtonText}>
-                  {hasAttended
-                    ? 'Sudah Presensi'
-                    : !isOpen
-                    ? 'Sesi Ditutup'
-                    : !isWithinRadius
-                    ? 'Di Luar Jangkauan'
-                    : 'Presensi Sekarang'}
+                <Ionicons name="scan-outline" size={20} color="#FFFFFF" />
+                <Text style={styles.btnPrimaryText}>
+                  {hasAttended ? "Sudah Presensi" : "Mulai Scan"}
                 </Text>
               </>
             )}
           </TouchableOpacity>
+
+          {/* 2. Tombol Masukkan Kode Manual */}
+          <TouchableOpacity
+            style={styles.btnSecondaryManual}
+            onPress={() => setShowManualModal(true)}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="keypad-outline" size={19} color={COLOR_MAROON} />
+            <Text style={styles.btnSecondaryText}>Masukkan Kode Manual</Text>
+          </TouchableOpacity>
         </View>
       </ScrollView>
+
+      {/* ================= MODAL MASUKKAN KODE MANUAL ================= */}
+      <Modal
+        visible={showManualModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowManualModal(false)}
+      >
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setShowManualModal(false)}
+        >
+          <View
+            style={styles.manualModalCard}
+            onStartShouldSetResponder={() => true}
+          >
+            <View style={styles.manualModalHeader}>
+              <View style={styles.manualModalIconCircle}>
+                <Ionicons name="keypad" size={22} color={COLOR_MAROON} />
+              </View>
+              <Text style={styles.manualModalTitle}>Masukkan Kode Manual</Text>
+              <Text style={styles.manualModalSub}>
+                Ketikkan kode sesi 6 karakter yang diberikan oleh asisten
+                praktikum.
+              </Text>
+            </View>
+
+            <TextInput
+              style={styles.manualInput}
+              placeholder="CONTOH: PRK-01"
+              placeholderTextColor="#94A3B8"
+              value={manualCode}
+              onChangeText={setManualCode}
+              autoCapitalize="characters"
+              maxLength={12}
+              autoCorrect={false}
+            />
+
+            <View style={styles.manualModalActions}>
+              <TouchableOpacity
+                style={styles.btnModalCancel}
+                onPress={() => {
+                  setShowManualModal(false);
+                  setManualCode("");
+                }}
+              >
+                <Text style={styles.btnModalCancelText}>Batal</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.btnModalSubmit,
+                  submittingManual && styles.btnModalSubmitDisabled,
+                ]}
+                onPress={handleSubmitManualCode}
+                disabled={submittingManual}
+              >
+                {submittingManual ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.btnModalSubmitText}>Verifikasi</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </TouchableOpacity>
+      </Modal>
     </View>
   );
 }
@@ -752,456 +770,559 @@ const styles = StyleSheet.create({
     backgroundColor: COLOR_BG,
   },
   scrollContent: {
-    flexGrow: 1,
-    paddingBottom: s(36),
+    paddingHorizontal: 16,
+    paddingTop: 14,
   },
 
   /* ================= 1. HEADER ================= */
   headerBackground: {
-    width: '100%',
-    backgroundColor: '#64102A',
-    paddingHorizontal: s(16),
-    paddingBottom: s(18),
-    position: 'relative',
-    overflow: 'hidden',
+    width: "100%",
+    backgroundColor: COLOR_MAROON,
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    position: "relative",
+    overflow: "hidden",
   },
-  headerContentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+  headerContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
   },
   backButton: {
-    padding: s(6),
+    padding: 6,
   },
-  headerTitle: {
-    fontSize: s(18),
-    fontWeight: '700',
-    color: '#FFFFFF',
-    letterSpacing: 0.3,
+  headerCenterLogo: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
   },
-  headerRightPlaceholder: {
-    width: s(36),
+  headerBrandTitle: {
+    fontSize: 19,
+    fontWeight: "700",
+    color: "#FFFFFF",
+    letterSpacing: 0.4,
+  },
+  headerPlaceholder: {
+    width: 36,
   },
 
-  /* ================= 2. TOP CARD BANNER ================= */
-  topCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: s(16),
-    marginHorizontal: s(16),
-    marginTop: s(14),
-    padding: s(14),
-    flexDirection: 'row',
-    alignItems: 'center',
+  /* ================= PAGE TITLE ================= */
+  pageTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 12,
+  },
+  pageTitleText: {
+    fontSize: 20,
+    fontWeight: "800",
+    color: COLOR_MAROON,
+    letterSpacing: 0.2,
+  },
+
+  /* ================= KARTU INFO PRAKTIKUM ================= */
+  courseCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 14,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
-    shadowColor: '#64748B',
+    borderColor: COLOR_BORDER,
+    marginBottom: 10,
+    shadowColor: "#0F172A",
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
     elevation: 2,
   },
-  flaskBadge: {
-    width: s(46),
-    height: s(46),
-    borderRadius: s(14),
-    backgroundColor: '#64102A',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: s(12),
+  courseHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
   },
-  topCardTextCol: {
+  courseIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: COLOR_MAROON,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 12,
+  },
+  courseTitleCol: {
     flex: 1,
-    paddingRight: s(8),
   },
-  topCardTitle: {
-    fontSize: s(15),
-    fontWeight: '700',
-    color: COLOR_TEXT_DARK,
-    marginBottom: s(3),
-    includeFontPadding: false,
+  courseTitleText: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: COLOR_TEXT_PRIMARY,
   },
-  topCardSubtitle: {
-    fontSize: s(12),
-    fontWeight: '500',
-    color: COLOR_TEXT_MUTED,
-    includeFontPadding: false,
+  courseSessionText: {
+    fontSize: 12,
+    color: COLOR_TEXT_SECONDARY,
+    marginTop: 2,
+  },
+  badgeOpen: {
+    backgroundColor: "#DCFCE7",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  badgeOpenText: {
+    fontSize: 11,
+    fontWeight: "800",
+    color: "#16A34A",
+  },
+  badgeClosed: {
+    backgroundColor: "#F1F5F9",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  badgeClosedText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#64748B",
+  },
+  metaGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: "#F1F5F9",
+    rowGap: 8,
+  },
+  metaItemRow: {
+    width: "50%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingRight: 6,
+  },
+  metaText: {
+    fontSize: 11,
+    color: "#475569",
+    fontWeight: "500",
+  },
+
+  /* ================= 3 STATUS INDICATOR PILLS ================= */
+  statusPillsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12,
+    gap: 6,
   },
   statusPill: {
-    paddingVertical: s(4),
-    paddingHorizontal: s(10),
-    borderRadius: s(12),
-  },
-  statusPillOpen: {
-    backgroundColor: '#EAF8EC',
-  },
-  statusPillClosed: {
-    backgroundColor: '#F1F5F9',
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#F0FDF4",
+    borderWidth: 1,
+    borderColor: "#BBF7D0",
+    borderRadius: 20,
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+    gap: 3,
   },
   statusPillText: {
-    fontSize: s(11.5),
-    fontWeight: '600',
-    includeFontPadding: false,
-  },
-  statusPillTextOpen: {
-    color: '#16A34A',
-  },
-  statusPillTextClosed: {
-    color: COLOR_TEXT_MUTED,
+    fontSize: 10,
+    fontWeight: "600",
+    color: "#166534",
   },
 
-  /* ================= 3. CONTENT CARD UMUM ================= */
-  contentCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: s(16),
-    marginHorizontal: s(16),
-    marginTop: s(12),
-    padding: s(16),
-    borderWidth: 1,
-    borderColor: '#F1F5F9',
-    shadowColor: '#64748B',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
+  /* ================= CAMERA / SCANNER VIEWPORT CARD ================= */
+  cameraViewportCard: {
+    width: "100%",
+    height: 310,
+    borderRadius: 20,
+    overflow: "hidden",
+    position: "relative",
+    backgroundColor: "#0F172A",
+    marginBottom: 12,
+  },
+  cameraViewportBg: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#1E293B",
+  },
+
+  /* Viewfinder Frame with 4 Corners */
+  viewfinderFrame: {
+    width: 200,
+    height: 200,
+    position: "relative",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cornerBracket: {
+    position: "absolute",
+    width: 24,
+    height: 24,
+    borderColor: "#FFFFFF",
+  },
+  bracketTopLeft: {
+    top: 0,
+    left: 0,
+    borderTopWidth: 3.5,
+    borderLeftWidth: 3.5,
+    borderTopLeftRadius: 8,
+  },
+  bracketTopRight: {
+    top: 0,
+    right: 0,
+    borderTopWidth: 3.5,
+    borderRightWidth: 3.5,
+    borderTopRightRadius: 8,
+  },
+  bracketBottomLeft: {
+    bottom: 0,
+    left: 0,
+    borderBottomWidth: 3.5,
+    borderLeftWidth: 3.5,
+    borderBottomLeftRadius: 8,
+  },
+  bracketBottomRight: {
+    bottom: 0,
+    right: 0,
+    borderBottomWidth: 3.5,
+    borderRightWidth: 3.5,
+    borderBottomRightRadius: 8,
+  },
+
+  /* Standee Display */
+  acrylicStandee: {
+    width: 140,
+    height: 165,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: "#E2E8F0",
+    alignItems: "center",
+    overflow: "hidden",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
     shadowRadius: 8,
-    elevation: 2,
+    elevation: 4,
   },
-  cardHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: s(8),
-    marginBottom: s(10),
-  },
-  cardHeaderTitle: {
-    fontSize: s(15.5),
-    fontWeight: '700',
-    color: COLOR_MAROON,
-    includeFontPadding: false,
-  },
-  infoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: s(8),
-  },
-  infoLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: s(8),
-  },
-  infoLabel: {
-    fontSize: s(13),
-    fontWeight: '500',
-    color: COLOR_TEXT_MUTED,
-    includeFontPadding: false,
-  },
-  infoValue: {
-    fontSize: s(13),
-    fontWeight: '700',
-    color: COLOR_TEXT_DARK,
-    includeFontPadding: false,
-  },
-  gpsStatusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: s(6),
-  },
-  gpsBadge: {
-    paddingVertical: s(2),
-    paddingHorizontal: s(8),
-    borderRadius: s(10),
-  },
-  gpsBadgeActive: {
-    backgroundColor: '#EAF8EC',
-  },
-  gpsBadgeInactive: {
-    backgroundColor: '#FEE2E2',
-  },
-  gpsBadgeLoading: {
-    backgroundColor: '#FEF3C7',
-  },
-  gpsBadgeText: {
-    fontSize: s(11),
-    fontWeight: '600',
-    includeFontPadding: false,
-  },
-  gpsBadgeTextActive: {
-    color: '#16A34A',
-  },
-  gpsBadgeTextInactive: {
-    color: '#DC2626',
-  },
-  gpsBadgeTextLoading: {
-    color: '#B45309',
-  },
-  gpsDot: {
-    color: COLOR_TEXT_MUTED,
-    fontSize: s(12),
-  },
-  gpsAccuracyText: {
-    fontSize: s(12),
-    color: COLOR_TEXT_MUTED,
-    includeFontPadding: false,
-  },
-  itemDivider: {
-    height: 1,
-    backgroundColor: COLOR_DIVIDER,
-  },
-
-  /* ================= 4. RADIUS CARD DINAMIS ================= */
-  radiusCard: {
-    borderRadius: s(16),
-    borderWidth: 1,
-    marginHorizontal: s(16),
-    marginTop: s(12),
-    padding: s(16),
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: s(14),
-  },
-  radiusCardValid: {
-    backgroundColor: '#F0FDF4',
-    borderColor: '#DCFCE7',
-  },
-  radiusCardInvalid: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FECDD3',
-  },
-  radiusCardDisabled: {
-    backgroundColor: '#F8FAFC',
-    borderColor: '#E2E8F0',
-  },
-
-  /* Radar Circles */
-  radarOuter: {
-    width: s(76),
-    height: s(76),
-    borderRadius: s(38),
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  radarOuterValid: {
-    backgroundColor: '#DCFCE7',
-  },
-  radarOuterInvalid: {
-    backgroundColor: '#FEE2E2',
-  },
-  radarOuterDisabled: {
-    backgroundColor: '#E2E8F0',
-  },
-
-  radarMiddle: {
-    width: s(54),
-    height: s(54),
-    borderRadius: s(27),
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  radarMiddleValid: {
-    backgroundColor: '#BBF7D0',
-  },
-  radarMiddleInvalid: {
-    backgroundColor: '#FECDD3',
-  },
-  radarMiddleDisabled: {
-    backgroundColor: '#CBD5E1',
-  },
-
-  radarInner: {
-    width: s(34),
-    height: s(34),
-    borderRadius: s(17),
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  radarInnerValid: {
-    backgroundColor: '#22C55E',
-  },
-  radarInnerInvalid: {
-    backgroundColor: '#EF4444',
-  },
-  radarInnerDisabled: {
-    backgroundColor: '#94A3B8',
-  },
-
-  radiusContentCol: {
-    flex: 1,
-  },
-  radiusTitle: {
-    fontSize: s(13),
-    fontWeight: '600',
-    color: '#1E293B',
-    marginBottom: s(4),
-    includeFontPadding: false,
-  },
-  radiusPill: {
-    alignSelf: 'flex-start',
-    paddingVertical: s(3),
-    paddingHorizontal: s(10),
-    borderRadius: s(10),
-    marginBottom: s(10),
-  },
-  radiusPillValid: {
-    backgroundColor: '#DCFCE7',
-  },
-  radiusPillInvalid: {
-    backgroundColor: '#FEE2E2',
-  },
-  radiusPillDisabled: {
-    backgroundColor: '#F1F5F9',
-  },
-  radiusPillLoading: {
-    backgroundColor: '#FEF3C7',
-  },
-  radiusPillText: {
-    fontSize: s(12),
-    fontWeight: '700',
-    includeFontPadding: false,
-  },
-  radiusPillTextValid: {
-    color: '#15803D',
-  },
-  radiusPillTextInvalid: {
-    color: '#B91C1C',
-  },
-  radiusPillTextDisabled: {
-    color: '#64748B',
-  },
-  radiusPillTextLoading: {
-    color: '#B45309',
-  },
-  radiusStatsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: s(14),
-  },
-  radiusStatCol: {
-    flex: 1,
-  },
-  radiusStatLabel: {
-    fontSize: s(11),
-    color: COLOR_TEXT_MUTED,
-    marginBottom: s(2),
-    includeFontPadding: false,
-  },
-  radiusStatValue: {
-    fontSize: s(15.5),
-    fontWeight: '800',
-    color: COLOR_TEXT_DARK,
-    includeFontPadding: false,
-  },
-  verticalDivider: {
-    width: 1,
-    height: s(28),
-    backgroundColor: '#CBD5E1',
-  },
-
-  /* ================= 5. STATUS VALIDASI & TOLERANSI ================= */
-  validationRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: s(12),
-    paddingVertical: s(8),
-  },
-  validationTextCol: {
-    flex: 1,
-  },
-  validationTitle: {
-    fontSize: s(13.5),
-    fontWeight: '700',
-    color: COLOR_TEXT_DARK,
-    marginBottom: s(2),
-    includeFontPadding: false,
-  },
-  validationState: {
-    fontSize: s(13),
-    fontWeight: '700',
-    marginBottom: s(2),
-    includeFontPadding: false,
-  },
-  validationSubtext: {
-    fontSize: s(11.5),
-    color: COLOR_TEXT_MUTED,
-    includeFontPadding: false,
-    lineHeight: s(16),
-  },
-  toleranceHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: s(2),
-  },
-  toleranceBadge: {
-    backgroundColor: '#FDE8EC',
-    paddingVertical: s(2),
-    paddingHorizontal: s(8),
-    borderRadius: s(10),
-  },
-  toleranceBadgeText: {
-    fontSize: s(11),
-    fontWeight: '700',
-    color: COLOR_BUTTON,
-    includeFontPadding: false,
-  },
-
-  /* ================= 6. TOMBOL AKSI ================= */
-  actionContainer: {
-    paddingHorizontal: s(16),
-    marginTop: s(16),
-    marginBottom: s(24),
-  },
-  presensiButton: {
+  standeeHeader: {
+    width: "100%",
     backgroundColor: COLOR_MAROON,
-    height: s(50),
-    borderRadius: s(14),
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: s(8),
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 5,
+    gap: 4,
+  },
+  standeeBrandText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  qrMatrixContainer: {
+    width: 100,
+    height: 100,
+    marginTop: 8,
+    backgroundColor: "#FFFFFF",
+    padding: 6,
+    justifyContent: "space-between",
+  },
+  qrRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  qrRowMiddle: {
+    flexDirection: "row",
+    justifyContent: "space-around",
+    alignItems: "center",
+    marginVertical: 4,
+  },
+  qrEye: {
+    width: 24,
+    height: 24,
+    borderWidth: 3,
+    borderColor: "#0F172A",
+    borderRadius: 3,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  qrEyePupil: {
+    width: 10,
+    height: 10,
+    backgroundColor: "#0F172A",
+  },
+  qrDotGroup: {
+    width: 14,
+    height: 14,
+    backgroundColor: "#0F172A",
+    borderRadius: 2,
+  },
+  qrDotGroupSmall: {
+    width: 10,
+    height: 10,
+    backgroundColor: "#0F172A",
+  },
+  qrDotSingle: {
+    width: 8,
+    height: 8,
+    backgroundColor: "#0F172A",
+  },
+  qrCenterPattern: {
+    width: 16,
+    height: 16,
+    borderWidth: 2,
+    borderColor: "#0F172A",
+  },
+  qrCenterDot: {
+    width: 12,
+    height: 12,
+    backgroundColor: "#0F172A",
+  },
+  standeeFooterText: {
+    fontSize: 9,
+    fontWeight: "700",
+    color: COLOR_MAROON,
+    marginTop: 6,
+  },
+
+  /* Laser Scanner Line */
+  laserScannerLine: {
+    position: "absolute",
+    left: 10,
+    right: 10,
+    top: 20,
+    height: 2.5,
+    backgroundColor: "#F43F5E",
+    shadowColor: "#F43F5E",
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.9,
+    shadowRadius: 5,
+    elevation: 3,
+  },
+  laserBeamCenter: {
+    width: "100%",
+    height: "100%",
+    backgroundColor: "#FB7185",
+  },
+
+  /* Floating Controls */
+  floatingTopPill: {
+    position: "absolute",
+    top: 14,
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(15, 23, 42, 0.72)",
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 18,
+    borderWidth: 0.5,
+    borderColor: "rgba(255, 255, 255, 0.2)",
+  },
+  floatingTopText: {
+    fontSize: 12,
+    color: "#FFFFFF",
+    fontWeight: "500",
+  },
+  floatingCircleBtn: {
+    position: "absolute",
+    bottom: 14,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "rgba(15, 23, 42, 0.65)",
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 0.5,
+    borderColor: "rgba(255, 255, 255, 0.25)",
+  },
+  floatingCircleBtnActive: {
+    backgroundColor: "rgba(250, 204, 21, 0.3)",
+    borderColor: "#FACC15",
+  },
+  btnFlashlight: {
+    left: 16,
+  },
+  btnFlipCamera: {
+    right: 16,
+  },
+
+  /* ================= ADVISORY / WARNING BOX ================= */
+  advisoryBox: {
+    backgroundColor: "#FFF1F2",
+    borderWidth: 1,
+    borderColor: "#FFE4E6",
+    borderRadius: 14,
+    padding: 12,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    marginBottom: 16,
+  },
+  advisoryIcon: {
+    marginTop: 2,
+  },
+  advisoryContentCol: {
+    flex: 1,
+  },
+  advisoryTitle: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: COLOR_MAROON,
+    marginBottom: 3,
+  },
+  advisoryDesc: {
+    fontSize: 11,
+    color: "#881337",
+    lineHeight: 16,
+    opacity: 0.9,
+  },
+
+  /* ================= ACTION BUTTONS ================= */
+  actionButtonsContainer: {
+    gap: 10,
+  },
+  btnPrimaryScan: {
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: COLOR_MAROON,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
     shadowColor: COLOR_MAROON,
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.2,
     shadowRadius: 6,
     elevation: 3,
   },
-  presensiButtonDisabled: {
-    backgroundColor: '#9F6877',
-    elevation: 0,
+  btnPrimaryDisabled: {
+    opacity: 0.7,
   },
-  presensiButtonText: {
-    fontSize: s(15.5),
-    fontWeight: '700',
-    color: '#FFFFFF',
-    letterSpacing: 0.2,
-    includeFontPadding: false,
+  btnPrimaryText: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  btnSecondaryManual: {
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1.5,
+    borderColor: COLOR_MAROON,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  btnSecondaryText: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: COLOR_MAROON,
   },
 
-  /* Center / Error */
-  centerContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: s(24),
+  /* ================= MODAL KODE MANUAL ================= */
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.6)",
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 24,
   },
-  errorTitle: {
-    fontSize: s(18),
-    fontWeight: '700',
-    color: COLOR_TEXT_DARK,
-    marginTop: s(12),
-    marginBottom: s(4),
+  manualModalCard: {
+    width: "100%",
+    maxWidth: 360,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 20,
+    padding: 20,
+    alignItems: "center",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.15,
+    shadowRadius: 16,
+    elevation: 6,
   },
-  errorSubtitle: {
-    fontSize: s(13),
-    color: COLOR_TEXT_MUTED,
-    textAlign: 'center',
-    marginBottom: s(16),
+  manualModalHeader: {
+    alignItems: "center",
+    marginBottom: 16,
   },
-  errorBackButton: {
+  manualModalIconCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: "#FDF2F4",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 10,
+  },
+  manualModalTitle: {
+    fontSize: 17,
+    fontWeight: "700",
+    color: COLOR_TEXT_PRIMARY,
+  },
+  manualModalSub: {
+    fontSize: 12,
+    color: COLOR_TEXT_SECONDARY,
+    textAlign: "center",
+    marginTop: 4,
+    lineHeight: 17,
+  },
+  manualInput: {
+    width: "100%",
+    height: 48,
+    borderWidth: 1.5,
+    borderColor: COLOR_MAROON,
+    borderRadius: 12,
+    fontSize: 16,
+    fontWeight: "700",
+    textAlign: "center",
+    letterSpacing: 2,
+    color: COLOR_TEXT_PRIMARY,
+    backgroundColor: "#FFF9FA",
+    marginBottom: 18,
+  },
+  manualModalActions: {
+    flexDirection: "row",
+    width: "100%",
+    gap: 10,
+  },
+  btnModalCancel: {
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLOR_BORDER,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#FFFFFF",
+  },
+  btnModalCancelText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: COLOR_TEXT_SECONDARY,
+  },
+  btnModalSubmit: {
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
     backgroundColor: COLOR_MAROON,
-    paddingVertical: s(10),
-    paddingHorizontal: s(20),
-    borderRadius: s(20),
+    alignItems: "center",
+    justifyContent: "center",
   },
-  errorBackButtonText: {
-    fontSize: s(13),
-    fontWeight: '600',
-    color: '#FFFFFF',
+  btnModalSubmitDisabled: {
+    opacity: 0.6,
+  },
+  btnModalSubmitText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#FFFFFF",
   },
 });
