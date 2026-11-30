@@ -15,7 +15,7 @@
       "env": {
         "EAS_BUILD_DISABLE_NPM_CACHE": "1",
         "NPM_CONFIG_LEGACY_PEER_DEPS": "true",
-        "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY": "AIzaSyD0SFGH8uXCvrc4Q8uguyIOIFY5Rp5oUfY"
+        "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY": "AIzaSyA2tIUim_FpW1ytktRUwDast34TJlD0Swo"
       }
     },
     "preview": {
@@ -27,7 +27,7 @@
       },
       "env": {
         "NPM_CONFIG_LEGACY_PEER_DEPS": "true",
-        "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY": "AIzaSyD0SFGH8uXCvrc4Q8uguyIOIFY5Rp5oUfY"
+        "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY": "AIzaSyA2tIUim_FpW1ytktRUwDast34TJlD0Swo"
       }
     },
     "production": {

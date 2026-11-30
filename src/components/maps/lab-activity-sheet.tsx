@@ -66,7 +66,8 @@ export function LabActivitySheet({
 }: LabActivitySheetProps) {
   const insets = useSafeAreaInsets();
   const { profile } = useAuth();
-  const isAssistant = profile?.role === 'asisten';
+  const isAssistant = profile?.role === 'asisten' || profile?.role === 'asprak';
+  const canManageLab = profile?.role === 'aslab' || isAssistant;
   const [isExpanded, setIsExpanded] = useState(false);
 
   // Hitung jarak perangkat ke laboratorium
@@ -310,8 +311,8 @@ export function LabActivitySheet({
             </TouchableOpacity>
           ) : null}
 
-          {/* Tombol Kelola untuk Asisten */}
-          {isAssistant && onManageLab ? (
+          {/* Tombol Kelola untuk Asisten / Aslab */}
+          {canManageLab && onManageLab ? (
             <TouchableOpacity
               style={styles.manageLabActionBtn}
               onPress={() => onManageLab(lab)}

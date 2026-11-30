@@ -24,7 +24,12 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.dianberlianhutasoit.labsessionmanager"
+      "package": "com.dianberlianhutasoit.labsessionmanager",
+      "config": {
+        "googleMaps": {
+          "apiKey": "AIzaSyA2tIUim_FpW1ytktRUwDast34TJlD0Swo"
+        }
+      }
     },
     "web": {
       "favicon": "./assets/images/favicon.png"
@@ -34,6 +39,7 @@
       "expo-image",
       "expo-status-bar",
       "expo-web-browser",
+      "expo-sharing",
       "@react-native-firebase/app",
       [
         "expo-splash-screen",
@@ -57,7 +63,12 @@
           "isAndroidBackgroundLocationEnabled": false
         }
       ],
-      ["react-native-maps", {}],
+      [
+        "react-native-maps",
+        {
+          "androidGoogleMapsApiKey": "AIzaSyA2tIUim_FpW1ytktRUwDast34TJlD0Swo"
+        }
+      ],
       [
         "expo-notifications",
         {
@@ -69,10 +80,13 @@
         "expo-build-properties",
         {
           "android": {
-            "kotlinVersion": "2.4.0"
+            "kotlinVersion": "2.4.0",
+            "enableMinifyInReleaseBuilds": false,
+            "extraProguardRules": "-keep class * extends androidx.room.RoomDatabase { *; }\n-keep class androidx.work.** { *; }"
           }
         }
-      ]
+      ],
+      "./plugins/with-short-cxx-path"
     ],
     "experiments": {
       "typedRoutes": true,
