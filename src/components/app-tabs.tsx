@@ -44,7 +44,7 @@ function CustomLaboraTabBar() {
     pathname === '/praktikan/riwayat' ||
     pathname === '/explore';
   const isMaps = pathname === '/maps';
-  const isIzin = pathname === '/praktikan/izin';
+  const isIzin = isPraktikan ? pathname === '/praktikan/izin' : pathname === '/izin';
   const isProfil = pathname === '/praktikan/profil';
 
   const handleQRScan = () => {
@@ -207,7 +207,7 @@ function CustomLaboraTabBar() {
       {/* 4. Izin (biasa seperti navbar lainnya, tidak dibungkus bulatan QR) */}
       <TouchableOpacity
         style={styles.tabItem}
-        onPress={() => router.push('/praktikan/izin' as Href)}
+        onPress={() => router.push('/izin' as Href)}
         activeOpacity={0.7}
       >
         <Ionicons
@@ -251,6 +251,7 @@ export default function AppTabs() {
       <Tabs.Screen name="explore" />
       <Tabs.Screen name="praktikan" />
       <Tabs.Screen name="maps" />
+      <Tabs.Screen name="izin" />
     </Tabs>
   );
 }
