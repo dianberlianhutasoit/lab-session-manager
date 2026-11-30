@@ -100,6 +100,8 @@ export interface LabMemberDoc {
   userId: string;
   role: "praktikan" | "asprak";
   assignedAt: string;
+  isActive?: boolean;
+  removedAt?: string | null;
 }
 
 /**

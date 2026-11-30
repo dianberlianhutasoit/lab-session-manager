@@ -20,11 +20,10 @@ import {
   createLabInFirestore,
   deleteCourseInFirestore,
   deleteLabInFirestore,
-  getSprint4SeedSnapshot,
   normalizeLabDoc,
+  normalizeLabMemberDoc,
   normalizeUserDoc,
   removeLabMemberInFirestore,
-  seedSprint4DataToFirestore,
   subscribeAslabCollection,
   transferLabMemberInFirestore,
   updateCourseInFirestore,
@@ -61,40 +60,25 @@ interface AslabContextValue {
   ) => Promise<LabMemberDoc[]>;
   removeMember: (labId: string, userId: string) => Promise<void>;
   transferMember: (payload: TransferMemberPayload) => Promise<LabMemberDoc>;
-  seedKickoffData: () => Promise<void>;
 }
 
 const AslabContext = createContext<AslabContextValue | undefined>(undefined);
 
 export function AslabProvider({ children }: { children: React.ReactNode }) {
   const { profile } = useAuth();
-  const initialSeed = useMemo(() => getSprint4SeedSnapshot(profile?.id), [profile?.id]);
+  const [courses, setCourses] = useState<CourseDoc[]>([]);
+  const [labs, setLabs] = useState<LabDoc[]>([]);
+  const [labMembers, setLabMembers] = useState<LabMemberDoc[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
+  const [sessions, setSessions] = useState<SprintSessionDoc[]>([]);
+  const [attendances, setAttendances] = useState<SprintAttendanceDoc[]>([]);
+  const [fines, setFines] = useState<FineDoc[]>([]);
 
-  const [courses, setCourses] = useState<CourseDoc[]>(
-    Platform.OS === 'web' ? initialSeed.courses : []
-  );
-  const [labs, setLabs] = useState<LabDoc[]>(Platform.OS === 'web' ? initialSeed.labs : []);
-  const [labMembers, setLabMembers] = useState<LabMemberDoc[]>(
-    Platform.OS === 'web' ? initialSeed.labMembers : []
-  );
-  const [users, setUsers] = useState<User[]>(Platform.OS === 'web' ? initialSeed.users : []);
-  const [sessions, setSessions] = useState<SprintSessionDoc[]>(
-    Platform.OS === 'web' ? initialSeed.sessions : []
-  );
-  const [attendances, setAttendances] = useState<SprintAttendanceDoc[]>(
-    Platform.OS === 'web' ? initialSeed.attendances : []
-  );
-  const [fines, setFines] = useState<FineDoc[]>(Platform.OS === 'web' ? initialSeed.fines : []);
-
-  const [loading, setLoading] = useState<boolean>(Platform.OS !== 'web');
+  const [loading, setLoading] = useState<boolean>(true);
   const [isLiveConnected, setIsLiveConnected] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (Platform.OS === 'web') {
-      return;
-    }
-
     const unsubs: (() => void)[] = [];
     const onConnected = () => {
       setIsLiveConnected(true);
@@ -138,13 +122,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     unsubs.push(
       subscribeAslabCollection<LabMemberDoc>(
         ASLAB_COLLECTIONS.LAB_MEMBERS,
-        (id, data) => ({
-          id,
-          labId: typeof data.labId === 'string' ? data.labId : '',
-          userId: typeof data.userId === 'string' ? data.userId : '',
-          role: data.role === 'asprak' ? 'asprak' : 'praktikan',
-          assignedAt: typeof data.assignedAt === 'string' ? data.assignedAt : '',
-        }),
+        normalizeLabMemberDoc,
         (items) => {
           setLabMembers(items);
           onConnected();
@@ -276,9 +254,9 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     return () => {
       unsubs.forEach((unsub) => unsub());
     };
-  }, []);
+  }, [profile?.id]);
 
-  const aslabId = profile?.id ?? 'user-aslab-1';
+  const aslabId = profile?.id ?? '';
 
   const createCourse = useCallback(async (input: CourseFormInput) => {
     const created = await createCourseInFirestore(input);
@@ -334,8 +312,11 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
   const deleteLab = useCallback(async (labId: string) => {
     await deleteLabInFirestore(labId);
     if (Platform.OS === 'web') {
-      setLabs((prev) => prev.filter((l) => l.id !== labId));
-      setLabMembers((prev) => prev.filter((m) => m.labId !== labId));
+      setLabs((prev) =>
+        prev.map((lab) =>
+          lab.id === labId ? { ...lab, isActive: false } : lab
+        )
+      );
     }
   }, []);
 
@@ -382,7 +363,13 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     await removeLabMemberInFirestore(labId, userId);
     if (Platform.OS === 'web') {
       const targetId = `${labId}_${userId}`;
-      setLabMembers((prev) => prev.filter((m) => m.id !== targetId));
+      setLabMembers((prev) =>
+        prev.map((m) =>
+          m.id === targetId
+            ? { ...m, isActive: false, removedAt: new Date().toISOString() }
+            : m
+        )
+      );
     }
   }, []);
 
@@ -392,36 +379,50 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       const oldId = `${payload.fromLabId}_${payload.userId}`;
       setLabMembers((prev) => [
         moved,
-        ...prev.filter((m) => m.id !== oldId && m.id !== moved.id),
+        ...prev
+          .filter((m) => m.id !== moved.id)
+          .map((m) =>
+            m.id === oldId
+              ? { ...m, isActive: false, removedAt: new Date().toISOString() }
+              : m
+          ),
       ]);
     }
     return moved;
   }, []);
 
-  const seedKickoffData = useCallback(async () => {
-    if (Platform.OS === 'web') {
-      const snap = getSprint4SeedSnapshot(aslabId);
-      setUsers(snap.users);
-      setCourses(snap.courses);
-      setLabs(snap.labs);
-      setLabMembers(snap.labMembers);
-      setSessions(snap.sessions);
-      setAttendances(snap.attendances);
-      setFines(snap.fines);
-      return;
-    }
-    await seedSprint4DataToFirestore(aslabId);
-  }, [aslabId]);
+  const ownedLabs = useMemo(
+    () => labs.filter((lab) => lab.aslabId === profile?.id),
+    [labs, profile?.id]
+  );
+  const ownedLabIds = useMemo(() => new Set(ownedLabs.map((lab) => lab.id)), [ownedLabs]);
+  const ownedLabMembers = useMemo(
+    () => labMembers.filter((member) => ownedLabIds.has(member.labId)),
+    [labMembers, ownedLabIds]
+  );
+  const ownedSessions = useMemo(
+    () => sessions.filter((session) => ownedLabIds.has(session.labId)),
+    [ownedLabIds, sessions]
+  );
+  const ownedSessionIds = useMemo(() => new Set(ownedSessions.map((session) => session.id)), [ownedSessions]);
+  const ownedAttendances = useMemo(
+    () => attendances.filter((item) => ownedSessionIds.has(item.sessionId)),
+    [attendances, ownedSessionIds]
+  );
+  const ownedFines = useMemo(
+    () => fines.filter((item) => ownedLabIds.has(item.labId)),
+    [fines, ownedLabIds]
+  );
 
   const value = useMemo<AslabContextValue>(
     () => ({
       courses,
-      labs,
-      labMembers,
+      labs: ownedLabs,
+      labMembers: ownedLabMembers,
       users,
-      sessions,
-      attendances,
-      fines,
+      sessions: ownedSessions,
+      attendances: ownedAttendances,
+      fines: ownedFines,
       loading,
       isLiveConnected,
       error,
@@ -436,16 +437,15 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       bulkAssignMembers,
       removeMember,
       transferMember,
-      seedKickoffData,
     }),
     [
       courses,
-      labs,
-      labMembers,
+      ownedLabs,
+      ownedLabMembers,
       users,
-      sessions,
-      attendances,
-      fines,
+      ownedSessions,
+      ownedAttendances,
+      ownedFines,
       loading,
       isLiveConnected,
       error,
@@ -460,7 +460,6 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       bulkAssignMembers,
       removeMember,
       transferMember,
-      seedKickoffData,
     ]
   );
 

@@ -78,11 +78,9 @@ export default function AslabDashboardScreen() {
     fines,
     loading,
     isLiveConnected,
-    seedKickoffData,
   } = useAslab();
 
   const [range, setRange] = useState<DashboardRange>('week');
-  const [seeding, setSeeding] = useState(false);
 
   const labMap = useMemo(() => new Map(labs.map((l) => [l.id, l])), [labs]);
   const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
@@ -90,11 +88,12 @@ export default function AslabDashboardScreen() {
 
   const totalPraktikan = useMemo(() => {
     const fromMembers = new Set(
-      labMembers.filter((m) => m.role === 'praktikan').map((m) => m.userId)
+      labMembers
+        .filter((m) => m.role === 'praktikan' && m.isActive !== false)
+        .map((m) => m.userId)
     );
-    const fromUsers = users.filter((u) => u.role === 'praktikan').length;
-    return Math.max(fromMembers.size, fromUsers);
-  }, [labMembers, users]);
+    return fromMembers.size;
+  }, [labMembers]);
 
   const filteredSessions = useMemo(
     () =>
@@ -150,22 +149,6 @@ export default function AslabDashboardScreen() {
     () => attendances.filter((a) => isWithinRange(a.checkedInAt, range)).length,
     [attendances, range]
   );
-
-  const handleSeed = async () => {
-    setSeeding(true);
-    try {
-      await seedKickoffData();
-      const msg = 'Seed data Sprint 4 berhasil dimuat (Lab, Mata Kuliah, Anggota, Sesi, dan Dummy Denda).';
-      if (Platform.OS === 'web') window.alert(msg);
-      else Alert.alert('Seed Data Siap', msg);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal memuat seed data.';
-      if (Platform.OS === 'web') window.alert(msg);
-      else Alert.alert('Gagal Seed', msg);
-    } finally {
-      setSeeding(false);
-    }
-  };
 
   const confirmLogout = () => {
     if (Platform.OS === 'web') {
@@ -224,7 +207,9 @@ export default function AslabDashboardScreen() {
             <View style={[styles.metricIcon, { backgroundColor: LaboraColors.primarySoft }]}>
               <Feather name="layers" size={18} color={LaboraColors.primary} />
             </View>
-            <Text style={styles.metricValue}>{labs.length}</Text>
+            <Text style={styles.metricValue}>
+              {labs.filter((lab) => lab.isActive !== false).length}
+            </Text>
             <Text style={styles.metricLabel}>Total Laboratorium</Text>
             <Text style={styles.metricSub}>{courses.length} mata kuliah</Text>
           </View>
@@ -236,7 +221,7 @@ export default function AslabDashboardScreen() {
             <Text style={styles.metricValue}>{totalPraktikan}</Text>
             <Text style={styles.metricLabel}>Jumlah Praktikan</Text>
             <Text style={styles.metricSub}>
-              {labMembers.filter((m) => m.role === 'asprak').length} asprak teralokasi
+              {labMembers.filter((m) => m.role === 'asprak' && m.isActive !== false).length} asprak teralokasi
             </Text>
           </View>
 
@@ -463,30 +448,6 @@ export default function AslabDashboardScreen() {
           )}
         </View>
 
-        {/* Seed Data Hari Pertama & Aksi Cepat */}
-        <View style={styles.seedCard}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.seedTitle}>Seed Data Sprint 4 (Kickoff)</Text>
-            <Text style={styles.seedDesc}>
-              Muat data awal lab, mata kuliah, anggota, sesi aktif, dan dummy denda untuk uji
-              mandiri lintas tim.
-            </Text>
-          </View>
-          <TouchableOpacity
-            style={[styles.seedBtn, seeding && { opacity: 0.7 }]}
-            onPress={() => void handleSeed()}
-            disabled={seeding}
-          >
-            {seeding ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <>
-                <Feather name="database" size={14} color="#FFFFFF" />
-                <Text style={styles.seedBtnText}>Seed Data</Text>
-              </>
-            )}
-          </TouchableOpacity>
-        </View>
       </ScrollView>
     </View>
   );

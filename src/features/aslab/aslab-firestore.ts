@@ -11,13 +11,21 @@ import {
 } from '@react-native-firebase/firestore';
 
 import { firestore } from '@/services/firebase';
+import { db as webFirestore } from '@/config/firebase';
+import {
+  collection as webCollection,
+  deleteDoc as webDeleteDoc,
+  doc as webDoc,
+  onSnapshot as webOnSnapshot,
+  runTransaction as webRunTransaction,
+  setDoc as webSetDoc,
+  updateDoc as webUpdateDoc,
+  writeBatch as webWriteBatch,
+} from 'firebase/firestore';
 import type {
   CourseDoc,
-  FineDoc,
   LabDoc,
   LabMemberDoc,
-  SprintAttendanceDoc,
-  SprintSessionDoc,
   User,
 } from '@/types';
 import type { AslabLabFormInput, CourseFormInput, TransferMemberPayload } from './types';
@@ -47,6 +55,13 @@ function getFirestoreInstance(): typeof firestore | null {
     return null;
   }
   return firestore;
+}
+
+function requireWebFirestore() {
+  if (!webFirestore) {
+    throw new Error('Firebase Firestore belum dikonfigurasi untuk versi web.');
+  }
+  return webFirestore;
 }
 
 /**
@@ -119,6 +134,21 @@ export function normalizeLabDoc(id: string, raw: Record<string, unknown>): LabDo
   };
 }
 
+export function normalizeLabMemberDoc(
+  id: string,
+  raw: Record<string, unknown>
+): LabMemberDoc {
+  return {
+    id,
+    labId: typeof raw.labId === 'string' ? raw.labId : '',
+    userId: typeof raw.userId === 'string' ? raw.userId : '',
+    role: raw.role === 'asprak' ? 'asprak' : 'praktikan',
+    assignedAt: typeof raw.assignedAt === 'string' ? raw.assignedAt : '',
+    isActive: raw.isActive !== false,
+    removedAt: typeof raw.removedAt === 'string' ? raw.removedAt : null,
+  };
+}
+
 export function normalizeUserDoc(id: string, raw: Record<string, unknown>): User {
   const rawRole = raw.role;
   const role: User['role'] =
@@ -144,6 +174,20 @@ export function subscribeAslabCollection<T>(
   onData: (items: T[]) => void,
   onError?: (err: Error) => void
 ): () => void {
+  if (Platform.OS === 'web') {
+    const db = requireWebFirestore();
+    return webOnSnapshot(
+      webCollection(db, collectionName),
+      (snapshot) => {
+        onData(snapshot.docs.map((item) => mapper(item.id, item.data() as Record<string, unknown>)));
+      },
+      (error) => {
+        console.warn(`[AslabFirestore] Error listening to ${collectionName}:`, error);
+        onError?.(error);
+      }
+    );
+  }
+
   const db = getFirestoreInstance();
   if (!db) {
     return () => {};
@@ -185,6 +229,10 @@ export async function createCourseInFirestore(input: CourseFormInput): Promise<C
 
   if (db) {
     await setDoc(doc(db, ASLAB_COLLECTIONS.COURSES, id), stripUndefined(payload));
+  } else if (Platform.OS === 'web') {
+    await webSetDoc(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.COURSES, id), stripUndefined(payload));
+  } else {
+    throw new Error('Firebase Firestore tidak tersedia.');
   }
   return payload;
 }
@@ -194,20 +242,30 @@ export async function updateCourseInFirestore(
   input: CourseFormInput
 ): Promise<void> {
   const db = getFirestoreInstance();
-  if (!db) return;
 
-  await updateDoc(doc(db, ASLAB_COLLECTIONS.COURSES, courseId), {
+  const payload = {
     code: input.code.trim().toUpperCase(),
     name: input.name.trim(),
     updatedAt: new Date().toISOString(),
-  });
+  };
+  if (db) {
+    await updateDoc(doc(db, ASLAB_COLLECTIONS.COURSES, courseId), payload);
+  } else if (Platform.OS === 'web') {
+    await webUpdateDoc(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.COURSES, courseId), payload);
+  } else {
+    throw new Error('Firebase Firestore tidak tersedia.');
+  }
 }
 
 export async function deleteCourseInFirestore(courseId: string): Promise<void> {
   const db = getFirestoreInstance();
-  if (!db) return;
-
-  await deleteDoc(doc(db, ASLAB_COLLECTIONS.COURSES, courseId));
+  if (db) {
+    await deleteDoc(doc(db, ASLAB_COLLECTIONS.COURSES, courseId));
+  } else if (Platform.OS === 'web') {
+    await webDeleteDoc(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.COURSES, courseId));
+  } else {
+    throw new Error('Firebase Firestore tidak tersedia.');
+  }
 }
 
 function buildLabDocument(id: string, aslabId: string, input: AslabLabFormInput, createdAt?: string): LabDoc {
@@ -260,6 +318,10 @@ export async function createLabInFirestore(
 
   if (db) {
     await setDoc(doc(db, ASLAB_COLLECTIONS.LABS, id), stripUndefined(labDoc));
+  } else if (Platform.OS === 'web') {
+    await webSetDoc(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LABS, id), stripUndefined(labDoc));
+  } else {
+    throw new Error('Firebase Firestore tidak tersedia.');
   }
   return labDoc;
 }
@@ -275,15 +337,24 @@ export async function updateLabInFirestore(
 
   if (db) {
     await setDoc(doc(db, ASLAB_COLLECTIONS.LABS, labId), stripUndefined(labDoc), { merge: true });
+  } else if (Platform.OS === 'web') {
+    await webSetDoc(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LABS, labId), stripUndefined(labDoc), { merge: true });
+  } else {
+    throw new Error('Firebase Firestore tidak tersedia.');
   }
   return labDoc;
 }
 
 export async function deleteLabInFirestore(labId: string): Promise<void> {
   const db = getFirestoreInstance();
-  if (!db) return;
-
-  await deleteDoc(doc(db, ASLAB_COLLECTIONS.LABS, labId));
+  const payload = { isActive: false, updatedAt: new Date().toISOString() };
+  if (db) {
+    await updateDoc(doc(db, ASLAB_COLLECTIONS.LABS, labId), payload);
+  } else if (Platform.OS === 'web') {
+    await webUpdateDoc(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LABS, labId), payload);
+  } else {
+    throw new Error('Firebase Firestore tidak tersedia.');
+  }
 }
 
 /**
@@ -298,8 +369,9 @@ export async function bulkCreateLabsInFirestore(
   const created: LabDoc[] = [];
   const baseTs = Date.now();
 
-  if (db) {
-    const batch = writeBatch(db);
+  if (db || Platform.OS === 'web') {
+    const batch = db ? writeBatch(db) : null;
+    const webBatch = db ? null : webWriteBatch(requireWebFirestore());
     inputs.forEach((item, index) => {
       const slug = item.name
         .trim()
@@ -310,14 +382,15 @@ export async function bulkCreateLabsInFirestore(
       const id = `lab-${slug || 'bulk'}-${(baseTs + index).toString(36)}`;
       const labDoc = buildLabDocument(id, aslabId, { ...item, courseId });
       created.push(labDoc);
-      batch.set(doc(db, ASLAB_COLLECTIONS.LABS, id), stripUndefined(labDoc));
+      if (db) {
+        batch!.set(doc(db, ASLAB_COLLECTIONS.LABS, id), stripUndefined(labDoc));
+      } else {
+        webBatch!.set(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LABS, id), stripUndefined(labDoc));
+      }
     });
-    await batch.commit();
+    await (db ? batch!.commit() : webBatch!.commit());
   } else {
-    inputs.forEach((item, index) => {
-      const id = `lab-bulk-${(baseTs + index).toString(36)}`;
-      created.push(buildLabDocument(id, aslabId, { ...item, courseId }));
-    });
+    throw new Error('Firebase Firestore tidak tersedia.');
   }
 
   return created;
@@ -341,16 +414,23 @@ export async function bulkAssignLabMembersInFirestore(
     userId,
     role,
     assignedAt: now,
+    isActive: true,
+    removedAt: null,
   }));
 
-  if (db && assigned.length > 0) {
-    const batch = writeBatch(db);
+  if (assigned.length > 0 && (db || Platform.OS === 'web')) {
+    const batch = db ? writeBatch(db) : null;
+    const webBatch = db ? null : webWriteBatch(requireWebFirestore());
     for (const member of assigned) {
-      batch.set(doc(db, ASLAB_COLLECTIONS.LAB_MEMBERS, member.id), stripUndefined(member), {
-        merge: true,
-      });
+      if (db) {
+        batch!.set(doc(db, ASLAB_COLLECTIONS.LAB_MEMBERS, member.id), stripUndefined(member), { merge: true });
+      } else {
+        webBatch!.set(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LAB_MEMBERS, member.id), stripUndefined(member), { merge: true });
+      }
     }
-    await batch.commit();
+    await (db ? batch!.commit() : webBatch!.commit());
+  } else if (!db && Platform.OS !== 'web') {
+    throw new Error('Firebase Firestore tidak tersedia.');
   }
 
   return assigned;
@@ -367,9 +447,15 @@ export async function assignSingleLabMemberInFirestore(
 
 export async function removeLabMemberInFirestore(labId: string, userId: string): Promise<void> {
   const db = getFirestoreInstance();
-  if (!db) return;
-
-  await deleteDoc(doc(db, ASLAB_COLLECTIONS.LAB_MEMBERS, `${labId}_${userId}`));
+  const memberRefId = `${labId}_${userId}`;
+  const payload = { isActive: false, removedAt: new Date().toISOString() };
+  if (db) {
+    await updateDoc(doc(db, ASLAB_COLLECTIONS.LAB_MEMBERS, memberRefId), payload);
+  } else if (Platform.OS === 'web') {
+    await webUpdateDoc(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LAB_MEMBERS, memberRefId), payload);
+  } else {
+    throw new Error('Firebase Firestore tidak tersedia.');
+  }
 }
 
 /**
@@ -392,6 +478,8 @@ export async function transferLabMemberInFirestore(
     userId,
     role,
     assignedAt: now,
+    isActive: true,
+    removedAt: null,
   };
 
   const db = getFirestoreInstance();
@@ -400,11 +488,33 @@ export async function transferLabMemberInFirestore(
       const oldRef = doc(db, ASLAB_COLLECTIONS.LAB_MEMBERS, oldId);
       const newRef = doc(db, ASLAB_COLLECTIONS.LAB_MEMBERS, newId);
       const oldSnap = await tx.get(oldRef);
-      if (oldSnap.exists()) {
-        tx.delete(oldRef);
+      const newSnap = await tx.get(newRef);
+      if (!oldSnap.exists()) {
+        throw new Error('Keanggotaan lab asal tidak ditemukan.');
       }
+      if (newSnap.exists() && newSnap.data()?.isActive !== false) {
+        throw new Error('Anggota sudah terdaftar pada lab tujuan.');
+      }
+      tx.update(oldRef, { isActive: false, removedAt: now });
       tx.set(newRef, stripUndefined(nextMember), { merge: true });
     });
+  } else if (Platform.OS === 'web') {
+    await webRunTransaction(requireWebFirestore(), async (tx) => {
+      const oldRef = webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LAB_MEMBERS, oldId);
+      const newRef = webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LAB_MEMBERS, newId);
+      const oldSnap = await tx.get(oldRef);
+      const newSnap = await tx.get(newRef);
+      if (!oldSnap.exists()) {
+        throw new Error('Keanggotaan lab asal tidak ditemukan.');
+      }
+      if (newSnap.exists() && newSnap.data()?.isActive !== false) {
+        throw new Error('Anggota sudah terdaftar pada lab tujuan.');
+      }
+      tx.update(oldRef, { isActive: false, removedAt: now });
+      tx.set(newRef, stripUndefined(nextMember), { merge: true });
+    });
+  } else {
+    throw new Error('Firebase Firestore tidak tersedia.');
   }
 
   return nextMember;
@@ -413,289 +523,3 @@ export async function transferLabMemberInFirestore(
 // ============================================================
 // SPRINT 4 DAY-1 SEED DATA (Kickoff Dataset — Section 5)
 // ============================================================
-
-export function getSprint4SeedSnapshot(aslabUid?: string): {
-  users: User[];
-  courses: CourseDoc[];
-  labs: LabDoc[];
-  labMembers: LabMemberDoc[];
-  sessions: SprintSessionDoc[];
-  attendances: SprintAttendanceDoc[];
-  fines: FineDoc[];
-} {
-  const now = new Date();
-  const nowIso = now.toISOString();
-  const startActive = new Date(now.getTime() - 20 * 60 * 1000).toISOString();
-  const endActive = new Date(now.getTime() + 100 * 60 * 1000).toISOString();
-  const startUpcoming = new Date(now.getTime() + 3 * 60 * 60 * 1000).toISOString();
-  const endUpcoming = new Date(now.getTime() + 5 * 60 * 60 * 1000).toISOString();
-  const startClosed = new Date(now.getTime() - 26 * 60 * 60 * 1000).toISOString();
-  const endClosed = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
-
-  const ownerAslabId = aslabUid || 'user-aslab-1';
-
-  const users: User[] = [
-    {
-      id: 'user-aslab-1',
-      uid: 'user-aslab-1',
-      name: 'Dr. Hendra Wijaya',
-      email: 'aslab@test.com',
-      role: 'aslab',
-      createdAt: nowIso,
-    },
-    {
-      id: 'user-asprak-1',
-      uid: 'user-asprak-1',
-      name: 'Dimas Saputra',
-      email: 'asprak@test.com',
-      role: 'asprak',
-      createdAt: nowIso,
-    },
-    {
-      id: 'user-asprak-2',
-      uid: 'user-asprak-2',
-      name: 'Ayu Lestari',
-      email: 'ayu.asprak@test.com',
-      role: 'asprak',
-      createdAt: nowIso,
-    },
-    {
-      id: 'user-mhs-1',
-      uid: 'user-mhs-1',
-      name: 'Nadia Putri',
-      email: 'mhs1@test.com',
-      role: 'praktikan',
-      nim: '2110511001',
-      createdAt: nowIso,
-    },
-    {
-      id: 'user-mhs-2',
-      uid: 'user-mhs-2',
-      name: 'Rafi Pratama',
-      email: 'mhs2@test.com',
-      role: 'praktikan',
-      nim: '2110511002',
-      createdAt: nowIso,
-    },
-    {
-      id: 'user-mhs-3',
-      uid: 'user-mhs-3',
-      name: 'Sinta Maharani',
-      email: 'mhs3@test.com',
-      role: 'praktikan',
-      nim: '2110511003',
-      createdAt: nowIso,
-    },
-  ];
-
-  const courses: CourseDoc[] = [
-    {
-      id: 'course-if101',
-      code: 'IF101',
-      name: 'Dasar Pemrograman',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    },
-    {
-      id: 'course-if204',
-      code: 'IF204',
-      name: 'Basis Data',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    },
-  ];
-
-  const labs: LabDoc[] = [
-    buildLabDocument('lab-01', ownerAslabId, {
-      courseId: 'course-if101',
-      name: 'Lab Komputer 1',
-      building: 'Gedung Fasilkom Lt. 2',
-      address: 'Jl. Kampus Fasilkom No. 1, Ruang 201',
-      latitude: -6.9175,
-      longitude: 107.6191,
-      radiusMeters: 30,
-      gracePeriodMinutes: 15,
-      lateFineAmount: 15000,
-      capacity: 35,
-      description: 'PC Core i7, 16GB RAM, Proyektor HD',
-    }),
-    buildLabDocument('lab-02', ownerAslabId, {
-      courseId: 'course-if204',
-      name: 'Lab Basis Data',
-      building: 'Gedung Fasilkom Lt. 3',
-      address: 'Jl. Kampus Fasilkom No. 1, Ruang 302',
-      latitude: -6.9178,
-      longitude: 107.6194,
-      radiusMeters: 35,
-      gracePeriodMinutes: 10,
-      lateFineAmount: 10000,
-      capacity: 30,
-      description: 'Server PostgreSQL lokal & 30 workstation',
-    }),
-  ];
-
-  const labMembers: LabMemberDoc[] = [
-    {
-      id: 'lab-01_user-asprak-1',
-      labId: 'lab-01',
-      userId: 'user-asprak-1',
-      role: 'asprak',
-      assignedAt: nowIso,
-    },
-    {
-      id: 'lab-01_user-mhs-1',
-      labId: 'lab-01',
-      userId: 'user-mhs-1',
-      role: 'praktikan',
-      assignedAt: nowIso,
-    },
-    {
-      id: 'lab-01_user-mhs-2',
-      labId: 'lab-01',
-      userId: 'user-mhs-2',
-      role: 'praktikan',
-      assignedAt: nowIso,
-    },
-    {
-      id: 'lab-02_user-asprak-2',
-      labId: 'lab-02',
-      userId: 'user-asprak-2',
-      role: 'asprak',
-      assignedAt: nowIso,
-    },
-    {
-      id: 'lab-02_user-mhs-3',
-      labId: 'lab-02',
-      userId: 'user-mhs-3',
-      role: 'praktikan',
-      assignedAt: nowIso,
-    },
-  ];
-
-  const sessions: SprintSessionDoc[] = [
-    {
-      id: 'session-01',
-      labId: 'lab-01',
-      courseId: 'course-if101',
-      asprakId: 'user-asprak-1',
-      title: 'Modul 1: Algoritma & Struktur Kontrol',
-      sessionNumber: 1,
-      startAt: startActive,
-      endAt: endActive,
-      status: 'OPEN',
-      openedAt: startActive,
-      configSnapshot: { gracePeriodMinutes: 15, lateFineAmount: 15000 },
-    },
-    {
-      id: 'session-02',
-      labId: 'lab-02',
-      courseId: 'course-if204',
-      asprakId: 'user-asprak-2',
-      title: 'Modul 2: Normalisasi & ERD Relasional',
-      sessionNumber: 2,
-      startAt: startUpcoming,
-      endAt: endUpcoming,
-      status: 'SCHEDULED',
-      configSnapshot: { gracePeriodMinutes: 10, lateFineAmount: 10000 },
-    },
-    {
-      id: 'session-03',
-      labId: 'lab-01',
-      courseId: 'course-if101',
-      asprakId: 'user-asprak-1',
-      title: 'Pertemuan Pengenalan Lingkungan Lab',
-      sessionNumber: 0,
-      startAt: startClosed,
-      endAt: endClosed,
-      status: 'CLOSED',
-      openedAt: startClosed,
-      closedAt: endClosed,
-      configSnapshot: { gracePeriodMinutes: 15, lateFineAmount: 15000 },
-    },
-  ];
-
-  const attendances: SprintAttendanceDoc[] = [
-    {
-      id: 'session-01_user-mhs-1',
-      sessionId: 'session-01',
-      labId: 'lab-01',
-      studentId: 'user-mhs-1',
-      status: 'PRESENT',
-      checkedInAt: nowIso,
-      isLate: true,
-      lateMinutes: 20,
-    },
-    {
-      id: 'session-01_user-mhs-2',
-      sessionId: 'session-01',
-      labId: 'lab-01',
-      studentId: 'user-mhs-2',
-      status: 'PRESENT',
-      checkedInAt: nowIso,
-      isLate: true,
-      lateMinutes: 18,
-    },
-  ];
-
-  const fines: FineDoc[] = [
-    {
-      id: 'session-01_user-mhs-1',
-      studentId: 'user-mhs-1',
-      sessionId: 'session-01',
-      labId: 'lab-01',
-      amount: 15000,
-      reason: 'Terlambat 20 menit',
-      status: 'unpaid',
-      createdAt: nowIso,
-    },
-    {
-      id: 'session-01_user-mhs-2',
-      studentId: 'user-mhs-2',
-      sessionId: 'session-01',
-      labId: 'lab-01',
-      amount: 15000,
-      reason: 'Terlambat 18 menit',
-      status: 'paid',
-      createdAt: nowIso,
-      paidAt: nowIso,
-    },
-  ];
-
-  return { users, courses, labs, labMembers, sessions, attendances, fines };
-}
-
-/**
- * Menuliskan Seed Data Sprint 4 ke Firestore (merge idempotent).
- * Catatan: Hanya dijalankan oleh Aslab saat kickoff / reset pengujian.
- */
-export async function seedSprint4DataToFirestore(aslabUid?: string): Promise<void> {
-  const db = getFirestoreInstance();
-  if (!db) return;
-
-  const seed = getSprint4SeedSnapshot(aslabUid);
-  const batch = writeBatch(db);
-
-  for (const c of seed.courses) {
-    batch.set(doc(db, ASLAB_COLLECTIONS.COURSES, c.id), stripUndefined(c), { merge: true });
-  }
-  for (const l of seed.labs) {
-    batch.set(doc(db, ASLAB_COLLECTIONS.LABS, l.id), stripUndefined(l), { merge: true });
-  }
-  for (const m of seed.labMembers) {
-    batch.set(doc(db, ASLAB_COLLECTIONS.LAB_MEMBERS, m.id), stripUndefined(m), { merge: true });
-  }
-  for (const u of seed.users) {
-    batch.set(doc(db, ASLAB_COLLECTIONS.USERS, u.id), stripUndefined(u), { merge: true });
-  }
-  for (const s of seed.sessions) {
-    batch.set(doc(db, ASLAB_COLLECTIONS.SESSIONS, s.id), stripUndefined(s), { merge: true });
-  }
-  for (const a of seed.attendances) {
-    batch.set(doc(db, ASLAB_COLLECTIONS.ATTENDANCES, a.id), stripUndefined(a), { merge: true });
-  }
-  for (const f of seed.fines) {
-    batch.set(doc(db, ASLAB_COLLECTIONS.FINES, f.id), stripUndefined(f), { merge: true });
-  }
-
-  await batch.commit();
-}

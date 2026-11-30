@@ -12,6 +12,8 @@
  * 7. Firestore security rules completeness check
  */
 
+/* global __dirname */
+
 const fs = require('fs');
 const path = require('path');
 
@@ -335,7 +337,10 @@ for (const col of expectedCollections) {
   assert(hasRule, `firestore.rules defines security match for collection '${col}'`);
 }
 
-const hasAssistantCheck = rulesContent.includes('function isAssistant()');
+const hasAssistantCheck =
+  rulesContent.includes('function isAssistant()') ||
+  (rulesContent.includes('function isAsprak()') &&
+    rulesContent.includes('function isAssignedAsprakToSession(sessionId)'));
 assert(hasAssistantCheck, 'firestore.rules enforces role-based assistant authorization check');
 
 // ----------------------------------------------------

@@ -25,6 +25,7 @@ export default function AslabMembersScreen() {
   const insets = useSafeAreaInsets();
   const { logout } = useAuth();
   const { labs, labMembers, users, assignMember, removeMember, transferMember } = useAslab();
+  const activeLabs = useMemo(() => labs.filter((lab) => lab.isActive !== false), [labs]);
 
   const [selectedLabId, setSelectedLabId] = useState<string>('');
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('ALL');
@@ -34,19 +35,19 @@ export default function AslabMembersScreen() {
   const [transferTarget, setTransferTarget] = useState<LabMemberDoc | null>(null);
 
   const effectiveLabId = useMemo(() => {
-    if (selectedLabId && labs.some((l) => l.id === selectedLabId)) return selectedLabId;
-    return labs[0]?.id ?? '';
-  }, [labs, selectedLabId]);
+    if (selectedLabId && activeLabs.some((l) => l.id === selectedLabId)) return selectedLabId;
+    return activeLabs[0]?.id ?? '';
+  }, [activeLabs, selectedLabId]);
 
   const activeLab = useMemo(
-    () => labs.find((l) => l.id === effectiveLabId) ?? null,
-    [labs, effectiveLabId]
+    () => activeLabs.find((l) => l.id === effectiveLabId) ?? null,
+    [activeLabs, effectiveLabId]
   );
 
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
 
   const membersInActiveLab = useMemo(
-    () => labMembers.filter((m) => m.labId === effectiveLabId),
+    () => labMembers.filter((m) => m.labId === effectiveLabId && m.isActive !== false),
     [labMembers, effectiveLabId]
   );
 
@@ -72,13 +73,15 @@ export default function AslabMembersScreen() {
 
   const candidateUsersToAdd = useMemo(() => {
     return users.filter(
-      (u) => (u.role === 'praktikan' || u.role === 'asprak') && !memberUserIds.has(u.id)
+      (u) =>
+        (u.role === 'praktikan' || u.role === 'asprak') &&
+        !memberUserIds.has(u.id)
     );
   }, [users, memberUserIds]);
 
   const otherLabs = useMemo(
-    () => labs.filter((l) => l.id !== effectiveLabId),
-    [labs, effectiveLabId]
+    () => activeLabs.filter((l) => l.id !== effectiveLabId),
+    [activeLabs, effectiveLabId]
   );
 
   const handleAddSingle = async (user: User) => {
@@ -136,7 +139,7 @@ export default function AslabMembersScreen() {
         {/* Pilih Lab */}
         <View style={styles.sectionBlock}>
           <Text style={styles.sectionLabel}>Pilih Laboratorium</Text>
-          {labs.length === 0 ? (
+          {activeLabs.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.emptySub}>
                 Belum ada laboratorium. Buat lab terlebih dahulu di tab Lab & MK.
@@ -149,9 +152,11 @@ export default function AslabMembersScreen() {
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.labPillRow}
             >
-              {labs.map((lab) => {
+              {activeLabs.map((lab) => {
                 const selected = lab.id === effectiveLabId;
-                const count = labMembers.filter((m) => m.labId === lab.id).length;
+                const count = labMembers.filter(
+                  (m) => m.labId === lab.id && m.isActive !== false
+                ).length;
                 return (
                   <TouchableOpacity
                     key={lab.id}

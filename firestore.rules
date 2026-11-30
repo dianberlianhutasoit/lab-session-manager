@@ -243,6 +243,18 @@ service cloud.firestore {
       );
     }
 
+    function isAslabOwnerOfLab(labId) {
+      return isAslab() &&
+        exists(/databases/$(database)/documents/labs/$(labId)) &&
+        get(/databases/$(database)/documents/labs/$(labId)).data.aslabId == request.auth.uid;
+    }
+
+    function isAssignedAsprakToSession(sessionId) {
+      return isAsprak() &&
+        exists(/databases/$(database)/documents/sessions/$(sessionId)) &&
+        get(/databases/$(database)/documents/sessions/$(sessionId)).data.asprakId == request.auth.uid;
+    }
+
     // ===============================================================
     // Shared Nested Object Validators
     // ===============================================================
@@ -343,13 +355,15 @@ service cloud.firestore {
 
     function isValidLabMember(data, memberId) {
       return data.keys().hasAll(['labId', 'userId', 'role']) &&
-        data.keys().hasOnly(['id', 'labId', 'userId', 'role', 'assignedAt']) &&
+        data.keys().hasOnly(['id', 'labId', 'userId', 'role', 'assignedAt', 'isActive', 'removedAt']) &&
         data.labId is string && data.labId.size() >= 1 && data.labId.size() <= 128 &&
         data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
         memberId == data.labId + '_' + data.userId &&
         (!('id' in data) || (data.id is string && data.id == memberId)) &&
         data.role in ['praktikan', 'asprak'] &&
-        isValidOptionalTimestampOrIso(data, 'assignedAt');
+        isValidOptionalTimestampOrIso(data, 'assignedAt') &&
+        (!('isActive' in data) || data.isActive is bool) &&
+        isValidNullableString(data, 'removedAt', 64);
     }
 
     function isValidClass(data, classId) {
@@ -600,14 +614,26 @@ service cloud.firestore {
 
     match /labs/{labId} {
       allow read: if isAuthenticated();
-      allow create, update: if isAslab() && isValidLab(request.resource.data, labId);
-      allow delete: if isAslab();
+      allow create: if isAslab() &&
+        request.resource.data.aslabId == request.auth.uid &&
+        isValidLab(request.resource.data, labId);
+      allow update: if isAslabOwnerOfLab(labId) &&
+        request.resource.data.aslabId == resource.data.aslabId &&
+        isValidLab(request.resource.data, labId);
+      allow delete: if false;
     }
 
     match /labMembers/{memberId} {
       allow read: if isAuthenticated();
-      allow create, update: if isAslab() && isValidLabMember(request.resource.data, memberId);
-      allow delete: if isAslab();
+      allow create: if isAslabOwnerOfLab(request.resource.data.labId) &&
+        get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.role == request.resource.data.role &&
+        isValidLabMember(request.resource.data, memberId);
+      allow update: if isAslabOwnerOfLab(resource.data.labId) &&
+        request.resource.data.labId == resource.data.labId &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.role == resource.data.role &&
+        isValidLabMember(request.resource.data, memberId);
+      allow delete: if false;
     }
 
     // ===============================================================
@@ -615,20 +641,39 @@ service cloud.firestore {
     // ===============================================================
     match /classes/{classId} {
       allow read: if isAuthenticated();
-      allow create, update: if isStaff() && isValidClass(request.resource.data, classId);
-      allow delete: if isStaff();
+      allow create, update: if isAslab() && isValidClass(request.resource.data, classId);
+      allow delete: if isAslab();
     }
 
     match /schedules/{scheduleId} {
       allow read: if isAuthenticated();
-      allow create, update: if isStaff() && isValidSchedule(request.resource.data, scheduleId);
-      allow delete: if isStaff();
+      allow create, update: if isAslab() && isValidSchedule(request.resource.data, scheduleId);
+      allow delete: if isAslab();
     }
 
     match /sessions/{sessionId} {
       allow read: if isAuthenticated();
-      allow create, update: if isStaff() && isValidSession(request.resource.data, sessionId);
-      allow delete: if isStaff();
+      allow create: if isAslab() && isValidSession(request.resource.data, sessionId) &&
+        (!('labId' in request.resource.data) || isAslabOwnerOfLab(request.resource.data.labId));
+      allow update: if isValidSession(request.resource.data, sessionId) && (
+        (
+          isAslab() &&
+          resource.data.labId is string && isAslabOwnerOfLab(resource.data.labId) &&
+          request.resource.data.labId == resource.data.labId &&
+          resource.data.status == 'SCHEDULED' && request.resource.data.status == 'SCHEDULED' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'asprakId', 'title', 'startAt', 'endAt', 'sessionNumber', 'configSnapshot', 'updatedAt'
+          ])
+        ) ||
+        (
+          isAssignedAsprakToSession(sessionId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'openedAt', 'closedAt', 'lastUpdatedBy', 'updatedAt']) &&
+          request.resource.data.lastUpdatedBy == request.auth.uid &&
+          ((resource.data.status == 'SCHEDULED' && request.resource.data.status == 'OPEN') ||
+            (resource.data.status == 'OPEN' && request.resource.data.status == 'CLOSED'))
+        )
+      );
+      allow delete: if isAslab() && resource.data.labId is string && isAslabOwnerOfLab(resource.data.labId);
     }
 
     match /status_logs/{logId} {
@@ -657,16 +702,16 @@ service cloud.firestore {
             isSelfAttendanceCreate(request.resource.data) &&
             (!('status' in request.resource.data) || request.resource.data.status == 'PRESENT')
           ) ||
-          isStaff()
+          isAssignedAsprakToSession(request.resource.data.sessionId)
         );
 
-      allow update: if isStaff() &&
+      allow update: if isAssignedAsprakToSession(resource.data.sessionId) &&
         isValidAttendance(request.resource.data, attendanceId) &&
         request.resource.data.sessionId == resource.data.sessionId &&
         (!('studentId' in resource.data) || !('studentId' in request.resource.data) || request.resource.data.studentId == resource.data.studentId) &&
         (!('userId' in resource.data) || !('userId' in request.resource.data) || request.resource.data.userId == resource.data.userId);
 
-      allow delete: if isStaff();
+      allow delete: if isAssignedAsprakToSession(resource.data.sessionId);
     }
 
     match /attendance/{attendanceId} {
@@ -680,16 +725,16 @@ service cloud.firestore {
             isSelfAttendanceCreate(request.resource.data) &&
             (!('status' in request.resource.data) || request.resource.data.status == 'PRESENT')
           ) ||
-          isStaff()
+          isAssignedAsprakToSession(request.resource.data.sessionId)
         );
 
-      allow update: if isStaff() &&
+      allow update: if isAssignedAsprakToSession(resource.data.sessionId) &&
         isValidAttendance(request.resource.data, attendanceId) &&
         request.resource.data.sessionId == resource.data.sessionId &&
         (!('studentId' in resource.data) || !('studentId' in request.resource.data) || request.resource.data.studentId == resource.data.studentId) &&
         (!('userId' in resource.data) || !('userId' in request.resource.data) || request.resource.data.userId == resource.data.userId);
 
-      allow delete: if isStaff();
+      allow delete: if isAssignedAsprakToSession(resource.data.sessionId);
     }
 
     // ===============================================================
@@ -699,8 +744,15 @@ service cloud.firestore {
       allow read: if isAuthenticated() && (
         resource.data.studentId == request.auth.uid || isStaff()
       );
-      allow create, update: if isStaff() && isValidFine(request.resource.data, fineId);
-      allow delete: if isStaff();
+      allow create: if isAssignedAsprakToSession(request.resource.data.sessionId) &&
+        isValidFine(request.resource.data, fineId) && request.resource.data.status == 'unpaid';
+      allow update: if isAssignedAsprakToSession(resource.data.sessionId) &&
+        isValidFine(request.resource.data, fineId) &&
+        resource.data.status == 'unpaid' && request.resource.data.status == 'waived' &&
+        request.resource.data.studentId == resource.data.studentId &&
+        request.resource.data.sessionId == resource.data.sessionId &&
+        request.resource.data.amount == resource.data.amount;
+      allow delete: if false;
     }
 
     match /payments/{paymentId} {

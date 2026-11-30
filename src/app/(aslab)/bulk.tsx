@@ -44,6 +44,7 @@ export default function AslabBulkInsertScreen() {
   const insets = useSafeAreaInsets();
   const { logout } = useAuth();
   const { courses, labs, users, bulkCreateLabs, bulkAssignMembers } = useAslab();
+  const activeLabs = useMemo(() => labs.filter((lab) => lab.isActive !== false), [labs]);
 
   // Separate target selection for each of the 3 bulk operations
   const [bulk1CourseId, setBulk1CourseId] = useState<string>('');
@@ -66,12 +67,12 @@ export default function AslabBulkInsertScreen() {
     [bulk1CourseId, courses]
   );
   const effectiveBulk2LabId = useMemo(
-    () => (bulk2LabId && labs.some((l) => l.id === bulk2LabId) ? bulk2LabId : labs[0]?.id ?? ''),
-    [bulk2LabId, labs]
+    () => (bulk2LabId && activeLabs.some((l) => l.id === bulk2LabId) ? bulk2LabId : activeLabs[0]?.id ?? ''),
+    [bulk2LabId, activeLabs]
   );
   const effectiveBulk3LabId = useMemo(
-    () => (bulk3LabId && labs.some((l) => l.id === bulk3LabId) ? bulk3LabId : labs[0]?.id ?? ''),
-    [bulk3LabId, labs]
+    () => (bulk3LabId && activeLabs.some((l) => l.id === bulk3LabId) ? bulk3LabId : activeLabs[0]?.id ?? ''),
+    [bulk3LabId, activeLabs]
   );
 
   const handleDownloadTemplate = async (type: BulkImportType, format: BulkTemplateFormat) => {
@@ -324,7 +325,7 @@ export default function AslabBulkInsertScreen() {
           </View>
 
           <Text style={styles.selectorLabel}>Pilih Lab Target</Text>
-          {labs.length === 0 ? (
+          {activeLabs.length === 0 ? (
             <Text style={styles.warnText}>Belum ada laboratorium. Tambahkan lab terlebih dahulu.</Text>
           ) : (
             <ScrollView
@@ -333,7 +334,7 @@ export default function AslabBulkInsertScreen() {
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.pillRow}
             >
-              {labs.map((l) => {
+              {activeLabs.map((l) => {
                 const active = l.id === effectiveBulk2LabId;
                 return (
                   <TouchableOpacity
@@ -425,7 +426,7 @@ export default function AslabBulkInsertScreen() {
           </View>
 
           <Text style={styles.selectorLabel}>Pilih Lab Target</Text>
-          {labs.length === 0 ? (
+          {activeLabs.length === 0 ? (
             <Text style={styles.warnText}>Belum ada laboratorium. Tambahkan lab terlebih dahulu.</Text>
           ) : (
             <ScrollView
@@ -434,7 +435,7 @@ export default function AslabBulkInsertScreen() {
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.pillRow}
             >
-              {labs.map((l) => {
+              {activeLabs.map((l) => {
                 const active = l.id === effectiveBulk3LabId;
                 return (
                   <TouchableOpacity

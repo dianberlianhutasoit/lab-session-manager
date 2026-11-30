@@ -49,11 +49,12 @@ export default function AslabLabsScreen() {
   const [editingLab, setEditingLab] = useState<LabDoc | null>(null);
 
   const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
+  const activeLabs = useMemo(() => labs.filter((lab) => lab.isActive !== false), [labs]);
 
   const filteredLabs = useMemo(() => {
-    if (selectedCourseFilter === 'ALL') return labs;
-    return labs.filter((l) => l.courseId === selectedCourseFilter);
-  }, [labs, selectedCourseFilter]);
+    if (selectedCourseFilter === 'ALL') return activeLabs;
+    return activeLabs.filter((l) => l.courseId === selectedCourseFilter);
+  }, [activeLabs, selectedCourseFilter]);
 
   const handleSubmitCourse = async (input: CourseFormInput) => {
     if (editingCourse) {
@@ -143,7 +144,7 @@ export default function AslabLabsScreen() {
               contentContainerStyle={styles.courseScroll}
             >
               {courses.map((course) => {
-                const labCount = labs.filter((l) => l.courseId === course.id).length;
+                const labCount = activeLabs.filter((l) => l.courseId === course.id).length;
                 return (
                   <View key={course.id} style={styles.courseCard}>
                     <View style={styles.courseCardTop}>
@@ -221,7 +222,7 @@ export default function AslabLabsScreen() {
                 selectedCourseFilter === 'ALL' && styles.filterPillTextActive,
               ]}
             >
-              Semua ({labs.length})
+              Semua ({activeLabs.length})
             </Text>
           </TouchableOpacity>
           {courses.map((c) => {
@@ -254,10 +255,10 @@ export default function AslabLabsScreen() {
             {filteredLabs.map((lab) => {
               const course = courseMap.get(lab.courseId);
               const praktikanCount = labMembers.filter(
-                (m) => m.labId === lab.id && m.role === 'praktikan'
+                (m) => m.labId === lab.id && m.role === 'praktikan' && m.isActive !== false
               ).length;
               const asprakCount = labMembers.filter(
-                (m) => m.labId === lab.id && m.role === 'asprak'
+                (m) => m.labId === lab.id && m.role === 'asprak' && m.isActive !== false
               ).length;
 
               return (
