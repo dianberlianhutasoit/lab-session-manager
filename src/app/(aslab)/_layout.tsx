@@ -1,16 +1,15 @@
-import { Feather } from '@expo/vector-icons';
 import { Redirect, Tabs, type Href } from 'expo-router';
 import React from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AslabTabBar } from '@/components/aslab/aslab-tab-bar';
 import { LaboraColors } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { AslabProvider } from '@/features/aslab/aslab-context';
+import { AslabNotificationsProvider } from '@/features/aslab/aslab-notifications';
 
 export default function AslabLayout() {
   const { status, profile, error, logout } = useAuth();
-  const insets = useSafeAreaInsets();
 
   if (status === 'loading') {
     return (
@@ -42,82 +41,29 @@ export default function AslabLayout() {
     if (profile.role === 'praktikan') {
       return <Redirect href={'/praktikan' as Href} />;
     }
-    return <Redirect href={'/' as Href} />;
+    // Gunakan rute grup eksplisit: '/' ambigu karena (aslab)/index dan (main)/index
+    // sama-sama memetakan ke '/', sehingga redirect ke '/' bisa kembali ke layout ini (loop).
+    return <Redirect href={'/(main)' as Href} />;
   }
 
   return (
     <AslabProvider>
-      <Tabs
-        screenOptions={{
-          headerShown: false,
-          tabBarActiveTintColor: LaboraColors.primary,
-          tabBarInactiveTintColor: LaboraColors.textSecondary,
-          tabBarStyle: {
-            backgroundColor: LaboraColors.surface,
-            borderTopColor: LaboraColors.cardBorder,
-            height: 60 + Math.max(insets.bottom, 6),
-            paddingTop: 6,
-            paddingBottom: Math.max(insets.bottom, 8),
-          },
-          tabBarLabelStyle: {
-            fontSize: 11,
-            fontWeight: '600',
-          },
-        }}
-      >
-        <Tabs.Screen
-          name="index"
-          options={{
-            title: 'Dashboard',
-            tabBarIcon: ({ color, size }) => (
-              <Feather
-                name="bar-chart-2"
-                size={size - 2}
-                color={typeof color === 'string' ? color : LaboraColors.primary}
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen
-          name="labs"
-          options={{
-            title: 'Lab & MK',
-            tabBarIcon: ({ color, size }) => (
-              <Feather
-                name="layers"
-                size={size - 2}
-                color={typeof color === 'string' ? color : LaboraColors.primary}
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen
-          name="members"
-          options={{
-            title: 'Anggota',
-            tabBarIcon: ({ color, size }) => (
-              <Feather
-                name="users"
-                size={size - 2}
-                color={typeof color === 'string' ? color : LaboraColors.primary}
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen
-          name="bulk"
-          options={{
-            title: 'Bulk Insert',
-            tabBarIcon: ({ color, size }) => (
-              <Feather
-                name="upload-cloud"
-                size={size - 2}
-                color={typeof color === 'string' ? color : LaboraColors.primary}
-              />
-            ),
-          }}
-        />
-      </Tabs>
+      <AslabNotificationsProvider>
+        <Tabs
+          screenOptions={{ headerShown: false }}
+          tabBar={(props) => <AslabTabBar {...props} />}
+        >
+          <Tabs.Screen name="index" options={{ title: 'Beranda' }} />
+          <Tabs.Screen name="jadwal" options={{ title: 'Jadwal' }} />
+          <Tabs.Screen name="members" options={{ title: 'Anggota' }} />
+          <Tabs.Screen name="bulk" options={{ title: 'Import' }} />
+          <Tabs.Screen name="profil" options={{ title: 'Profil' }} />
+          <Tabs.Screen name="notifikasi" options={{ title: 'Notifikasi', href: null }} />
+          <Tabs.Screen name="keuangan" options={{ title: 'Keuangan', href: null }} />
+          {/* Halaman kelola Lab & MK tidak lagi di navbar (diganti Jadwal), rute tetap ada. */}
+          <Tabs.Screen name="labs" options={{ title: 'Lab', href: null }} />
+        </Tabs>
+      </AslabNotificationsProvider>
     </AslabProvider>
   );
 }

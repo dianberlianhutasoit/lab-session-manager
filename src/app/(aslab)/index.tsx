@@ -1,728 +1,751 @@
-import { Feather } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import { router, type Href } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import React, { useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  Platform,
+  Dimensions,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { LaboraTopBar } from '@/components/labora/LaboraTopBar';
-import { LaboraColors } from '@/constants/theme';
+import { AslabHeader } from '@/components/aslab/aslab-header';
+import { SessionDetailModal } from '@/components/asisten/session-detail-modal';
 import { useAuth } from '@/context/auth-context';
+import { useSessionContext, type SessionWithDetails } from '@/context/session-context';
 import { useAslab } from '@/features/aslab/aslab-context';
-import type { DashboardRange } from '@/features/aslab/types';
+import {
+  computeSessionAttendanceMetrics,
+  formatClassName,
+  formatRupiah,
+  formatScheduleTime,
+  summarizeFines,
+} from '@/features/aslab/aslab-dashboard-helpers';
+import { useAslabNotifications } from '@/features/aslab/aslab-notifications';
+import { useNow } from '@/features/aslab/use-now';
 
-function formatRupiah(amount: number): string {
-  return `Rp${amount.toLocaleString('id-ID')}`;
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+const s = (val: number) => Math.round(val * SCALE);
+
+// Token warna mengikuti beranda Asisten Praktikum
+const COLOR_BG = '#FFFFFF';
+const COLOR_MAROON = '#64102A';
+const COLOR_TEXT_DARK = '#1E293B';
+const COLOR_TEXT_MUTED = '#64748B';
+
+const CARD_GAP = s(12);
+const CARD_WIDTH = SCREEN_WIDTH - s(32);
+const MAX_UPCOMING_ITEMS = 3;
+
+function toLocalDateStr(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function formatDateTime(iso?: string): string {
-  if (!iso) return '-';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('id-ID', {
-    day: '2-digit',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
+export default function AslabHomeScreen() {
+  const { profile } = useAuth();
+  const { users, attendance, getSessionsWithDetails, getSessionStatusLogs } = useSessionContext();
+  const { fines } = useAslab();
+  const { unreadCount } = useAslabNotifications();
+  const now = useNow();
 
-function isWithinRange(iso: string | undefined, range: DashboardRange): boolean {
-  if (!iso) return false;
-  const target = new Date(iso);
-  if (Number.isNaN(target.getTime())) return false;
+  const [refreshing, setRefreshing] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [detailSession, setDetailSession] = useState<SessionWithDetails | null>(null);
 
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const endOfToday = new Date(startOfToday.getTime() + 24 * 60 * 60 * 1000 - 1);
+  // Data sesi memakai sumber yang sama dengan beranda asprak (session-context)
+  const allSessions = useMemo(() => getSessionsWithDetails(), [getSessionsWithDetails]);
 
-  if (range === 'today') {
-    return target >= startOfToday && target <= endOfToday;
-  }
-
-  if (range === 'week') {
-    const startOfWeek = new Date(startOfToday.getTime() - 6 * 24 * 60 * 60 * 1000);
-    const endOfWeek = new Date(endOfToday.getTime() + 7 * 24 * 60 * 60 * 1000);
-    return target >= startOfWeek && target <= endOfWeek;
-  }
-
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-  return target >= startOfMonth && target <= endOfMonth;
-}
-
-const RANGE_OPTIONS: { key: DashboardRange; label: string }[] = [
-  { key: 'today', label: 'Hari ini' },
-  { key: 'week', label: 'Minggu ini' },
-  { key: 'month', label: 'Bulan ini' },
-];
-
-export default function AslabDashboardScreen() {
-  const insets = useSafeAreaInsets();
-  const { profile, logout } = useAuth();
-  const {
-    courses,
-    labs,
-    labMembers,
-    users,
-    sessions,
-    attendances,
-    fines,
-    loading,
-    isLiveConnected,
-  } = useAslab();
-
-  const [range, setRange] = useState<DashboardRange>('week');
-
-  const labMap = useMemo(() => new Map(labs.map((l) => [l.id, l])), [labs]);
-  const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
-  const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
-
-  const totalPraktikan = useMemo(() => {
-    const fromMembers = new Set(
-      labMembers
-        .filter((m) => m.role === 'praktikan' && m.isActive !== false)
-        .map((m) => m.userId)
-    );
-    return fromMembers.size;
-  }, [labMembers]);
-
-  const filteredSessions = useMemo(
-    () =>
-      sessions
-        .filter((s) => isWithinRange(s.startAt, range))
-        .sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime()),
-    [sessions, range]
+  const activeSessions = useMemo(
+    () => allSessions.filter((sess) => sess.status === 'OPEN'),
+    [allSessions]
   );
 
-  const activeAndUpcomingSessions = useMemo(
-    () => filteredSessions.filter((s) => s.status === 'OPEN' || s.status === 'SCHEDULED'),
-    [filteredSessions]
-  );
+  const totalStudents = useMemo(() => {
+    const praktikanUsers = users.filter((u) => u.role === 'praktikan');
+    return praktikanUsers.length > 0 ? praktikanUsers.length : 30;
+  }, [users]);
 
-  const historySessions = useMemo(
-    () =>
-      filteredSessions
-        .filter((s) => s.status === 'CLOSED')
-        .sort((a, b) => new Date(b.startAt).getTime() - new Date(a.startAt).getTime()),
-    [filteredSessions]
-  );
-
-  const openSessionsCount = useMemo(
-    () => sessions.filter((s) => s.status === 'OPEN').length,
-    [sessions]
-  );
-
-  const filteredFines = useMemo(
-    () =>
-      fines
-        .filter((f) => isWithinRange(f.paidAt ?? f.createdAt, range))
-        .sort(
-          (a, b) =>
-            new Date(b.paidAt ?? b.createdAt).getTime() -
-            new Date(a.paidAt ?? a.createdAt).getTime()
-        ),
-    [fines, range]
-  );
-
-  const financeSummary = useMemo(() => {
-    let paid = 0;
-    let unpaid = 0;
-    let waived = 0;
-    for (const f of filteredFines) {
-      if (f.status === 'paid') paid += f.amount;
-      else if (f.status === 'waived') waived += f.amount;
-      else unpaid += f.amount;
+  const metricsBySession = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof computeSessionAttendanceMetrics>>();
+    for (const sess of activeSessions) {
+      map.set(
+        sess.id,
+        computeSessionAttendanceMetrics(sess.id, sess.schedule?.startTime, attendance, totalStudents)
+      );
     }
-    return { paid, unpaid, waived, count: filteredFines.length };
-  }, [filteredFines]);
+    return map;
+  }, [activeSessions, attendance, totalStudents]);
 
-  const filteredAttendancesCount = useMemo(
-    () => attendances.filter((a) => isWithinRange(a.checkedInAt, range)).length,
-    [attendances, range]
-  );
+  // Sesi berikutnya: belum dibuka, belum selesai, mulai hari ini atau setelahnya
+  const upcomingSessions = useMemo(() => {
+    const todayStr = toLocalDateStr(now);
+    return allSessions
+      .filter(
+        (sess) =>
+          sess.status !== 'OPEN' &&
+          !sess.closedAt &&
+          Boolean(sess.schedule?.date) &&
+          (sess.schedule?.date ?? '') >= todayStr
+      )
+      .sort((a, b) => {
+        const aKey = `${a.schedule?.date ?? ''} ${a.schedule?.startTime ?? ''}`;
+        const bKey = `${b.schedule?.date ?? ''} ${b.schedule?.startTime ?? ''}`;
+        return aKey.localeCompare(bKey);
+      });
+  }, [allSessions, now]);
 
-  const confirmLogout = () => {
-    if (Platform.OS === 'web') {
-      void logout();
-      return;
-    }
-    Alert.alert('Keluar Akun', 'Yakin ingin keluar dari portal Aslab?', [
-      { text: 'Batal', style: 'cancel' },
-      { text: 'Keluar', style: 'destructive', onPress: () => void logout() },
-    ]);
+  // Ringkasan keuangan keseluruhan (tanpa filter rentang waktu)
+  const finance = useMemo(() => summarizeFines(fines), [fines]);
+
+  const onRefresh = () => {
+    // Data tersinkron real-time; refresh hanya memberi umpan balik visual.
+    setRefreshing(true);
+    setTimeout(() => setRefreshing(false), 600);
+  };
+
+  const onActiveScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const index = Math.round(e.nativeEvent.contentOffset.x / (CARD_WIDTH + CARD_GAP));
+    if (index !== activeIndex) setActiveIndex(index);
   };
 
   return (
-    <View style={[styles.root, { paddingTop: insets.top }]}>
-      <LaboraTopBar
-        title="Dashboard Aslab"
-        subtitle={profile?.name ?? 'Asisten Laboratorium'}
-        roleBadge={isLiveConnected ? 'Aslab · Live' : 'Aslab'}
-        onProfilePress={confirmLogout}
-      />
+    <View style={styles.screen}>
+      <StatusBar style="light" />
 
       <ScrollView
-        style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLOR_MAROON} />
+        }
       >
-        {/* Filter Rentang Waktu */}
-        <View style={styles.rangeBar}>
-          {RANGE_OPTIONS.map((opt) => {
-            const active = range === opt.key;
-            return (
-              <TouchableOpacity
-                key={opt.key}
-                style={[styles.rangePill, active && styles.rangePillActive]}
-                onPress={() => setRange(opt.key)}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.rangeText, active && styles.rangeTextActive]}>
-                  {opt.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+        {/* ================= 1. HEADER (GAYA ASPRAK) ================= */}
+        <AslabHeader
+          variant="greeting"
+          title={`Halo, ${profile?.name ?? 'Aslab'}!`}
+          subtitle="Asisten Laboratorium - Informatika"
+          hasUnread={unreadCount > 0}
+          onNotificationPress={() => router.push('/(aslab)/notifikasi' as Href)}
+        />
 
-        {loading ? (
-          <View style={styles.loadingCard}>
-            <ActivityIndicator color={LaboraColors.primary} />
-            <Text style={styles.loadingText}>Menyinkronkan data laboratorium...</Text>
-          </View>
-        ) : null}
-
-        {/* 2x2 Ringkasan Metrik Utama */}
-        <View style={styles.metricsGrid}>
-          <View style={styles.metricCard}>
-            <View style={[styles.metricIcon, { backgroundColor: LaboraColors.primarySoft }]}>
-              <Feather name="layers" size={18} color={LaboraColors.primary} />
+        {/* ================= 2. SESI AKTIF (DESAIN SAMA DENGAN ASPRAK) ================= */}
+        {activeSessions.length === 0 ? (
+          <View style={styles.emptyActiveCard}>
+            <View style={styles.emptyActiveIcon}>
+              <Ionicons name="pulse-outline" size={22} color={COLOR_MAROON} />
             </View>
-            <Text style={styles.metricValue}>
-              {labs.filter((lab) => lab.isActive !== false).length}
-            </Text>
-            <Text style={styles.metricLabel}>Total Laboratorium</Text>
-            <Text style={styles.metricSub}>{courses.length} mata kuliah</Text>
-          </View>
-
-          <View style={styles.metricCard}>
-            <View style={[styles.metricIcon, { backgroundColor: LaboraColors.infoSoft }]}>
-              <Feather name="users" size={18} color={LaboraColors.info} />
-            </View>
-            <Text style={styles.metricValue}>{totalPraktikan}</Text>
-            <Text style={styles.metricLabel}>Jumlah Praktikan</Text>
-            <Text style={styles.metricSub}>
-              {labMembers.filter((m) => m.role === 'asprak' && m.isActive !== false).length} asprak teralokasi
-            </Text>
-          </View>
-
-          <View style={styles.metricCard}>
-            <View style={[styles.metricIcon, { backgroundColor: LaboraColors.successSoft }]}>
-              <Feather name="activity" size={18} color={LaboraColors.successDark} />
-            </View>
-            <Text style={styles.metricValue}>{openSessionsCount}</Text>
-            <Text style={styles.metricLabel}>Sesi Aktif (OPEN)</Text>
-            <Text style={styles.metricSub}>{filteredAttendancesCount} presensi masuk</Text>
-          </View>
-
-          <View style={styles.metricCard}>
-            <View style={[styles.metricIcon, { backgroundColor: LaboraColors.warningSoft }]}>
-              <Feather name="credit-card" size={18} color={LaboraColors.warning} />
-            </View>
-            <Text style={[styles.metricValue, { fontSize: 18 }]} numberOfLines={1}>
-              {formatRupiah(financeSummary.paid)}
-            </Text>
-            <Text style={styles.metricLabel}>Denda Terkumpul</Text>
-            <Text style={styles.metricSub}>
-              Tertunda {formatRupiah(financeSummary.unpaid)}
-            </Text>
-          </View>
-        </View>
-
-        {/* Ringkasan Keuangan Denda */}
-        <View style={styles.sectionCard}>
-          <View style={styles.sectionHeader}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.sectionTitle}>Ringkasan Keuangan Denda</Text>
-              <Text style={styles.sectionSubtitle}>
-                Pembayaran denda keterlambatan real-time (koleksi fines)
-              </Text>
-            </View>
-            <View style={styles.countBadge}>
-              <Text style={styles.countBadgeText}>{financeSummary.count} tagihan</Text>
-            </View>
-          </View>
-
-          <View style={styles.financeRow}>
-            <View style={[styles.financePill, { backgroundColor: LaboraColors.successSoft }]}>
-              <Text style={styles.financePillLabel}>Lunas (Paid)</Text>
-              <Text style={[styles.financePillValue, { color: LaboraColors.successDark }]}>
-                {formatRupiah(financeSummary.paid)}
-              </Text>
-            </View>
-            <View style={[styles.financePill, { backgroundColor: LaboraColors.dangerSoft }]}>
-              <Text style={styles.financePillLabel}>Belum Bayar</Text>
-              <Text style={[styles.financePillValue, { color: LaboraColors.danger }]}>
-                {formatRupiah(financeSummary.unpaid)}
-              </Text>
-            </View>
-            <View style={[styles.financePill, { backgroundColor: LaboraColors.surfaceMuted }]}>
-              <Text style={styles.financePillLabel}>Dibebaskan</Text>
-              <Text style={[styles.financePillValue, { color: LaboraColors.textSecondary }]}>
-                {formatRupiah(financeSummary.waived)}
+              <Text style={styles.emptyActiveTitle}>Tidak ada sesi berlangsung</Text>
+              <Text style={styles.emptyActiveSub}>
+                Kehadiran praktikan akan terpantau di sini saat asprak membuka sesi.
               </Text>
             </View>
           </View>
-
-          {filteredFines.length === 0 ? (
-            <Text style={styles.emptyInline}>Belum ada catatan denda pada rentang waktu ini.</Text>
-          ) : (
-            <View style={{ gap: 8 }}>
-              {filteredFines.slice(0, 5).map((fine) => {
-                const student = userMap.get(fine.studentId);
-                const lab = fine.labId ? labMap.get(fine.labId) : undefined;
-                const statusColor =
-                  fine.status === 'paid'
-                    ? LaboraColors.successDark
-                    : fine.status === 'waived'
-                    ? LaboraColors.textSecondary
-                    : LaboraColors.danger;
-                const statusBg =
-                  fine.status === 'paid'
-                    ? LaboraColors.successSoft
-                    : fine.status === 'waived'
-                    ? LaboraColors.surfaceMuted
-                    : LaboraColors.dangerSoft;
-
-                return (
-                  <View key={fine.id} style={styles.listRowItem}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.rowTitle}>{student?.name ?? fine.studentId}</Text>
-                      <Text style={styles.rowMeta}>
-                        {lab?.name ?? fine.labId} · {fine.reason}
-                      </Text>
-                    </View>
-                    <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                      <Text style={styles.amountText}>{formatRupiah(fine.amount)}</Text>
-                      <View style={[styles.statusTag, { backgroundColor: statusBg }]}>
-                        <Text style={[styles.statusTagText, { color: statusColor }]}>
-                          {fine.status.toUpperCase()}
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-          )}
-        </View>
-
-        {/* Jadwal Berlangsung & Mendatang + Info Lokasi */}
-        <View style={styles.sectionCard}>
-          <View style={styles.sectionHeader}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.sectionTitle}>Jadwal Berlangsung & Mendatang</Text>
-              <Text style={styles.sectionSubtitle}>
-                Status sesi aktif & terjadwal beserta informasi lokasi lab
-              </Text>
-            </View>
-            <TouchableOpacity
-              style={styles.mapLinkBtn}
-              onPress={() => router.push('/maps' as Href)}
+        ) : (
+          <>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              snapToInterval={CARD_WIDTH + CARD_GAP}
+              decelerationRate="fast"
+              contentContainerStyle={styles.activeTrack}
+              onMomentumScrollEnd={onActiveScroll}
+              scrollEnabled={activeSessions.length > 1}
             >
-              <Feather name="map-pin" size={13} color={LaboraColors.primary} />
-              <Text style={styles.mapLinkText}>Peta Lab</Text>
-            </TouchableOpacity>
+              {activeSessions.map((sess) => {
+                const m = metricsBySession.get(sess.id);
+                if (!m) return null;
+                return (
+                  <View key={sess.id} style={[styles.activeSessionCard, { width: CARD_WIDTH }]}>
+                    <View style={styles.activeCardHeaderRow}>
+                      <Text style={styles.meetingNumberText}>
+                        PERTEMUAN {sess.schedule?.sessionNumber ?? '-'}
+                      </Text>
+                      <View style={styles.statusBadgePill}>
+                        <View style={styles.statusDot} />
+                        <Text style={styles.statusBadgeText}>Berlangsung</Text>
+                      </View>
+                    </View>
+
+                    <Text style={styles.courseTitleText} numberOfLines={2}>
+                      {sess.schedule?.title || 'Praktikum'}
+                    </Text>
+                    <Text style={styles.classNameText}>
+                      {formatClassName(sess.schedule?.className)}
+                    </Text>
+
+                    <View style={styles.locationTimeCol}>
+                      <View style={styles.metaRow}>
+                        <Ionicons name="location-outline" size={15} color="#FFFFFF" />
+                        <Text style={styles.metaText}>{sess.schedule?.room || '-'}</Text>
+                      </View>
+                      <View style={styles.metaRow}>
+                        <Ionicons name="time-outline" size={15} color="#FFFFFF" />
+                        <Text style={styles.metaText}>
+                          {sess.schedule?.startTime || '--:--'} – {sess.schedule?.endTime || '--:--'} WIB
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.activeCardDivider} />
+
+                    <View style={styles.attendanceHeaderRow}>
+                      <Text style={styles.attendanceTitleText}>Kehadiran Praktikan</Text>
+                      <Text style={styles.attendanceFractionText}>
+                        {m.present}/{m.total} ({m.percent}%)
+                      </Text>
+                    </View>
+
+                    <View style={styles.progressBarTrack}>
+                      {m.percent > 0 ? (
+                        <View
+                          style={[styles.progressBarFill, { width: `${Math.min(m.percent, 100)}%` }]}
+                        />
+                      ) : null}
+                    </View>
+
+                    <View style={styles.breakdownRow}>
+                      <View style={styles.breakdownCol}>
+                        <View style={styles.breakdownLabelRow}>
+                          <Ionicons name="people-outline" size={15} color="#FFFFFF" />
+                          <Text style={styles.breakdownNumber}>{m.ontime}</Text>
+                        </View>
+                        <Text style={styles.breakdownSub}>Tepat waktu</Text>
+                      </View>
+                      <View style={styles.breakdownSeparator} />
+                      <View style={styles.breakdownCol}>
+                        <View style={styles.breakdownLabelRow}>
+                          <Ionicons name="time-outline" size={15} color="#FFFFFF" />
+                          <Text style={styles.breakdownNumber}>{m.late}</Text>
+                        </View>
+                        <Text style={styles.breakdownSub}>Terlambat</Text>
+                      </View>
+                      <View style={styles.breakdownSeparator} />
+                      <View style={styles.breakdownCol}>
+                        <View style={styles.breakdownLabelRow}>
+                          <Ionicons name="person-outline" size={15} color="#FFFFFF" />
+                          <Text style={styles.breakdownNumber}>{m.absent}</Text>
+                        </View>
+                        <Text style={styles.breakdownSub}>Belum presensi</Text>
+                      </View>
+                    </View>
+
+                    {/* Aslab hanya memantau: detail read-only (tanpa buka/tutup sesi) */}
+                    <TouchableOpacity
+                      style={styles.detailBtn}
+                      onPress={() => setDetailSession(sess)}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.detailBtnText}>Lihat Detail</Text>
+                      <Ionicons name="arrow-forward" size={18} color={COLOR_MAROON} />
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+            </ScrollView>
+
+            {activeSessions.length > 1 ? (
+              <View style={styles.dotsRow}>
+                {activeSessions.map((sess, idx) => (
+                  <View key={sess.id} style={[styles.dot, idx === activeIndex && styles.dotActive]} />
+                ))}
+              </View>
+            ) : null}
+          </>
+        )}
+
+        {/* ================= 3. RINGKASAN KEUANGAN (KESELURUHAN) ================= */}
+        <TouchableOpacity
+          style={styles.financeCard}
+          onPress={() => router.push('/(aslab)/keuangan' as Href)}
+          activeOpacity={0.85}
+        >
+          <View style={styles.financeHeaderRow}>
+            <Ionicons name="wallet-outline" size={20} color={COLOR_MAROON} />
+            <Text style={styles.financeTitle}>Ringkasan Keuangan</Text>
+            <Ionicons name="chevron-forward" size={18} color={COLOR_MAROON} />
           </View>
 
-          {activeAndUpcomingSessions.length === 0 ? (
-            <Text style={styles.emptyInline}>
-              Tidak ada sesi berlangsung atau mendatang pada rentang waktu ini.
-            </Text>
-          ) : (
-            <View style={{ gap: 10 }}>
-              {activeAndUpcomingSessions.map((sess) => {
-                const lab = labMap.get(sess.labId);
-                const course = courseMap.get(sess.courseId);
-                const asprak = userMap.get(sess.asprakId);
-                const isOpen = sess.status === 'OPEN';
-                return (
-                  <View key={sess.id} style={styles.sessionCard}>
-                    <View style={styles.sessionTop}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.sessionCourse}>
-                          {course ? `${course.code} · ${course.name}` : `Sesi #${sess.sessionNumber}`}
-                        </Text>
-                        <Text style={styles.sessionTitle}>{sess.title}</Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.statusTag,
-                          {
-                            backgroundColor: isOpen
-                              ? LaboraColors.successSoft
-                              : LaboraColors.warningSoft,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.statusTagText,
-                            { color: isOpen ? LaboraColors.successDark : '#B45309' },
-                          ]}
-                        >
-                          {isOpen ? 'BERLANGSUNG' : 'MENDATANG'}
-                        </Text>
-                      </View>
-                    </View>
-
-                    <View style={styles.metaStack}>
-                      <View style={styles.metaLine}>
-                        <Feather name="map-pin" size={13} color={LaboraColors.primary} />
-                        <Text style={styles.rowMeta}>
-                          {lab
-                            ? `${lab.name} — ${lab.location.name} (${lab.radiusMeters}m)`
-                            : sess.labId}
-                        </Text>
-                      </View>
-                      <View style={styles.metaLine}>
-                        <Feather name="clock" size={13} color={LaboraColors.textSecondary} />
-                        <Text style={styles.rowMeta}>
-                          {formatDateTime(sess.startAt)} – {formatDateTime(sess.endAt)}
-                        </Text>
-                      </View>
-                      <View style={styles.metaLine}>
-                        <Feather name="user" size={13} color={LaboraColors.textSecondary} />
-                        <Text style={styles.rowMeta}>
-                          Asprak: {asprak?.name ?? (sess.asprakId || '-')}
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-                );
-              })}
+          <View style={styles.financeHighlight}>
+            <View style={styles.financeAccent} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.financeAmount}>{formatRupiah(finance.issued)}</Text>
+              <Text style={styles.financeAmountSub}>
+                Total denda diterbitkan · {finance.count} tagihan
+              </Text>
             </View>
-          )}
+          </View>
+
+          <View style={styles.financeBreakdownRow}>
+            <View style={styles.financeMini}>
+              <Text style={styles.financeMiniLabel}>Lunas</Text>
+              <Text style={[styles.financeMiniValue, { color: '#16A34A' }]} numberOfLines={1}>
+                {formatRupiah(finance.paid)}
+              </Text>
+            </View>
+            <View style={styles.financeMini}>
+              <Text style={styles.financeMiniLabel}>Belum Bayar</Text>
+              <Text style={[styles.financeMiniValue, { color: '#DC2626' }]} numberOfLines={1}>
+                {formatRupiah(finance.unpaid)}
+              </Text>
+            </View>
+            <View style={styles.financeMini}>
+              <Text style={styles.financeMiniLabel}>Dibebaskan</Text>
+              <Text style={[styles.financeMiniValue, { color: '#475569' }]} numberOfLines={1}>
+                {formatRupiah(finance.waived)}
+              </Text>
+            </View>
+          </View>
+        </TouchableOpacity>
+
+        {/* ================= 4. JADWAL LABORATORIUM ================= */}
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionTitle}>Jadwal Laboratorium</Text>
+          <TouchableOpacity
+            onPress={() => router.navigate('/(aslab)/jadwal' as Href)}
+            activeOpacity={0.7}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Text style={styles.seeAllText}>Lihat Jadwal &gt;</Text>
+          </TouchableOpacity>
         </View>
 
-        {/* Riwayat Kegiatan Lab */}
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>Riwayat Kegiatan Lab</Text>
-          <Text style={styles.sectionSubtitle}>
-            Sesi praktikum yang telah selesai pada rentang terpilih
-          </Text>
-
-          {historySessions.length === 0 ? (
-            <Text style={styles.emptyInline}>Belum ada riwayat sesi selesai pada rentang ini.</Text>
-          ) : (
-            <View style={{ gap: 8, marginTop: 4 }}>
-              {historySessions.slice(0, 6).map((sess) => {
-                const lab = labMap.get(sess.labId);
-                const attCount = attendances.filter((a) => a.sessionId === sess.id).length;
-                return (
-                  <View key={sess.id} style={styles.listRowItem}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.rowTitle}>{sess.title}</Text>
-                      <Text style={styles.rowMeta}>
-                        {lab?.name ?? sess.labId} · {formatDateTime(sess.startAt)}
-                      </Text>
-                    </View>
-                    <View style={[styles.statusTag, { backgroundColor: LaboraColors.surfaceMuted }]}>
-                      <Text style={[styles.statusTagText, { color: LaboraColors.textSecondary }]}>
-                        {attCount} hadir
-                      </Text>
-                    </View>
+        {upcomingSessions.length === 0 ? (
+          <View style={styles.emptyUpcomingBox}>
+            <Text style={styles.emptyUpcomingText}>Belum ada jadwal sesi praktikum mendatang.</Text>
+          </View>
+        ) : (
+          <View style={styles.upcomingList}>
+            {upcomingSessions.slice(0, MAX_UPCOMING_ITEMS).map((sess) => (
+              <TouchableOpacity
+                key={sess.id}
+                style={styles.upcomingItemCard}
+                onPress={() => setDetailSession(sess)}
+                activeOpacity={0.75}
+              >
+                <View style={styles.timeBadgeBox}>
+                  <Text style={styles.timeBadgeText}>
+                    {formatScheduleTime(sess.schedule?.startTime)} –{' '}
+                    {formatScheduleTime(sess.schedule?.endTime)}
+                  </Text>
+                </View>
+                <View style={styles.upcomingInfoCol}>
+                  <Text style={styles.upcomingCourseTitle} numberOfLines={1}>
+                    {sess.schedule?.title || 'Praktikum'}
+                  </Text>
+                  <Text style={styles.upcomingClassMeta} numberOfLines={1}>
+                    {formatClassName(sess.schedule?.className)} • {sess.schedule?.room || '-'}
+                  </Text>
+                  <View style={styles.terjadwalPill}>
+                    <Text style={styles.terjadwalPillText}>Terjadwal</Text>
                   </View>
-                );
-              })}
-            </View>
-          )}
-        </View>
-
+                </View>
+                <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
       </ScrollView>
+
+      {/* ================= MODAL DETAIL SESI (READ-ONLY UNTUK ASLAB) ================= */}
+      {detailSession ? (
+        <SessionDetailModal
+          session={detailSession}
+          visible={Boolean(detailSession)}
+          onClose={() => setDetailSession(null)}
+          onToggleStatus={() => {
+            /* Aslab tidak dapat membuka/menutup sesi (aturan Firestore). */
+          }}
+          statusLogs={getSessionStatusLogs(detailSession.id)}
+        />
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
+  screen: {
     flex: 1,
-    backgroundColor: LaboraColors.background,
-  },
-  scroll: {
-    flex: 1,
+    backgroundColor: COLOR_BG,
   },
   scrollContent: {
-    padding: 16,
-    gap: 14,
-    paddingBottom: 32,
+    flexGrow: 1,
+    paddingBottom: s(36),
   },
-  rangeBar: {
+
+  /* ================= SESI AKTIF (identik activeSessionCard asprak) ================= */
+  activeTrack: {
+    paddingHorizontal: s(16),
+    paddingTop: s(14),
+    gap: CARD_GAP,
+  },
+  activeSessionCard: {
+    backgroundColor: COLOR_MAROON,
+    borderRadius: s(18),
+    padding: s(16),
+    shadowColor: COLOR_MAROON,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    elevation: 5,
+  },
+  activeCardHeaderRow: {
     flexDirection: 'row',
-    backgroundColor: LaboraColors.surface,
-    borderRadius: 999,
-    padding: 4,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    gap: 4,
-  },
-  rangePill: {
-    flex: 1,
-    paddingVertical: 9,
-    borderRadius: 999,
-    alignItems: 'center',
-  },
-  rangePillActive: {
-    backgroundColor: LaboraColors.primary,
-  },
-  rangeText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: LaboraColors.textSecondary,
-  },
-  rangeTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  loadingCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    padding: 14,
-    borderRadius: 14,
-    backgroundColor: LaboraColors.surface,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-  },
-  loadingText: {
-    fontSize: 13,
-    color: LaboraColors.textSecondary,
-  },
-  metricsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  metricCard: {
-    width: '48.4%',
-    backgroundColor: LaboraColors.surface,
-    borderRadius: 18,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    gap: 4,
-  },
-  metricIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
-  },
-  metricValue: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
-    fontVariant: ['tabular-nums'],
-  },
-  metricLabel: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: LaboraColors.textPrimary,
-  },
-  metricSub: {
-    fontSize: 11.5,
-    color: LaboraColors.textSecondary,
-  },
-  sectionCard: {
-    backgroundColor: LaboraColors.surface,
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    gap: 10,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: 10,
+    alignItems: 'center',
+    marginBottom: s(6),
+  },
+  meetingNumberText: {
+    fontSize: s(11.5),
+    fontWeight: '700',
+    color: 'rgba(255, 255, 255, 0.75)',
+    letterSpacing: 0.5,
+  },
+  statusBadgePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: s(9),
+    paddingVertical: s(3.5),
+    borderRadius: s(12),
+    gap: s(5),
+    backgroundColor: '#EAF8EC',
+  },
+  statusDot: {
+    width: s(6),
+    height: s(6),
+    borderRadius: s(3),
+    backgroundColor: '#16A34A',
+  },
+  statusBadgeText: {
+    fontSize: s(11),
+    fontWeight: '700',
+    color: '#16A34A',
+  },
+  courseTitleText: {
+    fontSize: s(19),
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.1,
+    marginBottom: s(2),
+  },
+  classNameText: {
+    fontSize: s(13.5),
+    fontWeight: '500',
+    color: 'rgba(255, 255, 255, 0.85)',
+    marginBottom: s(8),
+  },
+  locationTimeCol: {
+    gap: s(4),
+    marginBottom: s(12),
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(6),
+  },
+  metaText: {
+    flexShrink: 1,
+    fontSize: s(12.5),
+    fontWeight: '500',
+    color: 'rgba(255, 255, 255, 0.9)',
+  },
+  activeCardDivider: {
+    height: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    marginVertical: s(8),
+  },
+  attendanceHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: s(6),
+  },
+  attendanceTitleText: {
+    fontSize: s(12.5),
+    fontWeight: '500',
+    color: 'rgba(255, 255, 255, 0.9)',
+  },
+  attendanceFractionText: {
+    fontSize: s(14),
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  progressBarTrack: {
+    height: s(6),
+    backgroundColor: 'rgba(255, 255, 255, 0.25)',
+    borderRadius: s(3),
+    overflow: 'hidden',
+    marginBottom: s(14),
+  },
+  progressBarFill: {
+    height: '100%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(3),
+  },
+  breakdownRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: s(16),
+  },
+  breakdownCol: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  breakdownLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(4),
+  },
+  breakdownNumber: {
+    fontSize: s(15),
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  breakdownSub: {
+    fontSize: s(10.5),
+    color: 'rgba(255, 255, 255, 0.75)',
+    marginTop: s(2),
+  },
+  breakdownSeparator: {
+    width: 1,
+    height: s(22),
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+  },
+  detailBtn: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(12),
+    paddingVertical: s(12),
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: s(6),
+  },
+  detailBtnText: {
+    fontSize: s(14),
+    fontWeight: '700',
+    color: COLOR_MAROON,
+  },
+  dotsRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: s(6),
+    marginTop: s(10),
+  },
+  dot: {
+    width: s(6),
+    height: s(6),
+    borderRadius: s(3),
+    backgroundColor: '#E2E8F0',
+  },
+  dotActive: {
+    width: s(16),
+    backgroundColor: COLOR_MAROON,
+  },
+  emptyActiveCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(12),
+    marginHorizontal: s(16),
+    marginTop: s(14),
+    padding: s(14),
+    borderRadius: s(16),
+    backgroundColor: '#FDF2F4',
+    borderWidth: 1,
+    borderColor: '#F3D8DF',
+  },
+  emptyActiveIcon: {
+    width: s(40),
+    height: s(40),
+    borderRadius: s(20),
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyActiveTitle: {
+    fontSize: s(14),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+  },
+  emptyActiveSub: {
+    fontSize: s(12),
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(2),
+    lineHeight: s(17),
+  },
+
+  /* ================= RINGKASAN KEUANGAN ================= */
+  financeCard: {
+    marginHorizontal: s(16),
+    marginTop: s(20),
+    padding: s(14),
+    borderRadius: s(16),
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  financeHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(8),
+    marginBottom: s(12),
+  },
+  financeTitle: {
+    flex: 1,
+    fontSize: s(14.5),
+    fontWeight: '700',
+    color: COLOR_MAROON,
+  },
+  financeHighlight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(12),
+    backgroundColor: '#FDF2F4',
+    borderRadius: s(12),
+    paddingVertical: s(12),
+    paddingHorizontal: s(12),
+  },
+  financeAccent: {
+    width: s(3),
+    alignSelf: 'stretch',
+    borderRadius: s(2),
+    backgroundColor: COLOR_MAROON,
+    opacity: 0.6,
+  },
+  financeAmount: {
+    fontSize: s(22),
+    fontWeight: '800',
+    color: COLOR_MAROON,
+    includeFontPadding: false,
+  },
+  financeAmountSub: {
+    fontSize: s(12),
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(2),
+  },
+  financeBreakdownRow: {
+    flexDirection: 'row',
+    gap: s(8),
+    marginTop: s(10),
+  },
+  financeMini: {
+    flex: 1,
+    paddingVertical: s(8),
+    paddingHorizontal: s(8),
+    borderRadius: s(10),
+    backgroundColor: '#F8FAFC',
+  },
+  financeMiniLabel: {
+    fontSize: s(10.5),
+    fontWeight: '500',
+    color: COLOR_TEXT_MUTED,
+  },
+  financeMiniValue: {
+    fontSize: s(12.5),
+    fontWeight: '700',
+    marginTop: s(2),
+  },
+
+  /* ================= JADWAL (gaya upcomingItemCard asprak) ================= */
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: s(16),
+    marginTop: s(20),
+    marginBottom: s(10),
   },
   sectionTitle: {
-    fontSize: 16,
+    fontSize: s(16),
     fontWeight: '700',
-    color: LaboraColors.textPrimary,
+    color: COLOR_TEXT_DARK,
   },
-  sectionSubtitle: {
-    fontSize: 12,
-    color: LaboraColors.textSecondary,
-    marginTop: 2,
-  },
-  countBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: LaboraColors.primarySoft,
-  },
-  countBadgeText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: LaboraColors.primary,
-  },
-  financeRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  financePill: {
-    flex: 1,
-    borderRadius: 12,
-    padding: 10,
-    gap: 3,
-  },
-  financePillLabel: {
-    fontSize: 11,
+  seeAllText: {
+    fontSize: s(12.5),
     fontWeight: '600',
-    color: LaboraColors.textSecondary,
+    color: COLOR_MAROON,
   },
-  financePillValue: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
+  upcomingList: {
+    paddingHorizontal: s(16),
+    gap: s(10),
   },
-  listRowItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    padding: 11,
-    borderRadius: 12,
-    backgroundColor: LaboraColors.background,
+  upcomingItemCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(14),
+    padding: s(12),
     borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-  },
-  rowTitle: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
-  },
-  rowMeta: {
-    fontSize: 12,
-    color: LaboraColors.textSecondary,
-    flexShrink: 1,
-  },
-  amountText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
-    fontVariant: ['tabular-nums'],
-  },
-  statusTag: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  statusTagText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-  },
-  mapLinkBtn: {
+    borderColor: '#F1F5F9',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: LaboraColors.primarySoft,
-    borderWidth: 1,
-    borderColor: LaboraColors.primaryBorder,
+    shadowColor: '#64748B',
+    shadowOffset: { width: 0, height: 1.5 },
+    shadowOpacity: 0.04,
+    shadowRadius: 5,
+    elevation: 1.5,
   },
-  mapLinkText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: LaboraColors.primary,
-  },
-  sessionCard: {
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: LaboraColors.background,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    gap: 8,
-  },
-  sessionTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  sessionCourse: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: LaboraColors.primary,
-  },
-  sessionTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
-    marginTop: 2,
-  },
-  metaStack: {
-    gap: 4,
-  },
-  metaLine: {
-    flexDirection: 'row',
+  timeBadgeBox: {
+    backgroundColor: '#FDF2F4',
+    borderRadius: s(10),
+    paddingVertical: s(8),
+    paddingHorizontal: s(10),
     alignItems: 'center',
-    gap: 6,
+    justifyContent: 'center',
+    minWidth: s(76),
+    marginRight: s(12),
   },
-  emptyInline: {
-    fontSize: 13,
-    color: LaboraColors.textSecondary,
-    paddingVertical: 6,
-  },
-  seedCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    padding: 15,
-    borderRadius: 16,
-    backgroundColor: LaboraColors.primarySoft,
-    borderWidth: 1,
-    borderColor: LaboraColors.primaryBorder,
-  },
-  seedTitle: {
-    fontSize: 13.5,
+  timeBadgeText: {
+    fontSize: s(11),
     fontWeight: '700',
-    color: LaboraColors.primary,
+    color: COLOR_MAROON,
+    textAlign: 'center',
   },
-  seedDesc: {
-    fontSize: 12,
-    color: LaboraColors.textSecondary,
-    marginTop: 2,
-    lineHeight: 17,
+  upcomingInfoCol: {
+    flex: 1,
   },
-  seedBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: LaboraColors.primary,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 12,
-  },
-  seedBtnText: {
-    fontSize: 12.5,
+  upcomingCourseTitle: {
+    fontSize: s(14),
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: COLOR_TEXT_DARK,
+    marginBottom: s(2),
+  },
+  upcomingClassMeta: {
+    fontSize: s(12),
+    color: COLOR_TEXT_MUTED,
+    marginBottom: s(4),
+  },
+  terjadwalPill: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: s(7),
+    paddingVertical: s(2),
+    borderRadius: s(6),
+  },
+  terjadwalPillText: {
+    fontSize: s(10.5),
+    fontWeight: '600',
+    color: '#475569',
+  },
+  emptyUpcomingBox: {
+    paddingHorizontal: s(16),
+    paddingVertical: s(16),
+    alignItems: 'center',
+  },
+  emptyUpcomingText: {
+    fontSize: s(13),
+    color: COLOR_TEXT_MUTED,
+    fontStyle: 'italic',
   },
 });
