@@ -69,7 +69,8 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/labMembers/$(get(sessionPath).data.labId + '_' + studentId)) &&
         get(/databases/$(database)/documents/labMembers/$(get(sessionPath).data.labId + '_' + studentId)).data.labId == get(sessionPath).data.labId &&
         get(/databases/$(database)/documents/labMembers/$(get(sessionPath).data.labId + '_' + studentId)).data.userId == studentId &&
-        get(/databases/$(database)/documents/labMembers/$(get(sessionPath).data.labId + '_' + studentId)).data.role == 'praktikan';
+        get(/databases/$(database)/documents/labMembers/$(get(sessionPath).data.labId + '_' + studentId)).data.role == 'praktikan' &&
+        get(/databases/$(database)/documents/labMembers/$(get(sessionPath).data.labId + '_' + studentId)).data.get('isActive', true) == true;
     }
 
     function isAslabOwnerOfLab(labId) {

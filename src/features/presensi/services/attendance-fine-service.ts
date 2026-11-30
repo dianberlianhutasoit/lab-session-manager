@@ -91,6 +91,7 @@ export async function firestoreCheckInWithFineTransaction(
     if (
       !membershipSnap.exists() ||
       membershipSnap.data()?.role !== "praktikan" ||
+      membershipSnap.data()?.isActive === false ||
       membershipSnap.data()?.labId !== resolvedLabId ||
       membershipSnap.data()?.userId !== input.studentId
     ) {
