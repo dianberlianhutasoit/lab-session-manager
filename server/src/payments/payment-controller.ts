@@ -4,6 +4,7 @@ import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 
 import {
   createSnapTransaction,
+  getMidtransTransactionStatus,
   verifyMidtransSignature,
 } from './midtrans-client.js';
 import {
@@ -27,6 +28,14 @@ function getMidtransServerKey(): string {
   const key = process.env.MIDTRANS_SERVER_KEY;
   if (!key) {
     throw new Error('MIDTRANS_SERVER_KEY belum dikonfigurasi di server environment.');
+  }
+  return key;
+}
+
+function getMidtransSignatureSecretKey(): string {
+  const key = process.env.MIDTRANS_SIGNATURE_SECRET_KEY;
+  if (!key) {
+    throw new Error('MIDTRANS_SIGNATURE_SECRET_KEY belum dikonfigurasi di server environment.');
   }
   return key;
 }
@@ -59,7 +68,7 @@ export async function handleChargePayment(req: Request, res: Response) {
     const studentId = res.locals.authenticatedUserId as string | undefined;
     const fineId = typeof req.body?.fineId === 'string' ? req.body.fineId.trim() : '';
     if (!studentId) throw new PaymentRequestError('Autentikasi praktikan wajib.', 401);
-    if (!fineId || fineId.length > 256) {
+    if (!fineId || fineId.length > 256 || fineId.includes('/')) {
       throw new PaymentRequestError('fineId tidak valid.', 400);
     }
 
@@ -88,10 +97,23 @@ export async function handleChargePayment(req: Request, res: Response) {
         amount?: number;
         reason?: string;
         status?: string;
+        activePaymentId?: string;
       };
       const amount = fine.amount;
       if (fine.studentId !== studentId) {
         throw new PaymentRequestError('Tagihan ini bukan milik akun Anda.', 403);
+      }
+      if (fine.status === 'pending' && typeof fine.activePaymentId === 'string' &&
+        /^labora-[\w-]{1,64}$/.test(fine.activePaymentId)) {
+        const existing = (await transaction.get(db.collection('payments').doc(fine.activePaymentId))).data();
+        if (existing?.status === 'pending' && existing.fineId === fineId &&
+          existing.studentId === studentId && existing.amount === amount &&
+          typeof existing.snapToken === 'string' && typeof existing.redirectUrl === 'string') {
+          return { existing: {
+            paymentId: fine.activePaymentId, orderId: fine.activePaymentId,
+            snapToken: existing.snapToken, redirectUrl: existing.redirectUrl, amount,
+          } };
+        }
       }
       if (fine.status !== 'unpaid') {
         const message = fine.status === 'pending'
@@ -116,6 +138,7 @@ export async function handleChargePayment(req: Request, res: Response) {
       transaction.set(paymentRef, payment);
       transaction.update(fineRef, { status: 'pending', activePaymentId: orderId });
       return {
+        existing: null,
         payment,
         sessionId: fine.sessionId ?? fineId,
         reason: fine.reason ?? 'Denda praktikum',
@@ -123,6 +146,11 @@ export async function handleChargePayment(req: Request, res: Response) {
         customerEmail: userSnap.data()?.email as string | undefined,
       };
     });
+
+    if (chargeData.existing) {
+      res.status(200).json(chargeData.existing);
+      return;
+    }
 
     let snap: Awaited<ReturnType<typeof createSnapTransaction>>;
     try {
@@ -172,7 +200,7 @@ export async function handleChargePayment(req: Request, res: Response) {
     console.error('[Payment Charge Error]', error);
     const statusCode = error instanceof PaymentRequestError ? error.statusCode : 500;
     res.status(statusCode).json({
-      error: error instanceof Error ? error.message : 'Gagal membuat transaksi Midtrans.',
+      error: error instanceof PaymentRequestError ? error.message : 'Gagal membuat transaksi Midtrans.',
     });
   }
 }
@@ -185,17 +213,22 @@ export async function handleMidtransNotification(req: Request, res: Response) {
       status_code?: string;
       gross_amount?: string;
       signature_key?: string;
-      transaction_status?: string;
-      fraud_status?: string;
     };
     const { order_id: orderId, status_code: statusCode, gross_amount: grossAmount,
-      signature_key: signatureKey, transaction_status: transactionStatus, fraud_status: fraudStatus } = body;
+      signature_key: signatureKey } = body ?? {};
 
-    if (!orderId || !statusCode || !grossAmount || !signatureKey || !transactionStatus) {
-      throw new PaymentRequestError('Payload webhook Midtrans tidak lengkap.', 400);
+    if (
+      typeof orderId !== 'string' || !/^labora-[\w-]{1,64}$/.test(orderId) ||
+      typeof statusCode !== 'string' || !/^\d{3}$/.test(statusCode) ||
+      typeof grossAmount !== 'string' || !grossAmount ||
+      typeof signatureKey !== 'string' || !signatureKey
+    ) {
+      throw new PaymentRequestError('Payload webhook Midtrans tidak valid.', 400);
     }
     if (!verifyMidtransSignature({
-      orderId, statusCode, grossAmount, serverKey: getMidtransServerKey(), signatureKey,
+      orderId, statusCode, grossAmount,
+      signatureSecretKey: getMidtransSignatureSecretKey(),
+      signatureKey,
     })) {
       throw new PaymentRequestError('Signature Midtrans tidak valid.', 403);
     }
@@ -214,8 +247,13 @@ export async function handleMidtransNotification(req: Request, res: Response) {
       throw new PaymentRequestError('Nominal webhook tidak sesuai dengan transaksi.', 400);
     }
 
+    // The notification signature does not cover transaction_status or fraud_status.
+    const verified = await getMidtransTransactionStatus(orderId, getMidtransServerKey());
+    if (!matchesPaymentAmount(verified.grossAmount, payment.amount)) {
+      throw new PaymentRequestError('Nominal pada Midtrans Status API tidak sesuai.', 409);
+    }
     const fineRef = db.collection('fines').doc(payment.fineId);
-    const nextStatus = mapMidtransStatus(transactionStatus, fraudStatus);
+    const nextStatus = mapMidtransStatus(verified.transactionStatus, verified.fraudStatus, verified.statusCode);
     const now = new Date().toISOString();
     const notificationStatus = nextStatus === 'success' || nextStatus === 'failed'
       ? nextStatus
@@ -294,7 +332,7 @@ export async function handleMidtransNotification(req: Request, res: Response) {
     console.error('[Payment Webhook Error]', error);
     const statusCode = error instanceof PaymentRequestError ? error.statusCode : 500;
     res.status(statusCode).json({
-      error: error instanceof Error ? error.message : 'Gagal memproses notifikasi Midtrans.',
+      error: error instanceof PaymentRequestError ? error.message : 'Gagal memproses notifikasi Midtrans.',
     });
   }
 }
