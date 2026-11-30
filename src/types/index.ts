@@ -1,4 +1,4 @@
-export type Role = "aslab" | "asprak" | "praktikan";
+export type Role = "praktikan" | "asisten" | "asprak" | "aslab";
 
 export type SessionStatus = "OPEN" | "CLOSED";
 
@@ -213,8 +213,14 @@ export interface Schedule {
 export interface Session {
   id: string;
   classId?: string;
+  labId?: string;
+  courseId?: string;
+  asprakId?: string;
   scheduleId: string;
   assistantId: string;
+  startAt?: string;
+  endAt?: string;
+  configSnapshot?: SessionConfigSnapshot;
   status: SessionStatus;
   openedAt?: string;
   closedAt?: string;
@@ -381,3 +387,54 @@ export interface SessionScheduleFormInput {
   assistantId: string;
   status?: SessionStatus;
 }
+
+// ==========================================
+// SPRINT 4 FROZEN SCHEMA CONTRACTS
+// ==========================================
+
+export type Sprint4Role = "aslab" | "asprak" | "praktikan";
+
+export type Sprint4SessionStatus = "SCHEDULED" | "OPEN" | "CLOSED";
+
+export type AttendanceCheckInStatus = "PRESENT" | "EXCUSED" | "ABSENT";
+
+export interface SessionConfigSnapshot {
+  gracePeriodMinutes: number;
+  lateFineAmount: number;
+}
+
+export interface UserDoc {
+  uid: string;
+  name: string;
+  email: string;
+  role: Sprint4Role;
+  nim?: string;
+  createdAt: string;
+}
+
+export interface SessionDoc {
+  id: string;
+  labId: string;
+  courseId: string;
+  asprakId: string;
+  title: string;
+  sessionNumber: number;
+  startAt: string;
+  endAt: string;
+  status: Sprint4SessionStatus;
+  openedAt?: string;
+  closedAt?: string;
+  configSnapshot: SessionConfigSnapshot;
+}
+
+export interface AttendanceDoc {
+  id: string;
+  sessionId: string;
+  labId: string;
+  studentId: string;
+  status: AttendanceCheckInStatus;
+  checkedInAt?: string;
+  isLate: boolean;
+  lateMinutes: number;
+}
+

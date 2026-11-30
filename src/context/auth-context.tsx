@@ -10,6 +10,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 
 import { firebaseAuth, firestore } from '@/services/firebase';
 import { registerForPushNotificationsAsync } from '@/services/notification-service';
+import { isValidAppRole } from '@/features/asprak/role-utils';
 import type { Role, User } from '@/types';
 
 export type AuthStatus = 'loading' | 'signedOut' | 'authenticated' | 'needsProfile' | 'profileError';
@@ -27,7 +28,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 function isRole(value: unknown): value is Role {
-  return value === 'aslab' || value === 'asprak' || value === 'praktikan';
+  return isValidAppRole(value);
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {

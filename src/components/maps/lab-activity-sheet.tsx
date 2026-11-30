@@ -64,7 +64,8 @@ export function LabActivitySheet({
 }: LabActivitySheetProps) {
   const theme = useTheme();
   const { profile } = useAuth();
-  const isAssistant = profile?.role === 'asprak' || profile?.role === 'aslab';
+  const isPractitioner = profile?.role === 'praktikan';
+  const canManageLab = profile?.role === 'aslab';
 
   // Hitung jarak perangkat ke laboratorium jika koordinat tersedia
   const distance = userLocation
@@ -253,7 +254,7 @@ export function LabActivitySheet({
             </View>
 
             {/* Tombol Aksi Praktikan jika Sesi Terbuka */}
-            {!isAssistant && activity.ongoing.session.status === 'OPEN' && onNavigateToPresensi ? (
+            {isPractitioner && activity.ongoing.session.status === 'OPEN' && onNavigateToPresensi ? (
               <Pressable
                 style={({ pressed }) => [
                   styles.presensiBtn,
@@ -305,7 +306,7 @@ export function LabActivitySheet({
       </View>
 
       {/* Action Footer untuk Asisten */}
-      {isAssistant && onManageLab ? (
+      {canManageLab && onManageLab ? (
         <View style={styles.footer}>
           <Pressable
             style={({ pressed }) => [
