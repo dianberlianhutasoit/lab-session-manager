@@ -572,25 +572,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       }
 
       // SRS-15: Notifikasi broadcast ke seluruh praktikan saat jadwal diubah
-      const practitionerTokens = users
-        .filter((u) => u.role === "praktikan" && u.expoPushToken)
-        .map((u) => u.expoPushToken as string);
-
-      if (practitionerTokens.length > 0) {
-        void sendPushNotification({
-          to: practitionerTokens,
-          title: "📅 Jadwal Praktikum Diperbarui",
-          body: `Jadwal ${input.title.trim()} (${input.room.trim()}) telah diperbarui ke ${input.date.trim()} pukul ${input.startTime.trim()}-${input.endTime.trim()} WIB.`,
-          data: { screen: "/praktikan", sessionId },
-        }).catch((notifErr) => {
-          console.warn(
-            "[SessionContext] Gagal mengirim push notifikasi pembaruan jadwal:",
-            notifErr,
-          );
-        });
-      }
-
-      // SRS-15: Pemicu push notification saat jadwal sesi diperbarui
       const courseTitle = input.title.trim() || 'Praktikum';
       const formattedTime = `${input.date.trim()} (${input.startTime.trim()} - ${input.endTime.trim()})`;
       const targetTokens = users
@@ -606,12 +587,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         void sendPushNotification({
           to: targetTokens,
           title: '📅 Jadwal Praktikum Diperbarui',
-          body: `Jadwal sesi ${courseTitle} telah diperbarui ke ${formattedTime} di ${input.room.trim()}.`,
+          body: `Jadwal sesi ${courseTitle} (${input.room.trim()}) telah diperbarui ke ${formattedTime} WIB.`,
           data: {
             screen: `/praktikan/${sessionId}`,
             sessionId,
             type: 'SCHEDULE_UPDATED',
           },
+        }).catch((notifErr) => {
+          console.warn(
+            '[SessionContext] Gagal mengirim push notifikasi pembaruan jadwal:',
+            notifErr
+          );
         });
       }
 
@@ -711,34 +697,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           await firestoreUpdateSessionStatus(sessionId, targetStatus, metadata, newLog);
         }
 
-        // SRS-15: Push notification broadcast ke seluruh praktikan saat sesi dibuka
-        if (targetStatus === "OPEN") {
-          const schedule = schedules.find((sch) => sch.id === existing.scheduleId);
-          const practitionerTokens = users
-            .filter((u) => u.role === "praktikan" && u.expoPushToken)
-            .map((u) => u.expoPushToken as string);
-
-          if (practitionerTokens.length > 0) {
-            void sendPushNotification({
-              to: practitionerTokens,
-              title: "🟢 Sesi Praktikum Dibuka!",
-              body: `Sesi ${schedule?.title ?? "Praktikum"} (${schedule?.room ?? "Lab"}) telah dibuka. Silakan lakukan presensi sekarang.`,
-              data: { screen: `/praktikan/${sessionId}`, sessionId },
-            }).catch((notifErr) => {
-              console.warn(
-                "[SessionContext] Gagal mengirim push broadcast sesi dibuka:",
-                notifErr,
-              );
-            });
-          }
-        }
-
-
         // SRS-15: Pemicu push notification saat sesi praktikum dibuka
         if (targetStatus === 'OPEN' && existing.status !== 'OPEN') {
           const sessionSchedule = schedules.find((s) => s.id === existing.scheduleId);
           const sessionClass = classes.find((c) => c.id === existing.classId);
           const courseTitle = sessionClass?.title ?? sessionSchedule?.title ?? 'Praktikum';
+          const roomName = sessionSchedule?.room ?? 'Lab';
 
           const targetTokens = users
             .filter(
@@ -753,12 +717,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
             void sendPushNotification({
               to: targetTokens,
               title: '🟢 Sesi Praktikum Dibuka!',
-              body: `Sesi praktikum ${courseTitle} telah dibuka. Silakan lakukan presensi sekarang.`,
+              body: `Sesi praktikum ${courseTitle} (${roomName}) telah dibuka. Silakan lakukan presensi sekarang.`,
               data: {
                 screen: `/praktikan/${sessionId}`,
                 sessionId,
                 type: 'SESSION_OPENED',
               },
+            }).catch((notifErr) => {
+              console.warn(
+                '[SessionContext] Gagal mengirim push broadcast sesi dibuka:',
+                notifErr
+              );
             });
           }
         }
@@ -1064,26 +1033,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         }
 
         // SRS-16: Notifikasi ke praktikan bersangkutan saat izin disetujui / ditolak
-        const student = users.find((u) => u.id === existing.userId);
-        if (student?.expoPushToken) {
-          const isApproved = decision === "APPROVED";
-          void sendPushNotification({
-            to: student.expoPushToken,
-            title: isApproved
-              ? "✅ Izin Praktikum Disetujui"
-              : "❌ Izin Praktikum Ditolak",
-            body: `Permohonan izin Anda telah ${isApproved ? "disetujui" : "ditolak"} oleh ${metadata.reviewedByName}.${trimmedNote ? ` Catatan: "${trimmedNote}"` : ""}`,
-            data: { screen: "/praktikan/izin", requestId },
-          }).catch((notifErr) => {
-            console.warn(
-              "[SessionContext] Gagal mengirim push notifikasi keputusan izin:",
-              notifErr,
-            );
-          });
-        }
-
-
-        // SRS-16: Pemicu push notification saat keputusan izin (APPROVED / REJECTED)
         const targetStudent = users.find((u) => u.id === existing.userId);
         if (
           targetStudent &&
@@ -1100,13 +1049,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           void sendPushNotification({
             to: targetStudent.expoPushToken,
             title: isApproved ? '✅ Pengajuan Izin Disetujui' : '❌ Pengajuan Izin Ditolak',
-            body: `Pengajuan izin Anda untuk praktikum ${courseTitle} telah ${decisionText}.${noteText}`,
+            body: `Pengajuan izin Anda untuk praktikum ${courseTitle} telah ${decisionText} oleh ${metadata.reviewedByName}.${noteText}`,
             data: {
               screen: '/praktikan/izin',
               requestId,
               decision,
               type: 'LEAVE_DECISION',
             },
+          }).catch((notifErr) => {
+            console.warn(
+              '[SessionContext] Gagal mengirim push notifikasi keputusan izin:',
+              notifErr
+            );
           });
         }
 

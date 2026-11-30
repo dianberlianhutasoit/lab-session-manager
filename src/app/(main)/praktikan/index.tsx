@@ -234,7 +234,7 @@ export default function PraktikanHomeScreen() {
         >
           <Image
             source={require("@/assets/images/bg_batik.png")}
-            style={styles.headerBackgroundImage}
+            style={StyleSheet.absoluteFill}
             resizeMode="cover"
           />
           <View style={styles.headerContentRow}>
@@ -504,15 +504,6 @@ const styles = StyleSheet.create({
     position: "relative",
     overflow: "hidden",
   },
-  headerBackgroundImage: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    width: "100%",
-    height: "100%",
-  },
   headerContentRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -536,6 +527,7 @@ const styles = StyleSheet.create({
   notificationButton: {
     padding: s(6),
     marginLeft: s(12),
+    position: "relative",
   },
 
   /* ================= 2. TOMBOL AKSI CEPAT ================= */

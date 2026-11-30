@@ -24,6 +24,26 @@ import { useAuth } from "@/context/auth-context";
 import { useSessionContext } from "@/context/session-context";
 import { distanceInMeters, findLabForRoom } from "@/utils/attendance-location";
 
+// Safe wrapper untuk expo-camera agar aplikasi tidak crash jika native module belum dikompilasi
+let CameraViewComponent: any = null;
+let useCameraPermissionsHook: () => [any, () => Promise<{ granted: boolean }>] = () => [
+  null,
+  async () => ({ granted: false }),
+];
+let isNativeCameraAvailable = false;
+
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const ExpoCamera = require("expo-camera");
+  if (ExpoCamera && ExpoCamera.CameraView) {
+    CameraViewComponent = ExpoCamera.CameraView;
+    useCameraPermissionsHook = ExpoCamera.useCameraPermissions || useCameraPermissionsHook;
+    isNativeCameraAvailable = true;
+  }
+} catch {
+  isNativeCameraAvailable = false;
+}
+
 const COLOR_MAROON = "#64102A";
 const COLOR_BG = "#FDFBF9";
 const COLOR_TEXT_PRIMARY = "#0F172A";
@@ -78,6 +98,8 @@ export default function ScanPresensiScreen() {
     accuracy: number | null;
   } | null>(null);
 
+  const [cameraPermission, requestCameraPermission] = useCameraPermissionsHook();
+  const [isCameraActive, setIsCameraActive] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [cameraFacingBack, setCameraFacingBack] = useState(true);
   const [isScanning, setIsScanning] = useState(false);
@@ -230,7 +252,7 @@ export default function ScanPresensiScreen() {
   const isOpen = session?.status === "OPEN";
   const hasAttended = attendanceRecord !== undefined;
 
-  // Eksekusi Scan Presensi
+  // Eksekusi Scan Presensi (Buka Kamera atau Tutup)
   const handleStartScan = async () => {
     if (hasAttended) {
       Alert.alert("Informasi Presensi", "Anda sudah melakukan presensi pada sesi praktikum ini.");
@@ -265,12 +287,92 @@ export default function ScanPresensiScreen() {
       return;
     }
 
-    if (!session || !practitioner) return;
+    // Jika modul kamera native belum tersedia di runtime binary APK saat ini
+    if (!isNativeCameraAvailable) {
+      if (!session || !practitioner) return;
+      Alert.alert(
+        "Kamera Fisik Belum Tersedia di APK Ini",
+        "Modul native 'expo-camera' baru saja ditambahkan ke proyek dan memerlukan kompilasi ulang (rebuild APK) agar hardware kamera dapat dibuka.\n\nApakah Anda ingin menjalankan simulasi scan presensi untuk pengujian?",
+        [
+          { text: "Batal", style: "cancel" },
+          {
+            text: "Coba Simulasi Scan",
+            onPress: async () => {
+              setIsScanning(true);
+              try {
+                await new Promise((resolve) => setTimeout(resolve, 1000));
+                const success = await recordAttendance(
+                  session.id,
+                  practitioner.id,
+                  new Date().toISOString(),
+                  {
+                    latitude: currentCoords?.latitude || targetCoords.latitude,
+                    longitude: currentCoords?.longitude || targetCoords.longitude,
+                    distanceMeters: distance || 0,
+                    method: "QR",
+                    qrCodeToken: `QR-${session.id}`,
+                  }
+                );
 
+                if (success) {
+                  Alert.alert(
+                    "Presensi Berhasil!",
+                    `Presensi sesi "${schedule?.title || "Praktikum"}" berhasil dicatat (Mode Simulasi).`,
+                    [
+                      {
+                        text: "Lihat Detail",
+                        onPress: () => router.replace(`/praktikan/${session.id}` as any),
+                      },
+                      {
+                        text: "Selesai",
+                        style: "cancel",
+                      },
+                    ]
+                  );
+                } else {
+                  Alert.alert("Gagal", "Gagal menyimpan presensi.");
+                }
+              } catch {
+                Alert.alert("Gagal", "Terjadi kesalahan saat memproses presensi.");
+              } finally {
+                setIsScanning(false);
+              }
+            },
+          },
+        ]
+      );
+      return;
+    }
+
+    // Jika kamera sedang terbuka, tekan tombol ini untuk menutup kamera
+    if (isCameraActive) {
+      setIsCameraActive(false);
+      return;
+    }
+
+    // Cek dan minta izin akses kamera perangkat
+    if (!cameraPermission?.granted) {
+      const permissionResult = await requestCameraPermission();
+      if (!permissionResult.granted) {
+        Alert.alert(
+          "Izin Kamera Diperlukan",
+          "Aplikasi membutuhkan izin akses kamera untuk memindai QR Code presensi. Silakan aktifkan izin kamera di pengaturan perangkat Anda."
+        );
+        return;
+      }
+    }
+
+    // Buka kamera perangkat untuk memindai
+    setIsCameraActive(true);
+  };
+
+  // Callback ketika kamera mendeteksi QR Code secara live
+  const handleBarcodeScanned = async ({ data }: { data: string }) => {
+    if (isScanning || hasAttended) return;
     setIsScanning(true);
+
     try {
-      // Simulasikan deteksi kamera QR dan submit ke Firestore
-      await new Promise((resolve) => setTimeout(resolve, 1200));
+      if (!session || !practitioner) return;
 
       const success = await recordAttendance(
         session.id,
@@ -281,11 +383,12 @@ export default function ScanPresensiScreen() {
           longitude: currentCoords?.longitude || targetCoords.longitude,
           distanceMeters: distance || 0,
           method: "QR",
-          qrCodeToken: `QR-${session.id}`,
+          qrCodeToken: data || `QR-${session.id}`,
         }
       );
 
       if (success) {
+        setIsCameraActive(false);
         Alert.alert(
           "Presensi Berhasil!",
           `Presensi sesi "${schedule?.title || "Praktikum"}" berhasil dicatat melalui scan QR Code.`,
@@ -301,10 +404,10 @@ export default function ScanPresensiScreen() {
           ]
         );
       } else {
-        Alert.alert("Gagal", "Gagal menyimpan presensi. Silakan coba kembali.");
+        Alert.alert("Gagal", "QR Code tidak valid atau presensi gagal dicatat.");
       }
     } catch {
-      Alert.alert("Gagal", "Terjadi kesalahan koneksi saat memproses presensi.");
+      Alert.alert("Gagal", "Terjadi kesalahan saat memproses presensi.");
     } finally {
       setIsScanning(false);
     }
@@ -367,7 +470,7 @@ export default function ScanPresensiScreen() {
     () =>
       scanLineAnim.interpolate({
         inputRange: [0, 1],
-        outputRange: [0, 160],
+        outputRange: [0, 175],
       }),
     [scanLineAnim]
   );
@@ -492,13 +595,24 @@ export default function ScanPresensiScreen() {
         {/* ================= 3 STATUS INDICATOR PILLS ================= */}
         <View style={styles.statusPillsRow}>
           {/* 1. GPS Status */}
-          <View style={styles.statusPill}>
+          <View
+            style={[
+              styles.statusPill,
+              !isGpsActive && !gpsLoading && styles.statusPillError,
+            ]}
+          >
             <Ionicons
               name="navigate-outline"
-              size={13}
+              size={12}
               color={gpsLoading ? "#D97706" : isGpsActive ? "#16A34A" : "#DC2626"}
             />
-            <Text style={styles.statusPillText}>
+            <Text
+              style={[
+                styles.statusPillText,
+                !isGpsActive && !gpsLoading && styles.statusPillTextError,
+              ]}
+              numberOfLines={1}
+            >
               GPS: {gpsLoading ? "Cek..." : isGpsActive ? "Aktif" : "Nonaktif"}
             </Text>
             <Ionicons
@@ -509,49 +623,102 @@ export default function ScanPresensiScreen() {
                   ? "checkmark-circle"
                   : "close-circle"
               }
-              size={14}
+              size={13}
               color={gpsLoading ? "#D97706" : isGpsActive ? "#16A34A" : "#DC2626"}
             />
           </View>
 
           {/* 2. Lokasi Radius Status */}
-          <View style={styles.statusPill}>
+          <View
+            style={[
+              styles.statusPill,
+              !isWithinRadius && styles.statusPillError,
+            ]}
+          >
             <Ionicons
               name="location-outline"
-              size={13}
+              size={12}
               color={isWithinRadius ? "#16A34A" : "#DC2626"}
             />
-            <Text style={styles.statusPillText}>
-              Lokasi: {isWithinRadius ? "Dalam Radius" : "Di Luar"}
+            <Text
+              style={[
+                styles.statusPillText,
+                !isWithinRadius && styles.statusPillTextError,
+              ]}
+              numberOfLines={1}
+            >
+              {isWithinRadius ? "Dalam Radius" : "Di Luar Radius"}
             </Text>
             <Ionicons
               name={isWithinRadius ? "checkmark-circle" : "close-circle"}
-              size={14}
+              size={13}
               color={isWithinRadius ? "#16A34A" : "#DC2626"}
             />
           </View>
 
           {/* 3. Kamera Status */}
-          <View style={styles.statusPill}>
-            <Ionicons name="camera-outline" size={13} color="#16A34A" />
-            <Text style={styles.statusPillText}>Kamera: Siap</Text>
-            <Ionicons name="checkmark-circle" size={14} color="#16A34A" />
+          <View
+            style={[
+              styles.statusPill,
+              !cameraPermission?.granted && isNativeCameraAvailable && styles.statusPillWarning,
+            ]}
+          >
+            <Ionicons
+              name="camera-outline"
+              size={12}
+              color={
+                !isNativeCameraAvailable
+                  ? "#16A34A"
+                  : isCameraActive || cameraPermission?.granted
+                  ? "#16A34A"
+                  : "#D97706"
+              }
+            />
+            <Text
+              style={[
+                styles.statusPillText,
+                !cameraPermission?.granted && isNativeCameraAvailable && styles.statusPillTextWarning,
+              ]}
+              numberOfLines={1}
+            >
+              Kamera: {!isNativeCameraAvailable ? "Siap" : isCameraActive ? "Aktif" : cameraPermission?.granted ? "Siap" : "Perlu Izin"}
+            </Text>
+            <Ionicons
+              name={
+                !isNativeCameraAvailable
+                  ? "checkmark-circle"
+                  : isCameraActive || cameraPermission?.granted
+                  ? "checkmark-circle"
+                  : "alert-circle"
+              }
+              size={13}
+              color={
+                !isNativeCameraAvailable
+                  ? "#16A34A"
+                  : isCameraActive || cameraPermission?.granted
+                  ? "#16A34A"
+                  : "#D97706"
+              }
+            />
           </View>
         </View>
 
         {/* ================= CAMERA / SCANNER VIEWPORT CARD ================= */}
         <View style={styles.cameraViewportCard}>
-          {/* Lab Background Simulation Texture */}
-          <View style={styles.cameraViewportBg}>
-            {/* Viewfinder Frame dengan 4 Corner Brackets */}
-            <View style={styles.viewfinderFrame}>
-              {/* Corner Brackets */}
-              <View style={[styles.cornerBracket, styles.bracketTopLeft]} />
-              <View style={[styles.cornerBracket, styles.bracketTopRight]} />
-              <View style={[styles.cornerBracket, styles.bracketBottomLeft]} />
-              <View style={[styles.cornerBracket, styles.bracketBottomRight]} />
-
-              {/* Realistic Desktop Acrylic Standee with Labora QR Code */}
+          {isCameraActive && CameraViewComponent ? (
+            /* Kamera Aktif Perangkat (Live Stream View) */
+            <CameraViewComponent
+              style={StyleSheet.absoluteFill}
+              facing={cameraFacingBack ? "back" : "front"}
+              enableTorch={torchOn}
+              barcodeScannerSettings={{
+                barcodeTypes: ["qr"],
+              }}
+              onBarcodeScanned={isScanning ? undefined : handleBarcodeScanned}
+            />
+          ) : (
+            /* Lab Standby Simulation Texture saat kamera belum dibuka */
+            <View style={styles.cameraViewportBg}>
               <View style={styles.acrylicStandee}>
                 {/* Standee Header */}
                 <View style={styles.standeeHeader}>
@@ -561,7 +728,6 @@ export default function ScanPresensiScreen() {
 
                 {/* QR Code Matrix Display */}
                 <View style={styles.qrMatrixContainer}>
-                  {/* Pattern QR Sederhana Beresolusi Tinggi */}
                   <View style={styles.qrRow}>
                     <View style={styles.qrEye}><View style={styles.qrEyePupil} /></View>
                     <View style={styles.qrDotGroup} />
@@ -582,6 +748,16 @@ export default function ScanPresensiScreen() {
                 {/* Standee Footer */}
                 <Text style={styles.standeeFooterText}>Presensi Praktikum</Text>
               </View>
+            </View>
+          )}
+
+          {/* Viewfinder Frame dengan 4 Corner Brackets & Laser Scanner Overlay - Tepat di Tengah Card */}
+          <View style={styles.viewfinderContainer} pointerEvents="none">
+            <View style={styles.viewfinderFrame}>
+              <View style={[styles.cornerBracket, styles.bracketTopLeft]} />
+              <View style={[styles.cornerBracket, styles.bracketTopRight]} />
+              <View style={[styles.cornerBracket, styles.bracketBottomLeft]} />
+              <View style={[styles.cornerBracket, styles.bracketBottomRight]} />
 
               {/* Animated Horizontal Laser Scanner Line */}
               <Animated.View
@@ -601,7 +777,11 @@ export default function ScanPresensiScreen() {
           <View style={styles.floatingTopPill}>
             <Ionicons name="qr-code-outline" size={14} color="#FFFFFF" />
             <Text style={styles.floatingTopText}>
-              Arahkan kamera ke QR Code sesi
+              {!isNativeCameraAvailable
+                ? 'Tekan "Mulai Scan" untuk simulasi presensi'
+                : isCameraActive
+                ? "Arahkan kamera ke QR Code sesi"
+                : 'Tekan "Mulai Scan" untuk membuka kamera'}
             </Text>
           </View>
 
@@ -748,11 +928,12 @@ export default function ScanPresensiScreen() {
 
         {/* ================= ACTION BUTTONS ================= */}
         <View style={styles.actionButtonsContainer}>
-          {/* 1. Tombol Mulai Scan */}
+          {/* 1. Tombol Mulai Scan / Tutup Kamera */}
           <TouchableOpacity
             style={[
               styles.btnPrimaryScan,
-              (hasAttended || isScanning) && styles.btnPrimaryDisabled,
+              hasAttended && styles.btnPrimaryDisabled,
+              isCameraActive && { backgroundColor: "#9F1239" },
             ]}
             onPress={handleStartScan}
             disabled={isScanning}
@@ -762,9 +943,17 @@ export default function ScanPresensiScreen() {
               <ActivityIndicator size="small" color="#FFFFFF" />
             ) : (
               <>
-                <Ionicons name="scan-outline" size={20} color="#FFFFFF" />
+                <Ionicons
+                  name={isCameraActive ? "close-circle-outline" : "scan-outline"}
+                  size={20}
+                  color="#FFFFFF"
+                />
                 <Text style={styles.btnPrimaryText}>
-                  {hasAttended ? "Sudah Presensi" : "Mulai Scan"}
+                  {hasAttended
+                    ? "Sudah Presensi"
+                    : isCameraActive
+                    ? "Tutup Kamera"
+                    : "Mulai Scan"}
                 </Text>
               </>
             )}
@@ -1010,14 +1199,28 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#BBF7D0",
     borderRadius: 20,
-    paddingVertical: 6,
+    paddingVertical: 7,
     paddingHorizontal: 4,
-    gap: 3,
+    gap: 4,
+  },
+  statusPillError: {
+    backgroundColor: "#FEF2F2",
+    borderColor: "#FECACA",
+  },
+  statusPillWarning: {
+    backgroundColor: "#FFFBEB",
+    borderColor: "#FDE68A",
   },
   statusPillText: {
     fontSize: 10,
     fontWeight: "600",
     color: "#166534",
+  },
+  statusPillTextError: {
+    color: "#991B1B",
+  },
+  statusPillTextWarning: {
+    color: "#92400E",
   },
 
   /* ================= CAMERA / SCANNER VIEWPORT CARD ================= */
@@ -1041,13 +1244,21 @@ const styles = StyleSheet.create({
     backgroundColor: "#1E293B",
   },
 
-  /* Viewfinder Frame with 4 Corners */
+  /* Viewfinder Centered Overlay & Frame with 4 Corners */
+  viewfinderContainer: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 10,
+  },
   viewfinderFrame: {
     width: 200,
     height: 200,
     position: "relative",
-    alignItems: "center",
-    justifyContent: "center",
   },
   cornerBracket: {
     position: "absolute",
