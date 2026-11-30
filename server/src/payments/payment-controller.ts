@@ -1,12 +1,27 @@
+import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
-import { getFirestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 
 import {
   createSnapTransaction,
   verifyMidtransSignature,
 } from './midtrans-client.js';
+import {
+  mapMidtransStatus,
+  matchesPaymentAmount,
+  paymentNotificationId,
+  resolvePaymentStatus,
+  type PaymentStatus,
+} from './payment-helpers.js';
 
-type PaymentStatus = 'pending' | 'success' | 'failed';
+class PaymentRequestError extends Error {
+  constructor(
+    message: string,
+    readonly statusCode: number,
+  ) {
+    super(message);
+  }
+}
 
 function getMidtransServerKey(): string {
   const key = process.env.MIDTRANS_SERVER_KEY;
@@ -16,135 +31,153 @@ function getMidtransServerKey(): string {
   return key;
 }
 
-function mapMidtransStatus(
-  transactionStatus: string,
-  fraudStatus?: string,
-): PaymentStatus {
-  if (transactionStatus === 'settlement') {
-    return 'success';
-  }
-  if (transactionStatus === 'capture') {
-    return fraudStatus === 'challenge' ? 'pending' : 'success';
-  }
-  if (transactionStatus === 'pending') {
-    return 'pending';
-  }
-  if (
-    transactionStatus === 'deny' ||
-    transactionStatus === 'cancel' ||
-    transactionStatus === 'expire' ||
-    transactionStatus === 'failure'
-  ) {
-    return 'failed';
-  }
-  return 'pending';
+function makePaymentNotification(params: {
+  userId: string;
+  fineId: string;
+  orderId: string;
+  amount: number;
+  status: 'success' | 'failed';
+  createdAt: string;
+}) {
+  const succeeded = params.status === 'success';
+  return {
+    userId: params.userId,
+    title: succeeded ? 'Pembayaran Denda Berhasil' : 'Pembayaran Denda Gagal',
+    body: succeeded
+      ? `Pembayaran denda sebesar Rp${params.amount.toLocaleString('id-ID')} telah lunas (${params.orderId}).`
+      : `Transaksi ${params.orderId} gagal atau kedaluwarsa. Silakan lakukan pembayaran ulang.`,
+    type: succeeded ? 'payment_success' : 'payment_failed',
+    data: { fineId: params.fineId, orderId: params.orderId, amount: params.amount },
+    isRead: false,
+    createdAt: params.createdAt,
+  };
 }
 
-/**
- * POST /api/payment/charge
- * Body: { fineId: string; studentId: string }
- */
+/** POST /api/payment/charge — body: { fineId: string } */
 export async function handleChargePayment(req: Request, res: Response) {
   try {
-    const { fineId, studentId } = req.body as {
-      fineId?: string;
-      studentId?: string;
-    };
-
-    if (!fineId || !studentId) {
-      res.status(400).json({ error: 'fineId dan studentId wajib diisi.' });
-      return;
+    const studentId = res.locals.authenticatedUserId as string | undefined;
+    const fineId = typeof req.body?.fineId === 'string' ? req.body.fineId.trim() : '';
+    if (!studentId) throw new PaymentRequestError('Autentikasi praktikan wajib.', 401);
+    if (!fineId || fineId.length > 256) {
+      throw new PaymentRequestError('fineId tidak valid.', 400);
     }
 
     const db = getFirestore();
     const fineRef = db.collection('fines').doc(fineId);
-    const fineSnap = await fineRef.get();
-
-    if (!fineSnap.exists) {
-      res.status(404).json({ error: 'Tagihan denda tidak ditemukan.' });
-      return;
-    }
-
-    const fineData = fineSnap.data() as {
-      studentId: string;
-      sessionId: string;
-      amount: number;
-      reason: string;
-      status: string;
-    };
-
-    if (fineData.studentId !== studentId) {
-      res.status(403).json({ error: 'Tagihan ini bukan milik praktikan tersebut.' });
-      return;
-    }
-
-    if (fineData.status === 'paid' || fineData.status === 'waived') {
-      res.status(400).json({
-        error: `Tagihan sudah berstatus "${fineData.status}" dan tidak perlu dibayar.`,
-      });
-      return;
-    }
-
-    const userSnap = await db.collection('users').doc(studentId).get();
-    const userData = userSnap.exists
-      ? (userSnap.data() as { name?: string; email?: string })
-      : undefined;
-
-    const attemptTimestamp = Date.now();
-    const orderId = `${fineId}-${attemptTimestamp}`;
-    const serverKey = getMidtransServerKey();
-
-    const snap = await createSnapTransaction(
-      {
-        orderId,
-        grossAmount: fineData.amount,
-        customerName: userData?.name,
-        customerEmail: userData?.email,
-        itemId: fineId,
-        itemName: `Denda ${fineData.sessionId}: ${fineData.reason}`,
-      },
-      serverKey,
-    );
-
-    const now = new Date().toISOString();
+    const userRef = db.collection('users').doc(studentId);
+    const orderId = `labora-${randomUUID()}`;
     const paymentRef = db.collection('payments').doc(orderId);
+    const now = new Date().toISOString();
 
-    await paymentRef.set({
-      id: orderId,
-      fineId,
-      studentId,
-      orderId,
-      amount: fineData.amount,
-      status: 'pending',
-      snapToken: snap.token,
-      redirectUrl: snap.redirect_url,
-      createdAt: now,
+    const chargeData = await db.runTransaction(async (transaction) => {
+      const [userSnap, fineSnap, paymentSnap] = await Promise.all([
+        transaction.get(userRef),
+        transaction.get(fineRef),
+        transaction.get(paymentRef),
+      ]);
+      if (!userSnap.exists || userSnap.data()?.role !== 'praktikan') {
+        throw new PaymentRequestError('Pembayaran hanya tersedia untuk akun praktikan.', 403);
+      }
+      if (!fineSnap.exists) throw new PaymentRequestError('Tagihan denda tidak ditemukan.', 404);
+      if (paymentSnap.exists) throw new PaymentRequestError('ID transaksi sudah digunakan.', 409);
+
+      const fine = fineSnap.data() as {
+        studentId?: string;
+        sessionId?: string;
+        amount?: number;
+        reason?: string;
+        status?: string;
+      };
+      const amount = fine.amount;
+      if (fine.studentId !== studentId) {
+        throw new PaymentRequestError('Tagihan ini bukan milik akun Anda.', 403);
+      }
+      if (fine.status !== 'unpaid') {
+        const message = fine.status === 'pending'
+          ? 'Pembayaran tagihan ini sedang diproses.'
+          : `Tagihan sudah berstatus "${fine.status ?? 'tidak diketahui'}".`;
+        throw new PaymentRequestError(message, 409);
+      }
+      if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount <= 0) {
+        throw new PaymentRequestError('Nominal tagihan tidak valid.', 400);
+      }
+      const validAmount = amount as number;
+
+      const payment = {
+        id: orderId,
+        fineId,
+        studentId,
+        orderId,
+        amount: validAmount,
+        status: 'pending' as const,
+        createdAt: now,
+      };
+      transaction.set(paymentRef, payment);
+      transaction.update(fineRef, { status: 'pending', activePaymentId: orderId });
+      return {
+        payment,
+        sessionId: fine.sessionId ?? fineId,
+        reason: fine.reason ?? 'Denda praktikum',
+        customerName: userSnap.data()?.name as string | undefined,
+        customerEmail: userSnap.data()?.email as string | undefined,
+      };
     });
 
-    await fineRef.update({ status: 'pending' });
+    let snap: Awaited<ReturnType<typeof createSnapTransaction>>;
+    try {
+      snap = await createSnapTransaction(
+        {
+          orderId,
+          grossAmount: chargeData.payment.amount,
+          customerName: chargeData.customerName,
+          customerEmail: chargeData.customerEmail,
+          itemId: fineId,
+          itemName: `Denda ${chargeData.sessionId}: ${chargeData.reason}`,
+        },
+        getMidtransServerKey(),
+      );
+    } catch (error) {
+      await db.runTransaction(async (transaction) => {
+        const [paymentSnap, fineSnap] = await Promise.all([
+          transaction.get(paymentRef),
+          transaction.get(fineRef),
+        ]);
+        if (paymentSnap.exists && paymentSnap.data()?.status === 'pending') {
+          transaction.update(paymentRef, { status: 'failed', failedAt: new Date().toISOString() });
+        }
+        if (
+          fineSnap.exists &&
+          fineSnap.data()?.status === 'pending' &&
+          fineSnap.data()?.activePaymentId === orderId
+        ) {
+          transaction.update(fineRef, {
+            status: 'unpaid',
+            activePaymentId: FieldValue.delete(),
+          });
+        }
+      });
+      throw error;
+    }
 
+    await paymentRef.update({ snapToken: snap.token, redirectUrl: snap.redirect_url });
     res.status(200).json({
       paymentId: orderId,
       orderId,
       snapToken: snap.token,
       redirectUrl: snap.redirect_url,
-      amount: fineData.amount,
+      amount: chargeData.payment.amount,
     });
   } catch (error) {
     console.error('[Payment Charge Error]', error);
-    res.status(500).json({
-      error:
-        error instanceof Error
-          ? error.message
-          : 'Gagal membuat transaksi pembayaran Midtrans.',
+    const statusCode = error instanceof PaymentRequestError ? error.statusCode : 500;
+    res.status(statusCode).json({
+      error: error instanceof Error ? error.message : 'Gagal membuat transaksi Midtrans.',
     });
   }
 }
 
-/**
- * POST /api/payment/notification
- * Webhook callback dari Midtrans Sandbox
- */
+/** POST /api/payment/notification — Midtrans Sandbox webhook */
 export async function handleMidtransNotification(req: Request, res: Response) {
   try {
     const body = req.body as {
@@ -155,110 +188,113 @@ export async function handleMidtransNotification(req: Request, res: Response) {
       transaction_status?: string;
       fraud_status?: string;
     };
-
-    const {
-      order_id: orderId,
-      status_code: statusCode,
-      gross_amount: grossAmount,
-      signature_key: signatureKey,
-      transaction_status: transactionStatus,
-      fraud_status: fraudStatus,
-    } = body;
+    const { order_id: orderId, status_code: statusCode, gross_amount: grossAmount,
+      signature_key: signatureKey, transaction_status: transactionStatus, fraud_status: fraudStatus } = body;
 
     if (!orderId || !statusCode || !grossAmount || !signatureKey || !transactionStatus) {
-      res.status(400).json({ error: 'Payload webhook Midtrans tidak lengkap.' });
-      return;
+      throw new PaymentRequestError('Payload webhook Midtrans tidak lengkap.', 400);
     }
-
-    const serverKey = getMidtransServerKey();
-    const isValidSignature = verifyMidtransSignature({
-      orderId,
-      statusCode,
-      grossAmount,
-      serverKey,
-      signatureKey,
-    });
-
-    if (!isValidSignature) {
-      res.status(403).json({ error: 'Signature Midtrans tidak valid.' });
-      return;
+    if (!verifyMidtransSignature({
+      orderId, statusCode, grossAmount, serverKey: getMidtransServerKey(), signatureKey,
+    })) {
+      throw new PaymentRequestError('Signature Midtrans tidak valid.', 403);
     }
 
     const db = getFirestore();
     const paymentRef = db.collection('payments').doc(orderId);
     const paymentSnap = await paymentRef.get();
-
-    if (!paymentSnap.exists) {
-      res.status(404).json({ error: 'Dokumen pembayaran tidak ditemukan.' });
-      return;
-    }
-
-    const paymentData = paymentSnap.data() as {
+    if (!paymentSnap.exists) throw new PaymentRequestError('Dokumen pembayaran tidak ditemukan.', 404);
+    const payment = paymentSnap.data() as {
       fineId: string;
       studentId: string;
       amount: number;
       status: PaymentStatus;
     };
-
-    const nextStatus = mapMidtransStatus(transactionStatus, fraudStatus);
-    const now = new Date().toISOString();
-
-    await paymentRef.update({
-      status: nextStatus,
-      ...(nextStatus === 'success' ? { settledAt: now } : {}),
-    });
-
-    const fineRef = db.collection('fines').doc(paymentData.fineId);
-
-    if (nextStatus === 'success') {
-      // Pembayaran lunas -> update fines/{fineId} tanpa pernah mengubah catatan kehadiran
-      await fineRef.update({
-        status: 'paid',
-        paidAt: now,
-      });
-
-      await db.collection('notifications').add({
-        userId: paymentData.studentId,
-        title: 'Pembayaran Denda Berhasil',
-        body: `Pembayaran denda sebesar Rp${paymentData.amount.toLocaleString('id-ID')} telah lunas (${orderId}).`,
-        type: 'payment_success',
-        data: {
-          fineId: paymentData.fineId,
-          orderId,
-          amount: paymentData.amount,
-        },
-        isRead: false,
-        createdAt: now,
-      });
-    } else if (nextStatus === 'failed') {
-      const fineSnap = await fineRef.get();
-      if (fineSnap.exists && fineSnap.data()?.status === 'pending') {
-        await fineRef.update({ status: 'unpaid' });
-      }
-
-      await db.collection('notifications').add({
-        userId: paymentData.studentId,
-        title: 'Pembayaran Denda Gagal',
-        body: `Transaksi ${orderId} gagal atau kedaluwarsa. Silakan lakukan pembayaran ulang.`,
-        type: 'payment_failed',
-        data: {
-          fineId: paymentData.fineId,
-          orderId,
-          amount: paymentData.amount,
-        },
-        isRead: false,
-        createdAt: now,
-      });
+    if (!matchesPaymentAmount(grossAmount, payment.amount)) {
+      throw new PaymentRequestError('Nominal webhook tidak sesuai dengan transaksi.', 400);
     }
 
-    res.status(200).json({ received: true, orderId, status: nextStatus });
+    const fineRef = db.collection('fines').doc(payment.fineId);
+    const nextStatus = mapMidtransStatus(transactionStatus, fraudStatus);
+    const now = new Date().toISOString();
+    const notificationStatus = nextStatus === 'success' || nextStatus === 'failed'
+      ? nextStatus
+      : null;
+    const notificationRef = notificationStatus
+      ? db.collection('notifications').doc(paymentNotificationId(orderId, notificationStatus))
+      : null;
+
+    const finalStatus = await db.runTransaction(async (transaction) => {
+      const [currentPaymentSnap, currentFineSnap, notificationSnap] = await Promise.all([
+        transaction.get(paymentRef),
+        transaction.get(fineRef),
+        notificationRef ? transaction.get(notificationRef) : Promise.resolve(null),
+      ]);
+      if (!currentPaymentSnap.exists) {
+        throw new PaymentRequestError('Dokumen pembayaran tidak ditemukan.', 404);
+      }
+      if (!currentFineSnap.exists) {
+        throw new PaymentRequestError('Tagihan untuk transaksi tidak ditemukan.', 409);
+      }
+      const currentFine = currentFineSnap.data();
+      if (
+        currentFine?.studentId !== payment.studentId ||
+        currentFine?.amount !== payment.amount
+      ) {
+        throw new PaymentRequestError('Relasi atau nominal tagihan tidak sesuai dengan transaksi.', 409);
+      }
+      const currentStatus = currentPaymentSnap.data()?.status as PaymentStatus;
+      const resolvedStatus = resolvePaymentStatus(currentStatus, nextStatus);
+
+      if (resolvedStatus !== currentStatus) {
+        transaction.update(paymentRef, {
+          status: resolvedStatus,
+          ...(resolvedStatus === 'success' ? { settledAt: now } : {}),
+          ...(resolvedStatus === 'failed' ? { failedAt: now } : {}),
+        });
+      }
+
+      const fine = currentFine;
+      if (resolvedStatus === 'success' && fine?.status !== 'paid' && fine?.status !== 'waived') {
+        transaction.update(fineRef, {
+          status: 'paid',
+          paidAt: now,
+          activePaymentId: FieldValue.delete(),
+        });
+      } else if (
+        resolvedStatus === 'failed' &&
+        fine?.status === 'pending' &&
+        fine?.activePaymentId === orderId
+      ) {
+        transaction.update(fineRef, {
+          status: 'unpaid',
+          activePaymentId: FieldValue.delete(),
+        });
+      }
+
+      if (
+        notificationStatus &&
+        resolvedStatus === notificationStatus &&
+        !notificationSnap?.exists
+      ) {
+        transaction.create(notificationRef!, makePaymentNotification({
+          userId: payment.studentId,
+          fineId: payment.fineId,
+          orderId,
+          amount: payment.amount,
+          status: notificationStatus,
+          createdAt: now,
+        }));
+      }
+      return resolvedStatus;
+    });
+
+    res.status(200).json({ received: true, orderId, status: finalStatus });
   } catch (error) {
     console.error('[Payment Webhook Error]', error);
-    res.status(500).json({
-      error:
-        error instanceof Error
-          ? error.message
-          : 'Gagal memproses notifikasi Midtrans.',
+    const statusCode = error instanceof PaymentRequestError ? error.statusCode : 500;
+    res.status(statusCode).json({
+      error: error instanceof Error ? error.message : 'Gagal memproses notifikasi Midtrans.',
     });
   }
 }

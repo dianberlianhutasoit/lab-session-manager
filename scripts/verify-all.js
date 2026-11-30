@@ -1,3 +1,5 @@
+/* global __dirname */
+
 /**
  * Automated Verification & Business Logic Test Suite
  * Lab Session Manager — Sprint 1, 2, 3

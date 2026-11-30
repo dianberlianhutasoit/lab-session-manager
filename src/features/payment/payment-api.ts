@@ -1,6 +1,5 @@
 import * as WebBrowser from 'expo-web-browser';
-
-const DEFAULT_PAYMENT_API_URL = 'http://localhost:4000';
+import { firebaseAuth } from '@/services/firebase';
 
 export interface ChargePaymentResponse {
   paymentId: string;
@@ -12,8 +11,10 @@ export interface ChargePaymentResponse {
 
 function getPaymentApiBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_PAYMENT_API_URL?.trim();
-  const baseUrl = configured && configured.length > 0 ? configured : DEFAULT_PAYMENT_API_URL;
-  return baseUrl.replace(/\/+$/, '');
+  if (!configured) {
+    throw new Error('EXPO_PUBLIC_PAYMENT_API_URL belum dikonfigurasi untuk server pembayaran.');
+  }
+  return configured.replace(/\/+$/, '');
 }
 
 /**
@@ -22,20 +23,20 @@ function getPaymentApiBaseUrl(): string {
  */
 export async function chargeFinePayment(params: {
   fineId: string;
-  studentId: string;
 }): Promise<ChargePaymentResponse> {
   const endpoint = `${getPaymentApiBaseUrl()}/api/payment/charge`;
+  const user = firebaseAuth.currentUser;
+  if (!user) throw new Error('Sesi login sudah berakhir. Masuk kembali untuk membayar denda.');
+  const idToken = await user.getIdToken();
 
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
     },
-    body: JSON.stringify({
-      fineId: params.fineId,
-      studentId: params.studentId,
-    }),
+    body: JSON.stringify({ fineId: params.fineId }),
   });
 
   const payload = (await response.json().catch(() => ({}))) as Partial<
