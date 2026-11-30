@@ -38,248 +38,6 @@ interface LeaveDisplayItem {
   reviewerNote?: string;
 }
 
-// Data awal lengkap yang mencerminkan tampilan referensi gambar
-const INITIAL_SAMPLE_LEAVES: LeaveDisplayItem[] = [
-  {
-    id: "leave-sample-01",
-    studentName: "Citra Lestari",
-    studentNim: "2204200123",
-    courseTitle: "Praktikum Fisika Dasar",
-    className: "Kelas A",
-    reason: "Sakit dan belum memungkinkan hadir.",
-    categoryLabel: "Sakit",
-    category: "SAKIT",
-    status: "PENDING",
-    submittedAt: "2026-10-26T07:30:00+07:00",
-    attachmentName: "surat_keterangan_dokter_citra.pdf",
-  },
-  {
-    id: "leave-sample-02",
-    studentName: "Rizky Pratama",
-    studentNim: "2204200130",
-    courseTitle: "Praktikum Fisika Dasar",
-    className: "Kelas A",
-    reason: "Urusan keluarga mendesak.",
-    categoryLabel: "Urusan Pribadi",
-    category: "LAINNYA",
-    status: "PENDING",
-    submittedAt: "2026-10-26T07:45:00+07:00",
-  },
-  {
-    id: "leave-sample-03",
-    studentName: "Ahmad Fauzi",
-    studentNim: "2204200142",
-    courseTitle: "Praktikum Fisika Dasar",
-    className: "Kelas A",
-    reason: "Demam tinggi dan disarankan dokter istirahat total 2 hari.",
-    categoryLabel: "Sakit",
-    category: "SAKIT",
-    status: "PENDING",
-    submittedAt: "2026-10-26T08:00:00+07:00",
-    attachmentName: "surat_dokter_fauzi.pdf",
-  },
-  {
-    id: "leave-sample-04",
-    studentName: "Bella Safitri",
-    studentNim: "2204200145",
-    courseTitle: "Jaringan Komputer",
-    className: "Kelas A",
-    reason: "Mewakili fakultas dalam kompetisi Gemastik tingkat nasional.",
-    categoryLabel: "Akademik",
-    category: "DISPENSASI",
-    status: "PENDING",
-    submittedAt: "2026-10-26T08:15:00+07:00",
-    attachmentName: "surat_tugas_dekanat_bella.pdf",
-  },
-  {
-    id: "leave-sample-05",
-    studentName: "Cahyo Wibowo",
-    studentNim: "2204200150",
-    courseTitle: "Basis Data",
-    className: "Kelas B",
-    reason: "Jadwal tes seleksi magang BUMN batch akhir di luar kota.",
-    categoryLabel: "Akademik",
-    category: "IZIN_AKADEMIK",
-    status: "PENDING",
-    submittedAt: "2026-10-26T08:20:00+07:00",
-  },
-  {
-    id: "leave-sample-06",
-    studentName: "Putri Ananda",
-    studentNim: "2204200135",
-    courseTitle: "Praktikum Kimia Dasar",
-    className: "Kelas B",
-    reason: "Ada janji kontrol ke dokter.",
-    categoryLabel: "Sakit",
-    category: "SAKIT",
-    status: "APPROVED",
-    submittedAt: "2026-10-25T14:00:00+07:00",
-    attachmentName: "surat_kontrol_rs_putri.pdf",
-    reviewerNote: "Disetujui. Silakan susul materi modul pada asisten lab.",
-  },
-  {
-    id: "leave-sample-07",
-    studentName: "Dimas Saputra",
-    studentNim: "2204200140",
-    courseTitle: "Praktikum Fisika Dasar",
-    className: "Kelas B",
-    reason: "Kendala transportasi.",
-    categoryLabel: "Lainnya",
-    category: "LAINNYA",
-    status: "REJECTED",
-    submittedAt: "2026-10-25T16:30:00+07:00",
-    reviewerNote: "Kendala transportasi tidak termasuk dalam kategori izin resmi laboratorium.",
-  },
-  // Item tambahan disetujui
-  {
-    id: "leave-sample-08",
-    studentName: "Dewi Sartika",
-    studentNim: "2204200153",
-    courseTitle: "Dasar Pemrograman",
-    className: "Kelas A",
-    reason: "Opname di rumah sakit karena tifus.",
-    categoryLabel: "Sakit",
-    category: "SAKIT",
-    status: "APPROVED",
-    submittedAt: "2026-10-24T09:00:00+07:00",
-  },
-  {
-    id: "leave-sample-09",
-    studentName: "Eko Prasetyo",
-    studentNim: "2204200158",
-    courseTitle: "Praktikum Fisika Dasar",
-    className: "Kelas A",
-    reason: "Mengikuti seminar internasional sebagai pemakalah delegasi kampus.",
-    categoryLabel: "Akademik",
-    category: "DISPENSASI",
-    status: "APPROVED",
-    submittedAt: "2026-10-24T10:15:00+07:00",
-  },
-  {
-    id: "leave-sample-10",
-    studentName: "Fajar Nugraha",
-    studentNim: "2204200160",
-    courseTitle: "Basis Data",
-    className: "Kelas B",
-    reason: "Sidang tugas akhir / proposal skripsi.",
-    categoryLabel: "Akademik",
-    category: "IZIN_AKADEMIK",
-    status: "APPROVED",
-    submittedAt: "2026-10-23T11:00:00+07:00",
-  },
-  {
-    id: "leave-sample-11",
-    studentName: "Gita Permata",
-    studentNim: "2204200164",
-    courseTitle: "Jaringan Komputer",
-    className: "Kelas A",
-    reason: "Demam berdarah dan isolasi medis klinik.",
-    categoryLabel: "Sakit",
-    category: "SAKIT",
-    status: "APPROVED",
-    submittedAt: "2026-10-23T13:30:00+07:00",
-  },
-  {
-    id: "leave-sample-12",
-    studentName: "Hendra Gunawan",
-    studentNim: "2204200168",
-    courseTitle: "Praktikum Fisika Dasar",
-    className: "Kelas B",
-    reason: "Keluarga inti terkena musibah bencana alam di kampung halaman.",
-    categoryLabel: "Urusan Pribadi",
-    category: "LAINNYA",
-    status: "APPROVED",
-    submittedAt: "2026-10-22T08:00:00+07:00",
-  },
-  {
-    id: "leave-sample-13",
-    studentName: "Indah Kusuma",
-    studentNim: "2204200171",
-    courseTitle: "Praktikum Kimia Dasar",
-    className: "Kelas A",
-    reason: "Sakit cacar air dan masa karantina dokter.",
-    categoryLabel: "Sakit",
-    category: "SAKIT",
-    status: "APPROVED",
-    submittedAt: "2026-10-22T09:45:00+07:00",
-  },
-  {
-    id: "leave-sample-14",
-    studentName: "Joko Susilo",
-    studentNim: "2204200175",
-    courseTitle: "Dasar Pemrograman",
-    className: "Kelas A",
-    reason: "Pelatihan kepemimpinan ormawa universitas.",
-    categoryLabel: "Akademik",
-    category: "DISPENSASI",
-    status: "APPROVED",
-    submittedAt: "2026-10-21T14:20:00+07:00",
-  },
-  {
-    id: "leave-sample-15",
-    studentName: "Kartika Sari",
-    studentNim: "2204200179",
-    courseTitle: "Basis Data",
-    className: "Kelas B",
-    reason: "Rawat jalan pasca operasi kecil.",
-    categoryLabel: "Sakit",
-    category: "SAKIT",
-    status: "APPROVED",
-    submittedAt: "2026-10-21T15:00:00+07:00",
-  },
-  {
-    id: "leave-sample-16",
-    studentName: "Lukman Hakim",
-    studentNim: "2204200182",
-    courseTitle: "Jaringan Komputer",
-    className: "Kelas A",
-    reason: "Mengikuti ujian sertifikasi CCNA tingkat asosiasi.",
-    categoryLabel: "Akademik",
-    category: "IZIN_AKADEMIK",
-    status: "APPROVED",
-    submittedAt: "2026-10-20T10:00:00+07:00",
-  },
-  {
-    id: "leave-sample-17",
-    studentName: "Mega Utami",
-    studentNim: "2204200185",
-    courseTitle: "Praktikum Fisika Dasar",
-    className: "Kelas A",
-    reason: "Pemeriksaan kesehatan rutin laboratorium darah.",
-    categoryLabel: "Sakit",
-    category: "SAKIT",
-    status: "APPROVED",
-    submittedAt: "2026-10-20T11:30:00+07:00",
-  },
-  // Item tambahan ditolak
-  {
-    id: "leave-sample-18",
-    studentName: "Naufal Hadi",
-    studentNim: "2204200188",
-    courseTitle: "Dasar Pemrograman",
-    className: "Kelas A",
-    reason: "Bangun kesiangan dan macet parah di jalan tol.",
-    categoryLabel: "Lainnya",
-    category: "LAINNYA",
-    status: "REJECTED",
-    submittedAt: "2026-10-19T09:30:00+07:00",
-    reviewerNote: "Alasan pribadi bangun kesiangan tidak dapat diizinkan.",
-  },
-  {
-    id: "leave-sample-19",
-    studentName: "Olivia Maharani",
-    studentNim: "2204200192",
-    courseTitle: "Praktikum Kimia Dasar",
-    className: "Kelas B",
-    reason: "Ada acara keluarga rekreasi akhir pekan.",
-    categoryLabel: "Urusan Pribadi",
-    category: "LAINNYA",
-    status: "REJECTED",
-    submittedAt: "2026-10-18T16:00:00+07:00",
-    reviewerNote: "Liburan pribadi tidak dapat menggantikan praktikum wajib.",
-  },
-];
-
 export default function IzinScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
@@ -293,23 +51,16 @@ export default function IzinScreen() {
 
   const [activeTab, setActiveTab] = useState<"PENDING" | "APPROVED" | "REJECTED">("PENDING");
 
-  // Status overrides lokal jika ada pembaruan
-  const [statusOverrides] = useState<Record<string, { status: LeaveStatus; reviewerNote?: string }>>({});
-
-  // Gabungkan leave requests dari context dan sample data
-  const mergedLeaveList = useMemo<LeaveDisplayItem[]>(() => {
-    // 1. Data riil dari context
-    const contextItems: LeaveDisplayItem[] = leaveRequests.map((req) => {
-      const currentStatus = statusOverrides[req.id]?.status ?? req.status;
-      const currentNote = statusOverrides[req.id]?.reviewerNote ?? req.reviewerNote;
-
+  // Data pengajuan izin murni 100% dari database context
+  const leaveList = useMemo<LeaveDisplayItem[]>(() => {
+    return leaveRequests.map((req) => {
       const userMatch = users.find((u) => u.id === req.userId);
       const sessionMatch = sessions.find((s) => s.id === req.sessionId);
       const scheduleMatch = schedules.find((sch) => sch.id === sessionMatch?.scheduleId);
       const classMatch = classes.find((c) => c.id === scheduleMatch?.classId);
 
       const studentName = req.userName || userMatch?.name || "Praktikan";
-      const studentNim = userMatch?.nim || "2204200100";
+      const studentNim = userMatch?.nim || "-";
       const courseTitle = scheduleMatch?.title || classMatch?.title || "Praktikum Fisika Dasar";
       const className = scheduleMatch?.className || classMatch?.className || "Kelas A";
 
@@ -327,54 +78,31 @@ export default function IzinScreen() {
         reason: req.reason,
         categoryLabel,
         category: req.category,
-        status: currentStatus,
+        status: req.status,
         submittedAt: req.submittedAt,
         attachmentName: req.attachmentName,
-        reviewerNote: currentNote,
+        reviewerNote: req.reviewerNote,
       };
     });
-
-    // 2. Data sample dengan override lokal jika ada
-    const sampleItems: LeaveDisplayItem[] = INITIAL_SAMPLE_LEAVES.map((sample) => {
-      const override = statusOverrides[sample.id];
-      if (override) {
-        return {
-          ...sample,
-          status: override.status,
-          reviewerNote: override.reviewerNote ?? sample.reviewerNote,
-        };
-      }
-      return sample;
-    });
-
-    // Gabungkan tanpa duplikat ID
-    const combined = [...contextItems];
-    sampleItems.forEach((s) => {
-      if (!combined.some((c) => c.id === s.id)) {
-        combined.push(s);
-      }
-    });
-
-    return combined;
-  }, [leaveRequests, statusOverrides, users, sessions, schedules, classes]);
+  }, [leaveRequests, users, sessions, schedules, classes]);
 
   // Hitungan jumlah per kategori status
   const pendingCount = useMemo(() => {
-    return mergedLeaveList.filter((l) => l.status === "PENDING").length;
-  }, [mergedLeaveList]);
+    return leaveList.filter((l) => l.status === "PENDING").length;
+  }, [leaveList]);
 
   const approvedCount = useMemo(() => {
-    return mergedLeaveList.filter((l) => l.status === "APPROVED").length;
-  }, [mergedLeaveList]);
+    return leaveList.filter((l) => l.status === "APPROVED").length;
+  }, [leaveList]);
 
   const rejectedCount = useMemo(() => {
-    return mergedLeaveList.filter((l) => l.status === "REJECTED").length;
-  }, [mergedLeaveList]);
+    return leaveList.filter((l) => l.status === "REJECTED").length;
+  }, [leaveList]);
 
   // Filter list sesuai tab yang aktif
   const filteredLeaves = useMemo(() => {
-    return mergedLeaveList.filter((l) => l.status === activeTab);
-  }, [mergedLeaveList, activeTab]);
+    return leaveList.filter((l) => l.status === activeTab);
+  }, [leaveList, activeTab]);
 
   return (
     <View style={styles.screen}>

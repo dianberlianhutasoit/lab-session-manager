@@ -35,46 +35,6 @@ interface StudentAttendanceItem {
   fineAmount?: number;
 }
 
-// Daftar fallback praktikan kelas agar daftar realistis sesuai referensi (total 36 mahasiswa)
-const BASE_STUDENTS: { id: string; name: string; nim: string }[] = [
-  { id: "p-01", name: "Citra Lestari", nim: "2204200123" },
-  { id: "p-02", name: "Rizky Pratama", nim: "2204200130" },
-  { id: "p-03", name: "Putri Ananda", nim: "2204200135" },
-  { id: "p-04", name: "Dimas Saputra", nim: "2204200140" },
-  { id: "p-05", name: "Ahmad Fauzi", nim: "2204200142" },
-  { id: "p-06", name: "Bella Safitri", nim: "2204200145" },
-  { id: "p-07", name: "Cahyo Wibowo", nim: "2204200150" },
-  { id: "p-08", name: "Dewi Sartika", nim: "2204200153" },
-  { id: "p-09", name: "Eko Prasetyo", nim: "2204200158" },
-  { id: "p-10", name: "Fajar Nugraha", nim: "2204200160" },
-  { id: "p-11", name: "Gita Permata", nim: "2204200164" },
-  { id: "p-12", name: "Hendra Gunawan", nim: "2204200168" },
-  { id: "p-13", name: "Indah Kusuma", nim: "2204200171" },
-  { id: "p-14", name: "Joko Susilo", nim: "2204200175" },
-  { id: "p-15", name: "Kartika Sari", nim: "2204200179" },
-  { id: "p-16", name: "Lukman Hakim", nim: "2204200182" },
-  { id: "p-17", name: "Mega Utami", nim: "2204200185" },
-  { id: "p-18", name: "Naufal Hadi", nim: "2204200188" },
-  { id: "p-19", name: "Olivia Maharani", nim: "2204200192" },
-  { id: "p-20", name: "Panji Gumilang", nim: "2204200195" },
-  { id: "p-21", name: "Qori Handayani", nim: "2204200199" },
-  { id: "p-22", name: "Rendra Pratama", nim: "2204200201" },
-  { id: "p-23", name: "Salma Aulia", nim: "2204200205" },
-  { id: "p-24", name: "Taufik Hidayat", nim: "2204200208" },
-  { id: "p-25", name: "Ulfa Rahmawati", nim: "2204200212" },
-  { id: "p-26", name: "Vicky Kurniawan", nim: "2204200215" },
-  { id: "p-27", name: "Wahyu Setiawan", nim: "2204200219" },
-  { id: "p-28", name: "Xena Gabriella", nim: "2204200222" },
-  { id: "p-29", name: "Yoga Pratama", nim: "2204200226" },
-  { id: "p-30", name: "Zahra Nurhaliza", nim: "2204200230" },
-  { id: "p-31", name: "Aditya Wardhana", nim: "2204200234" },
-  { id: "p-32", name: "Bima Arya", nim: "2204200238" },
-  { id: "p-33", name: "Cantika Putri", nim: "2204200241" },
-  { id: "p-34", name: "Danang Wijaya", nim: "2204200245" },
-  { id: "p-35", name: "Elsa Safira", nim: "2204200249" },
-  { id: "p-36", name: "Farhan Maulana", nim: "2204200252" },
-];
-
 function formatDateIndo(dateStr?: string): string {
   if (!dateStr) return "-";
   const dateObj = new Date(dateStr);
@@ -145,36 +105,49 @@ export default function AttendanceMonitoringScreen() {
     return getSessionLeaveRequests(session.id);
   }, [session, getSessionLeaveRequests]);
 
-  // Susun daftar lengkap 36 mahasiswa dengan status terpadu dan ID unik
+  // Susun daftar praktikan dari database users dengan status presensi & izin riil
   const studentList = useMemo<StudentAttendanceItem[]>(() => {
     const realPraktikan = users.filter((u) => u.role === "praktikan");
+    if (!realPraktikan.length) return [];
 
-    return BASE_STUDENTS.map((item, index) => {
-      // Ambil user riil satu per satu tanpa perulangan modulo agar ID unik
-      const matchedUser = index < realPraktikan.length ? realPraktikan[index] : undefined;
-      const studentId = matchedUser ? matchedUser.id : item.id;
-      const studentName = matchedUser?.name ? matchedUser.name : item.name;
-      const studentNim = matchedUser?.nim ? matchedUser.nim : item.nim;
+    // Parse jam mulai jadwal untuk mengecek status keterlambatan
+    let scheduleStartMinutes: number | null = null;
+    if (schedule?.startTime) {
+      const parts = schedule.startTime.split(":");
+      if (parts.length >= 2) {
+        scheduleStartMinutes = parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
+      }
+    }
+
+    return realPraktikan.map((student) => {
+      const studentId = student.id;
+      const studentName = student.name;
+      const studentNim = student.nim || "-";
 
       // Cek apakah mahasiswa ini sudah presensi di session ini
       const attRecord = attendanceRecords.find(
         (a) => a.userId === studentId || a.userName.toLowerCase() === studentName.toLowerCase()
       );
 
-      // Cek apakah mahasiswa ini mengajukan izin
+      // Cek apakah mahasiswa ini mengajukan izin di session ini
       const leaveRecord = leaveRequests.find(
         (l) => l.userId === studentId || l.userName.toLowerCase() === studentName.toLowerCase()
       );
 
       if (attRecord) {
-        // Tentukan tepat waktu atau terlambat berdasarkan jam
         const recTime = new Date(attRecord.recordedAt);
         const timeFormatted = isNaN(recTime.getTime())
-          ? "07.55"
+          ? "-"
           : recTime.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }).replace(":", ".");
 
-        // Jika index = 1 (Rizky Pratama) atau ada indikasi denda terlambat
-        const isLate = index === 1;
+        let isLate = false;
+        if (scheduleStartMinutes !== null && !isNaN(recTime.getTime())) {
+          const recMinutes = recTime.getHours() * 60 + recTime.getMinutes();
+          if (recMinutes > scheduleStartMinutes) {
+            isLate = true;
+          }
+        }
+
         return {
           id: studentId,
           name: studentName,
@@ -195,49 +168,15 @@ export default function AttendanceMonitoringScreen() {
         };
       }
 
-      // Pembagian realistis default agar sesuai referensi UI (28 Hadir, 3 Terlambat, 2 Izin, 3 Belum)
-      if (index === 1 || index === 4 || index === 7) {
-        // Terlambat
-        const checkTimes = ["08.07", "08.12", "08.09"];
-        return {
-          id: studentId,
-          name: studentName,
-          nim: studentNim,
-          checkInTime: checkTimes[index % checkTimes.length],
-          status: "TERLAMBAT",
-          fineAmount: 5000,
-        };
-      } else if (index === 2 || index === 12) {
-        // Izin
-        return {
-          id: studentId,
-          name: studentName,
-          nim: studentNim,
-          checkInTime: null,
-          status: "IZIN",
-        };
-      } else if (index === 3 || index === 21 || index === 35) {
-        // Belum Check-in
-        return {
-          id: studentId,
-          name: studentName,
-          nim: studentNim,
-          checkInTime: null,
-          status: "BELUM",
-        };
-      } else {
-        // Hadir tepat waktu
-        const sampleCheckIn = "07." + (45 + (index % 14)).toString().padStart(2, "0");
-        return {
-          id: studentId,
-          name: studentName,
-          nim: studentNim,
-          checkInTime: sampleCheckIn,
-          status: "HADIR",
-        };
-      }
+      return {
+        id: studentId,
+        name: studentName,
+        nim: studentNim,
+        checkInTime: null,
+        status: "BELUM",
+      };
     });
-  }, [users, attendanceRecords, leaveRequests]);
+  }, [users, attendanceRecords, leaveRequests, schedule]);
 
   // Statistik Presensi
   const totalCount = studentList.length;
@@ -340,19 +279,21 @@ export default function AttendanceMonitoringScreen() {
                 {/* Sesi/Pertemuan, Tanggal, Jam PER BARIS */}
                 <View style={styles.courseMetaRow}>
                   <Text style={styles.courseMetaText}>
-                    Pertemuan ke-{schedule?.sessionNumber ?? 3}
+                    {schedule?.sessionNumber ? `Pertemuan ke-${schedule.sessionNumber}` : "Pertemuan"}
                   </Text>
                 </View>
 
                 <View style={styles.courseMetaRow}>
                   <Text style={styles.courseMetaText}>
-                    {formatDateIndo(schedule?.date || "2025-04-28")}
+                    {schedule?.date ? formatDateIndo(schedule.date) : "-"}
                   </Text>
                 </View>
 
                 <View style={styles.courseMetaRow}>
                   <Text style={styles.courseMetaText}>
-                    {formatTime(schedule?.startTime || "08:00")} – {formatTime(schedule?.endTime || "10:00")}
+                    {schedule?.startTime && schedule?.endTime
+                      ? `${formatTime(schedule.startTime)} – ${formatTime(schedule.endTime)}`
+                      : "-"}
                   </Text>
                 </View>
               </View>

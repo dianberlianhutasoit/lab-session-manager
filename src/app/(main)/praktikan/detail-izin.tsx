@@ -47,67 +47,26 @@ interface LeaveDetailData {
   reviewerNote?: string;
 }
 
-// Fallback data detail sampel jika dibuka dengan id tertentu
-const SAMPLE_DETAILS_MAP: Record<string, Partial<LeaveDetailData>> = {
-  "leave-sample-01": {
-    studentName: "Citra Lestari",
-    studentNim: "2204200123",
-    courseTitle: "Praktikum Fisika Dasar",
-    className: "Kelas A",
-    sessionNumber: 3,
-    dateStr: "Sen, 28 Apr 2025",
-    timeStr: "08.00 – 10.00",
-    reason: "Sakit dan belum memungkinkan hadir karena demam sejak tadi malam.",
-    attachmentName: "Surat Dokter.pdf",
-    attachmentSize: "324 KB",
-    categoryLabel: "Sakit",
-    status: "PENDING",
-  },
-  "leave-sample-02": {
-    studentName: "Rizky Pratama",
-    studentNim: "2204200130",
-    courseTitle: "Praktikum Fisika Dasar",
-    className: "Kelas A",
-    sessionNumber: 3,
-    dateStr: "Sen, 28 Apr 2025",
-    timeStr: "08.00 – 10.00",
-    reason: "Urusan keluarga mendesak di luar kota yang tidak dapat ditinggalkan.",
-    attachmentName: "Surat_Keluarga.pdf",
-    attachmentSize: "210 KB",
-    categoryLabel: "Urusan Pribadi",
-    status: "PENDING",
-  },
-  "leave-sample-06": {
-    studentName: "Putri Ananda",
-    studentNim: "2204200135",
-    courseTitle: "Praktikum Kimia Dasar",
-    className: "Kelas B",
-    sessionNumber: 2,
-    dateStr: "Sel, 29 Apr 2025",
-    timeStr: "08.00 – 10.00",
-    reason: "Ada janji kontrol ke dokter spesialis.",
-    attachmentName: "Surat_Kontrol_RS.pdf",
-    attachmentSize: "185 KB",
-    categoryLabel: "Sakit",
-    status: "APPROVED",
-    reviewerNote: "Disetujui. Silakan susul materi modul mandiri pada asisten.",
-  },
-  "leave-sample-07": {
-    studentName: "Dimas Saputra",
-    studentNim: "2204200140",
-    courseTitle: "Praktikum Fisika Dasar",
-    className: "Kelas B",
-    sessionNumber: 3,
-    dateStr: "Sen, 28 Apr 2025",
-    timeStr: "13.00 – 15.00",
-    reason: "Kendala transportasi ban motor bocor.",
-    attachmentName: "Bukti_Bengkel.jpg",
-    attachmentSize: "512 KB",
-    categoryLabel: "Lainnya",
-    status: "REJECTED",
-    reviewerNote: "Kendala transportasi tidak termasuk dalam kategori izin resmi laboratorium.",
-  },
-};
+function formatDateIndo(dateStr?: string): string {
+  if (!dateStr) return "-";
+  const dateObj = new Date(dateStr);
+  if (isNaN(dateObj.getTime())) return dateStr;
+  const days = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+  const months = [
+    "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+    "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+  ];
+  const dayName = days[dateObj.getDay()];
+  const dayNum = dateObj.getDate();
+  const monthName = months[dateObj.getMonth()];
+  const year = dateObj.getFullYear();
+  return `${dayName}, ${dayNum} ${monthName} ${year}`;
+}
+
+function formatTime(timeStr?: string): string {
+  if (!timeStr) return "-";
+  return timeStr.replace(":", ".");
+}
 
 export default function DetailPengajuanIzinScreen() {
   const router = useRouter();
@@ -121,69 +80,69 @@ export default function DetailPengajuanIzinScreen() {
     sessions,
     classes,
     users,
+    attendance,
   } = useSessionContext();
 
-  // Temukan permohonan izin dari context atau fallback sampel
-  const initialLeaveData = useMemo<LeaveDetailData>(() => {
+  // Temukan permohonan izin murni 100% dari database context
+  const initialLeaveData = useMemo<LeaveDetailData | null>(() => {
     const contextItem = leaveRequests.find((l) => l.id === id);
-    if (contextItem) {
-      const userMatch = users.find((u) => u.id === contextItem.userId);
-      const sessionMatch = sessions.find((s) => s.id === contextItem.sessionId);
-      const scheduleMatch = schedules.find((sch) => sch.id === sessionMatch?.scheduleId);
-      const classMatch = classes.find((c) => c.id === scheduleMatch?.classId);
-
-      let catLabel = "Lainnya";
-      if (contextItem.category === "SAKIT") catLabel = "Sakit";
-      else if (contextItem.category === "DISPENSASI" || contextItem.category === "IZIN_AKADEMIK") catLabel = "Akademik";
-      else if (contextItem.category === "LAINNYA") catLabel = "Urusan Pribadi";
-
-      return {
-        id: contextItem.id,
-        studentName: contextItem.userName || userMatch?.name || "Citra Lestari",
-        studentNim: userMatch?.nim || "2204200123",
-        courseTitle: scheduleMatch?.title || classMatch?.title || "Praktikum Fisika Dasar",
-        className: scheduleMatch?.className || classMatch?.className || "Kelas A",
-        sessionNumber: scheduleMatch?.sessionNumber ?? 3,
-        dateStr: "Sen, 28 Apr 2025",
-        timeStr: "08.00 – 10.00",
-        reason: contextItem.reason || "Sakit dan belum memungkinkan hadir karena demam sejak tadi malam.",
-        attachmentName: contextItem.attachmentName || "Surat Dokter.pdf",
-        attachmentSize: "324 KB",
-        categoryLabel: catLabel,
-        category: contextItem.category,
-        status: contextItem.status,
-        currentAttendanceStatus: "Belum Presensi",
-        finePotential: "Rp5.000",
-        reviewerNote: contextItem.reviewerNote || "",
-      };
+    if (!contextItem) {
+      return null;
     }
 
-    // Ambil dari sample map atau default Citra Lestari
-    const sample = (id && SAMPLE_DETAILS_MAP[id]) ? SAMPLE_DETAILS_MAP[id] : SAMPLE_DETAILS_MAP["leave-sample-01"];
-    return {
-      id: id || "leave-sample-01",
-      studentName: sample.studentName || "Citra Lestari",
-      studentNim: sample.studentNim || "2204200123",
-      courseTitle: sample.courseTitle || "Praktikum Fisika Dasar",
-      className: sample.className || "Kelas A",
-      sessionNumber: sample.sessionNumber ?? 3,
-      dateStr: sample.dateStr || "Sen, 28 Apr 2025",
-      timeStr: sample.timeStr || "08.00 – 10.00",
-      reason: sample.reason || "Sakit dan belum memungkinkan hadir karena demam sejak tadi malam.",
-      attachmentName: sample.attachmentName || "Surat Dokter.pdf",
-      attachmentSize: sample.attachmentSize || "324 KB",
-      categoryLabel: sample.categoryLabel || "Sakit",
-      category: sample.category || "SAKIT",
-      status: sample.status || "PENDING",
-      currentAttendanceStatus: "Belum Presensi",
-      finePotential: "Rp5.000",
-      reviewerNote: sample.reviewerNote || "",
-    };
-  }, [id, leaveRequests, users, sessions, schedules, classes]);
+    const userMatch = users.find((u) => u.id === contextItem.userId);
+    const sessionMatch = sessions.find((s) => s.id === contextItem.sessionId);
+    const scheduleMatch = schedules.find((sch) => sch.id === sessionMatch?.scheduleId);
+    const classMatch = classes.find((c) => c.id === scheduleMatch?.classId);
 
-  // State lokal untuk status dan catatan agar asisten dapat mengubah status dan catatan
-  const [currentStatus, setCurrentStatus] = useState<LeaveStatus>(initialLeaveData.status);
-  const [note, setNote] = useState<string>(initialLeaveData.reviewerNote || "");
+    // Cek status presensi praktikan di sesi ini
+    const attRecord = attendance.find(
+      (a) => a.sessionId === contextItem.sessionId && a.userId === contextItem.userId
+    );
+
+    let currentAttendanceStatus = "Belum Presensi";
+    let finePotential = "Rp5.000";
+
+    if (attRecord) {
+      currentAttendanceStatus = "Sudah Presensi";
+      finePotential = "Rp0";
+    }
+
+    let catLabel = "Lainnya";
+    if (contextItem.category === "SAKIT") catLabel = "Sakit";
+    else if (contextItem.category === "DISPENSASI" || contextItem.category === "IZIN_AKADEMIK") catLabel = "Akademik";
+    else if (contextItem.category === "LAINNYA") catLabel = "Urusan Pribadi";
+
+    return {
+      id: contextItem.id,
+      studentName: contextItem.userName || userMatch?.name || "Praktikan",
+      studentNim: userMatch?.nim || "-",
+      courseTitle: scheduleMatch?.title || classMatch?.title || "Praktikum Fisika Dasar",
+      className: scheduleMatch?.className || classMatch?.className || "Kelas A",
+      sessionNumber: scheduleMatch?.sessionNumber ?? 1,
+      dateStr: scheduleMatch?.date ? formatDateIndo(scheduleMatch.date) : "-",
+      timeStr:
+        scheduleMatch?.startTime && scheduleMatch?.endTime
+          ? `${formatTime(scheduleMatch.startTime)} – ${formatTime(scheduleMatch.endTime)}`
+          : "-",
+      reason: contextItem.reason || "-",
+      attachmentName: contextItem.attachmentName || "Surat Keterangan.pdf",
+      attachmentSize: contextItem.attachmentName ? "Dokumen Terlampir" : "-",
+      categoryLabel: catLabel,
+      category: contextItem.category,
+      status: contextItem.status,
+      currentAttendanceStatus,
+      finePotential,
+      reviewerNote: contextItem.reviewerNote || "",
+    };
+  }, [id, leaveRequests, users, sessions, schedules, classes, attendance]);
+
+  // State lokal untuk keputusan dan catatan asprak
+  const [decisionOverride, setDecisionOverride] = useState<LeaveStatus | null>(null);
+  const [customNote, setCustomNote] = useState<string | null>(null);
+  const currentStatus: LeaveStatus = decisionOverride ?? initialLeaveData?.status ?? "PENDING";
+  const note: string = customNote ?? initialLeaveData?.reviewerNote ?? "";
+
   const [pendingDecision, setPendingDecision] = useState<LeaveStatus | null>(null);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [showDocumentPreview, setShowDocumentPreview] = useState(false);
@@ -197,10 +156,10 @@ export default function DetailPengajuanIzinScreen() {
 
   // Eksekusi keputusan
   const handleExecuteDecision = async () => {
-    if (!pendingDecision) return;
+    if (!pendingDecision || !initialLeaveData) return;
     setIsSubmitting(true);
     try {
-      setCurrentStatus(pendingDecision);
+      setDecisionOverride(pendingDecision);
 
       await reviewLeaveRequest(
         initialLeaveData.id,
@@ -223,6 +182,63 @@ export default function DetailPengajuanIzinScreen() {
       setPendingDecision(null);
     }
   };
+
+  if (!initialLeaveData) {
+    return (
+      <View style={styles.screen}>
+        <StatusBar style="light" />
+        <Stack.Screen options={{ headerShown: false }} />
+        <View
+          style={[
+            styles.headerBackground,
+            { paddingTop: Math.max(safeAreaInsets.top, 20) + 10 },
+          ]}
+        >
+          <Image
+            source={require("@/assets/images/bg_batik.png")}
+            style={StyleSheet.absoluteFill}
+            resizeMode="cover"
+          />
+          <View style={styles.headerContent}>
+            <TouchableOpacity
+              onPress={() => {
+                if (router.canGoBack()) {
+                  router.back();
+                } else {
+                  router.replace("/praktikan/izin" as any);
+                }
+              }}
+              style={styles.backButton}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
+            </TouchableOpacity>
+            <Text style={styles.headerTitle}>Detail Pengajuan Izin</Text>
+            <View style={styles.headerPlaceholder} />
+          </View>
+        </View>
+        <View style={styles.notFoundCenter}>
+          <Ionicons name="document-text-outline" size={56} color="#94A3B8" />
+          <Text style={styles.notFoundTitle}>Data Tidak Ditemukan</Text>
+          <Text style={styles.notFoundSubtitle}>
+            Pengajuan izin dengan ID tersebut tidak ditemukan di database.
+          </Text>
+          <TouchableOpacity
+            style={styles.notFoundButton}
+            onPress={() => {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace("/praktikan/izin" as any);
+              }
+            }}
+          >
+            <Text style={styles.notFoundButtonText}>Kembali</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.screen}>
@@ -434,7 +450,7 @@ export default function DetailPengajuanIzinScreen() {
             numberOfLines={3}
             textAlignVertical="top"
             value={note}
-            onChangeText={setNote}
+            onChangeText={(val) => setCustomNote(val)}
             editable={currentStatus === "PENDING"}
           />
         </View>
@@ -1051,5 +1067,36 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "700",
     color: "#FFFFFF",
+  },
+  notFoundCenter: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 32,
+  },
+  notFoundTitle: {
+    fontSize: 18,
+    fontWeight: "700",
+    color: COLOR_TEXT_PRIMARY,
+    marginTop: 16,
+  },
+  notFoundSubtitle: {
+    fontSize: 13,
+    color: COLOR_TEXT_SECONDARY,
+    textAlign: "center",
+    marginTop: 6,
+    lineHeight: 18,
+  },
+  notFoundButton: {
+    marginTop: 20,
+    backgroundColor: COLOR_MAROON,
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  notFoundButtonText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "600",
   },
 });
