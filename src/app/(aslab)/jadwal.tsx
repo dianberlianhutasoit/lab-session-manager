@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { router, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useMemo, useState } from 'react';
 import {
@@ -16,10 +17,13 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AslabHeader } from '@/components/aslab/aslab-header';
-import { SessionDetailModal } from '@/components/asisten/session-detail-modal';
 import { SessionFormModal } from '@/components/asisten/session-form-modal';
 import { useSessionContext, type SessionWithDetails } from '@/context/session-context';
-import { formatClassName, formatScheduleTime } from '@/features/aslab/aslab-dashboard-helpers';
+import {
+  formatClassName,
+  formatScheduleTime,
+  getSessionLabHref,
+} from '@/features/aslab/aslab-dashboard-helpers';
 import { useNow } from '@/features/aslab/use-now';
 import type { SessionScheduleFormInput } from '@/types';
 
@@ -124,9 +128,9 @@ export default function AslabJadwalScreen() {
     schedules,
     classes,
     users,
+    labs,
     loading,
     getSessionsWithDetails,
-    getSessionStatusLogs,
     createSessionSchedule,
     updateSessionSchedule,
     deleteSessionSchedule,
@@ -145,8 +149,7 @@ export default function AslabJadwalScreen() {
   const [statusFilter, setStatusFilter] = useState<StatusFilterOption>('all');
   const [activeFilterModal, setActiveFilterModal] = useState<FilterModalType>(null);
 
-  // Detail (read-only) & form CRUD
-  const [detailSession, setDetailSession] = useState<SessionWithDetails | null>(null);
+  // Form CRUD sesi
   const [formVisible, setFormVisible] = useState(false);
   const [editingSession, setEditingSession] = useState<SessionWithDetails | null>(null);
 
@@ -221,6 +224,11 @@ export default function AslabJadwalScreen() {
     setCurrentWeekRef(next);
   };
 
+  // Ketuk kartu → selalu membuka Detail Laboratorium dari sesi tersebut.
+  const openSessionLab = (session: SessionWithDetails) => {
+    router.push(getSessionLabHref(session, labs) as Href);
+  };
+
   // ================= CRUD SESI =================
   const openCreateForm = () => {
     setEditingSession(null);
@@ -264,6 +272,10 @@ export default function AslabJadwalScreen() {
         <AslabHeader
           variant="page"
           title="Jadwal Praktikum"
+          onBack={() => {
+            if (router.canGoBack()) router.back();
+            else router.replace('/(aslab)' as Href);
+          }}
           rightIcon="add-circle-outline"
           onRightPress={openCreateForm}
         />
@@ -441,7 +453,7 @@ export default function AslabJadwalScreen() {
           return (
             <TouchableOpacity
               style={styles.sessionCard}
-              onPress={() => setDetailSession(item)}
+              onPress={() => openSessionLab(item)}
               activeOpacity={0.78}
             >
               <View style={styles.cardHeaderRow}>
@@ -694,19 +706,6 @@ export default function AslabJadwalScreen() {
           </View>
         </TouchableOpacity>
       </Modal>
-
-      {/* ================= MODAL DETAIL SESI (READ-ONLY) ================= */}
-      {detailSession ? (
-        <SessionDetailModal
-          session={detailSession}
-          visible={Boolean(detailSession)}
-          onClose={() => setDetailSession(null)}
-          onToggleStatus={() => {
-            /* Aslab tidak dapat membuka/menutup sesi (aturan Firestore). */
-          }}
-          statusLogs={getSessionStatusLogs(detailSession.id)}
-        />
-      ) : null}
 
       {/* ================= MODAL FORM TAMBAH / EDIT SESI ================= */}
       <SessionFormModal

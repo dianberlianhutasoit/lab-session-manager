@@ -1,623 +1,394 @@
-import { Feather } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import { router, type Href } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import React, { useMemo, useState } from 'react';
 import {
-  Alert,
-  Platform,
-  ScrollView,
+  Dimensions,
+  FlatList,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { LaboraTopBar } from '@/components/labora/LaboraTopBar';
-import { LaboraColors } from '@/constants/theme';
-import { useAuth } from '@/context/auth-context';
+import { AslabHeader } from '@/components/aslab/aslab-header';
+import { useSessionContext } from '@/context/session-context';
 import { useAslab } from '@/features/aslab/aslab-context';
-import { AslabCourseFormModal } from '@/features/aslab/components/AslabCourseFormModal';
 import { AslabLabFormModal } from '@/features/aslab/components/AslabLabFormModal';
-import type { AslabLabFormInput, CourseFormInput } from '@/features/aslab/types';
-import type { CourseDoc, LabDoc } from '@/types';
+import type { AslabLabFormInput } from '@/features/aslab/types';
+import type { Lab } from '@/types';
 
-function formatRupiah(amount: number): string {
-  return `Rp${amount.toLocaleString('id-ID')}`;
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+const s = (val: number) => Math.round(val * SCALE);
+
+// Token warna mengikuti halaman aslab lain (gaya asprak)
+const COLOR_BG = '#FBF9F9';
+const COLOR_MAROON = '#64102A';
+const COLOR_TEXT_DARK = '#1E293B';
+const COLOR_TEXT_MUTED = '#64748B';
+const COLOR_BORDER = '#E2E8F0';
+const COLOR_CARD_BORDER = '#F1E9E9';
+
+type StatusFilter = 'all' | 'active' | 'inactive';
+
+const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
+  { key: 'all', label: 'Semua' },
+  { key: 'active', label: 'Aktif' },
+  { key: 'inactive', label: 'Tidak Aktif' },
+];
+
+function formatLabLocation(lab: Lab): string {
+  const building = lab.location?.name || lab.building;
+  const parts = [building, lab.code].filter(Boolean);
+  return parts.length > 0 ? parts.join(' – ') : '-';
 }
 
 export default function AslabLabsScreen() {
-  const insets = useSafeAreaInsets();
-  const { logout } = useAuth();
-  const {
-    courses,
-    labs,
-    labMembers,
-    createCourse,
-    updateCourse,
-    deleteCourse,
-    createLab,
-    updateLab,
-    deleteLab,
-  } = useAslab();
+  // Daftar lab & anggota: sumber yang sama dengan Detail Laboratorium (session-context)
+  const { labs, labMembers } = useSessionContext();
+  // Mata kuliah & pembuatan lab: data/aksi milik aslab
+  const { courses, createLab } = useAslab();
 
-  const [selectedCourseFilter, setSelectedCourseFilter] = useState<string>('ALL');
-
-  const [courseModalOpen, setCourseModalOpen] = useState(false);
-  const [editingCourse, setEditingCourse] = useState<CourseDoc | null>(null);
-
-  const [labModalOpen, setLabModalOpen] = useState(false);
-  const [editingLab, setEditingLab] = useState<LabDoc | null>(null);
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [formOpen, setFormOpen] = useState(false);
 
   const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
-  const activeLabs = useMemo(() => labs.filter((lab) => lab.isActive !== false), [labs]);
+
+  const memberCountByLab = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const m of labMembers) {
+      if (m.isActive === false) continue;
+      map.set(m.labId, (map.get(m.labId) ?? 0) + 1);
+    }
+    return map;
+  }, [labMembers]);
 
   const filteredLabs = useMemo(() => {
-    if (selectedCourseFilter === 'ALL') return activeLabs;
-    return activeLabs.filter((l) => l.courseId === selectedCourseFilter);
-  }, [activeLabs, selectedCourseFilter]);
+    const q = query.trim().toLowerCase();
+    return labs
+      .filter((lab) => {
+        const isActive = lab.isActive !== false;
+        if (statusFilter === 'active' && !isActive) return false;
+        if (statusFilter === 'inactive' && isActive) return false;
+        if (!q) return true;
+        const courseName = lab.courseId ? courseMap.get(lab.courseId)?.name ?? '' : '';
+        return [lab.name, courseName, lab.building, lab.location?.name, lab.code]
+          .filter(Boolean)
+          .some((field) => (field as string).toLowerCase().includes(q));
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [labs, query, statusFilter, courseMap]);
 
-  const handleSubmitCourse = async (input: CourseFormInput) => {
-    if (editingCourse) {
-      await updateCourse(editingCourse.id, input);
-    } else {
-      await createCourse(input);
-    }
-  };
-
-  const handleConfirmDeleteCourse = (course: CourseDoc) => {
-    const runDelete = () => {
-      void deleteCourse(course.id);
-      if (selectedCourseFilter === course.id) {
-        setSelectedCourseFilter('ALL');
-      }
-    };
-    if (Platform.OS === 'web') {
-      if (window.confirm(`Hapus mata kuliah ${course.code} - ${course.name}?`)) runDelete();
-      return;
-    }
-    Alert.alert('Hapus Mata Kuliah', `Hapus ${course.code} (${course.name})?`, [
-      { text: 'Batal', style: 'cancel' },
-      { text: 'Hapus', style: 'destructive', onPress: runDelete },
-    ]);
-  };
-
-  const handleSubmitLab = async (input: AslabLabFormInput) => {
-    if (editingLab) {
-      await updateLab(editingLab.id, input);
-    } else {
-      await createLab(input);
-    }
-  };
-
-  const handleConfirmDeleteLab = (lab: LabDoc) => {
-    const runDelete = () => void deleteLab(lab.id);
-    if (Platform.OS === 'web') {
-      if (window.confirm(`Hapus laboratorium ${lab.name}?`)) runDelete();
-      return;
-    }
-    Alert.alert('Hapus Laboratorium', `Hapus ${lab.name}?`, [
-      { text: 'Batal', style: 'cancel' },
-      { text: 'Hapus', style: 'destructive', onPress: runDelete },
-    ]);
+  const handleCreateLab = async (input: AslabLabFormInput) => {
+    await createLab(input);
   };
 
   return (
-    <View style={[styles.root, { paddingTop: insets.top }]}>
-      <LaboraTopBar
-        title="Lab & Mata Kuliah"
-        subtitle="Konfigurasi lokasi GPS, radius, toleransi & denda"
-        roleBadge="Aslab"
-        onProfilePress={() => void logout()}
-      />
+    <View style={styles.screen}>
+      <StatusBar style="light" />
+      <AslabHeader variant="page" title="Laboratorium" />
 
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Section 1: Mata Kuliah (courses) */}
-        <View style={styles.sectionCard}>
-          <View style={styles.sectionHeader}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.sectionTitle}>Mata Kuliah ({courses.length})</Text>
-              <Text style={styles.sectionSub}>Induk pengelompokan lab & bulk insert</Text>
-            </View>
-            <TouchableOpacity
-              style={styles.secondaryAddBtn}
-              onPress={() => {
-                setEditingCourse(null);
-                setCourseModalOpen(true);
-              }}
-            >
-              <Feather name="plus" size={14} color={LaboraColors.primary} />
-              <Text style={styles.secondaryAddText}>Tambah MK</Text>
+      {/* ================= PENCARIAN & FILTER ================= */}
+      <View style={styles.topSection}>
+        <View style={styles.searchBox}>
+          <Ionicons name="search-outline" size={18} color={COLOR_TEXT_MUTED} />
+          <TextInput
+            style={styles.searchInput}
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Cari laboratorium, mata kuliah, atau gedung..."
+            placeholderTextColor="#94A3B8"
+            returnKeyType="search"
+          />
+          {query ? (
+            <TouchableOpacity onPress={() => setQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Ionicons name="close-circle" size={18} color="#94A3B8" />
             </TouchableOpacity>
-          </View>
-
-          {courses.length === 0 ? (
-            <Text style={styles.emptyText}>Belum ada mata kuliah. Tambahkan MK pertama Anda.</Text>
-          ) : (
-            <ScrollView
-              horizontal
-              nestedScrollEnabled
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.courseScroll}
-            >
-              {courses.map((course) => {
-                const labCount = activeLabs.filter((l) => l.courseId === course.id).length;
-                return (
-                  <View key={course.id} style={styles.courseCard}>
-                    <View style={styles.courseCardTop}>
-                      <View style={styles.codeBadge}>
-                        <Text style={styles.codeBadgeText}>{course.code}</Text>
-                      </View>
-                      <View style={styles.iconActions}>
-                        <TouchableOpacity
-                          onPress={() => {
-                            setEditingCourse(course);
-                            setCourseModalOpen(true);
-                          }}
-                          style={styles.miniIconBtn}
-                        >
-                          <Feather name="edit-2" size={13} color={LaboraColors.textSecondary} />
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          onPress={() => handleConfirmDeleteCourse(course)}
-                          style={styles.miniIconBtn}
-                        >
-                          <Feather name="trash-2" size={13} color={LaboraColors.danger} />
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                    <Text style={styles.courseName} numberOfLines={1}>
-                      {course.name}
-                    </Text>
-                    <Text style={styles.courseMeta}>{labCount} laboratorium</Text>
-                  </View>
-                );
-              })}
-            </ScrollView>
-          )}
+          ) : null}
         </View>
 
-        {/* Section 2: Laboratorium (labs) */}
-        <View style={styles.labSectionHeader}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.sectionTitle}>Daftar Laboratorium ({filteredLabs.length})</Text>
-          </View>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <TouchableOpacity
-              style={styles.mapBtn}
-              onPress={() => router.push('/maps' as Href)}
-            >
-              <Feather name="map" size={14} color={LaboraColors.primary} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.primaryAddBtn}
-              onPress={() => {
-                setEditingLab(null);
-                setLabModalOpen(true);
-              }}
-            >
-              <Feather name="plus" size={15} color="#FFFFFF" />
-              <Text style={styles.primaryAddText}>Tambah Lab</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* Filter by course */}
-        <ScrollView
-          horizontal
-          nestedScrollEnabled
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterRow}
-        >
-          <TouchableOpacity
-            style={[styles.filterPill, selectedCourseFilter === 'ALL' && styles.filterPillActive]}
-            onPress={() => setSelectedCourseFilter('ALL')}
-          >
-            <Text
-              style={[
-                styles.filterPillText,
-                selectedCourseFilter === 'ALL' && styles.filterPillTextActive,
-              ]}
-            >
-              Semua ({activeLabs.length})
-            </Text>
-          </TouchableOpacity>
-          {courses.map((c) => {
-            const active = selectedCourseFilter === c.id;
+        <View style={styles.filterRow}>
+          {STATUS_FILTERS.map((f) => {
+            const active = statusFilter === f.key;
             return (
               <TouchableOpacity
-                key={c.id}
+                key={f.key}
                 style={[styles.filterPill, active && styles.filterPillActive]}
-                onPress={() => setSelectedCourseFilter(c.id)}
+                onPress={() => setStatusFilter(f.key)}
+                activeOpacity={0.8}
               >
                 <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>
-                  {c.code}
+                  {f.label}
                 </Text>
               </TouchableOpacity>
             );
           })}
-        </ScrollView>
+        </View>
+      </View>
 
-        {/* Lab Cards */}
-        {filteredLabs.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <Feather name="layers" size={28} color={LaboraColors.textMuted} />
-            <Text style={styles.emptyCardTitle}>Belum ada laboratorium</Text>
-            <Text style={styles.emptyCardSub}>
-              Tambah lab satuan atau gunakan tab Bulk Insert untuk membuat banyak lab sekaligus.
+      {/* ================= DAFTAR LABORATORIUM ================= */}
+      <FlatList
+        data={filteredLabs}
+        keyExtractor={(lab) => `aslab-lab-${lab.id}`}
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        ListEmptyComponent={
+          <View style={styles.emptyBox}>
+            <Ionicons name="flask-outline" size={44} color="#CBD5E1" />
+            <Text style={styles.emptyTitle}>Tidak ada laboratorium</Text>
+            <Text style={styles.emptySub}>
+              {query || statusFilter !== 'all'
+                ? 'Tidak ada laboratorium yang cocok dengan pencarian atau filter.'
+                : 'Belum ada laboratorium. Tambahkan laboratorium pertama Anda.'}
             </Text>
           </View>
-        ) : (
-          <View style={{ gap: 12 }}>
-            {filteredLabs.map((lab) => {
-              const course = courseMap.get(lab.courseId);
-              const praktikanCount = labMembers.filter(
-                (m) => m.labId === lab.id && m.role === 'praktikan' && m.isActive !== false
-              ).length;
-              const asprakCount = labMembers.filter(
-                (m) => m.labId === lab.id && m.role === 'asprak' && m.isActive !== false
-              ).length;
+        }
+        renderItem={({ item: lab }) => {
+          const isActive = lab.isActive !== false;
+          const courseName = lab.courseId ? courseMap.get(lab.courseId)?.name : undefined;
+          return (
+            <TouchableOpacity
+              style={styles.labCard}
+              onPress={() => router.push(`/(aslab)/lab/${encodeURIComponent(lab.id)}` as Href)}
+              activeOpacity={0.8}
+            >
+              <View style={styles.labIcon}>
+                <Ionicons name="flask-outline" size={22} color={COLOR_MAROON} />
+              </View>
 
-              return (
-                <View key={lab.id} style={styles.labCard}>
-                  <View style={styles.labTop}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.labCourseTag}>
-                        {course ? `${course.code} · ${course.name}` : 'Tanpa Mata Kuliah'}
-                      </Text>
-                      <Text style={styles.labName}>{lab.name}</Text>
-                      <Text style={styles.labBuilding}>
-                        {lab.location.name}
-                        {lab.location.address && lab.location.address !== lab.location.name
-                          ? ` · ${lab.location.address}`
-                          : ''}
-                      </Text>
-                    </View>
-                    <View style={styles.iconActions}>
-                      <TouchableOpacity
-                        style={styles.actionChip}
-                        onPress={() => {
-                          setEditingLab(lab);
-                          setLabModalOpen(true);
-                        }}
-                      >
-                        <Feather name="sliders" size={14} color={LaboraColors.primary} />
-                        <Text style={styles.actionChipText}>Atur</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.deleteIconBtn}
-                        onPress={() => handleConfirmDeleteLab(lab)}
-                      >
-                        <Feather name="trash-2" size={14} color={LaboraColors.danger} />
-                      </TouchableOpacity>
-                    </View>
+              <View style={styles.labInfo}>
+                <Text style={styles.labName} numberOfLines={1}>
+                  {lab.name}
+                </Text>
+                <Text style={styles.labCourse} numberOfLines={1}>
+                  {courseName ?? 'Tanpa Mata Kuliah'}
+                </Text>
+                <View style={styles.metaRow}>
+                  <Ionicons name="location-outline" size={14} color={COLOR_TEXT_MUTED} />
+                  <Text style={styles.metaText} numberOfLines={1}>
+                    {formatLabLocation(lab)}
+                  </Text>
+                </View>
+                <View style={styles.bottomRow}>
+                  <View style={styles.metaRow}>
+                    <Ionicons name="person-outline" size={14} color={COLOR_TEXT_DARK} />
+                    <Text style={styles.memberText}>{memberCountByLab.get(lab.id) ?? 0} Anggota</Text>
                   </View>
-
-                  {/* Geo & Config Badges */}
-                  <View style={styles.configGrid}>
-                    <View style={styles.configCell}>
-                      <Text style={styles.configLabel}>Geofence</Text>
-                      <Text style={styles.configValue}>{lab.radiusMeters} m</Text>
-                    </View>
-                    <View style={styles.configCell}>
-                      <Text style={styles.configLabel}>Toleransi</Text>
-                      <Text style={styles.configValue}>
-                        {lab.attendanceConfig.gracePeriodMinutes} mnt
-                      </Text>
-                    </View>
-                    <View style={styles.configCell}>
-                      <Text style={styles.configLabel}>Denda Telat</Text>
-                      <Text style={[styles.configValue, { color: LaboraColors.primary }]}>
-                        {formatRupiah(lab.attendanceConfig.lateFineAmount)}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.labFooter}>
-                    <Text style={styles.coordText}>
-                      GPS: {lab.location.latitude.toFixed(5)}, {lab.location.longitude.toFixed(5)}
-                    </Text>
-                    <Text style={styles.memberCountText}>
-                      {praktikanCount} praktikan · {asprakCount} asprak
+                  <View style={[styles.statusPill, !isActive && styles.statusPillInactive]}>
+                    <Text style={[styles.statusPillText, !isActive && styles.statusPillTextInactive]}>
+                      {isActive ? 'Aktif' : 'Tidak Aktif'}
                     </Text>
                   </View>
                 </View>
-              );
-            })}
-          </View>
-        )}
-      </ScrollView>
+              </View>
 
-      <AslabCourseFormModal
-        visible={courseModalOpen}
-        initialData={editingCourse}
-        onClose={() => setCourseModalOpen(false)}
-        onSubmit={handleSubmitCourse}
+              <Ionicons name="chevron-forward" size={18} color={COLOR_TEXT_DARK} style={styles.chevron} />
+            </TouchableOpacity>
+          );
+        }}
       />
 
+      {/* ================= TOMBOL TAMBAH LABORATORIUM ================= */}
+      <View style={[styles.footer, { paddingBottom: s(12) }]}>
+        <TouchableOpacity style={styles.addBtn} onPress={() => setFormOpen(true)} activeOpacity={0.85}>
+          <Ionicons name="add" size={22} color="#FFFFFF" />
+          <Text style={styles.addBtnText}>Tambah Laboratorium</Text>
+        </TouchableOpacity>
+      </View>
+
       <AslabLabFormModal
-        visible={labModalOpen}
-        initialData={editingLab}
+        visible={formOpen}
+        initialData={null}
         courses={courses}
-        onClose={() => setLabModalOpen(false)}
-        onSubmit={handleSubmitLab}
+        onClose={() => setFormOpen(false)}
+        onSubmit={handleCreateLab}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
+  screen: {
     flex: 1,
-    backgroundColor: LaboraColors.background,
+    backgroundColor: COLOR_BG,
   },
-  scroll: {
+  topSection: {
+    paddingHorizontal: s(16),
+    paddingTop: s(14),
+    gap: s(12),
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(8),
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: COLOR_BORDER,
+    borderRadius: s(14),
+    paddingHorizontal: s(12),
+    paddingVertical: s(4),
+  },
+  searchInput: {
     flex: 1,
-  },
-  scrollContent: {
-    padding: 16,
-    gap: 14,
-    paddingBottom: 32,
-  },
-  sectionCard: {
-    backgroundColor: LaboraColors.surface,
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    gap: 12,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
-  },
-  sectionSub: {
-    fontSize: 12,
-    color: LaboraColors.textSecondary,
-    marginTop: 1,
-  },
-  secondaryAddBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: LaboraColors.primarySoft,
-    borderWidth: 1,
-    borderColor: LaboraColors.primaryBorder,
-  },
-  secondaryAddText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: LaboraColors.primary,
-  },
-  courseScroll: {
-    gap: 10,
-  },
-  courseCard: {
-    width: 196,
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: LaboraColors.background,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    gap: 5,
-  },
-  courseCardTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  codeBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-    backgroundColor: LaboraColors.primarySoft,
-  },
-  codeBadgeText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: LaboraColors.primary,
-  },
-  courseName: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
-  },
-  courseMeta: {
-    fontSize: 11.5,
-    color: LaboraColors.textSecondary,
-  },
-  iconActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  miniIconBtn: {
-    padding: 4,
-  },
-  labSectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  mapBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: LaboraColors.surface,
-    borderWidth: 1,
-    borderColor: LaboraColors.primaryBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryAddBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: LaboraColors.primary,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 12,
-  },
-  primaryAddText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#FFFFFF',
+    fontSize: s(13),
+    color: COLOR_TEXT_DARK,
+    paddingVertical: s(8),
   },
   filterRow: {
-    gap: 8,
+    flexDirection: 'row',
+    gap: s(8),
   },
   filterPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: LaboraColors.surface,
+    paddingVertical: s(8),
+    paddingHorizontal: s(18),
+    borderRadius: s(20),
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
+    borderColor: COLOR_BORDER,
   },
   filterPillActive: {
-    backgroundColor: LaboraColors.primary,
-    borderColor: LaboraColors.primary,
+    backgroundColor: COLOR_MAROON,
+    borderColor: COLOR_MAROON,
   },
   filterPillText: {
-    fontSize: 12.5,
+    fontSize: s(12.5),
     fontWeight: '600',
-    color: LaboraColors.textSecondary,
+    color: COLOR_TEXT_DARK,
   },
   filterPillTextActive: {
     color: '#FFFFFF',
     fontWeight: '700',
   },
-  emptyText: {
-    fontSize: 13,
-    color: LaboraColors.textSecondary,
-  },
-  emptyCard: {
-    backgroundColor: LaboraColors.surface,
-    borderRadius: 18,
-    padding: 28,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    alignItems: 'center',
-    gap: 8,
-  },
-  emptyCardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
-  },
-  emptyCardSub: {
-    fontSize: 12.5,
-    color: LaboraColors.textSecondary,
-    textAlign: 'center',
-    lineHeight: 18,
+
+  listContent: {
+    paddingHorizontal: s(16),
+    paddingTop: s(14),
+    paddingBottom: s(16),
+    gap: s(12),
   },
   labCard: {
-    backgroundColor: LaboraColors.surface,
-    borderRadius: 18,
-    padding: 15,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    gap: 12,
-  },
-  labTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-  },
-  labCourseTag: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: LaboraColors.primary,
-  },
-  labName: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
-    marginTop: 2,
-  },
-  labBuilding: {
-    fontSize: 12.5,
-    color: LaboraColors.textSecondary,
-    marginTop: 2,
-  },
-  actionChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 10,
-    backgroundColor: LaboraColors.primarySoft,
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(16),
     borderWidth: 1,
-    borderColor: LaboraColors.primaryBorder,
+    borderColor: COLOR_CARD_BORDER,
+    padding: s(14),
+    gap: s(12),
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
   },
-  actionChipText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: LaboraColors.primary,
-  },
-  deleteIconBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: LaboraColors.dangerSoft,
+  labIcon: {
+    alignSelf: 'flex-start',
+    width: s(42),
+    height: s(42),
+    borderRadius: s(21),
+    backgroundColor: '#FDF2F4',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  configGrid: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  configCell: {
+  labInfo: {
     flex: 1,
-    backgroundColor: LaboraColors.background,
-    borderRadius: 12,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
+    gap: s(3),
   },
-  configLabel: {
-    fontSize: 11,
-    color: LaboraColors.textSecondary,
-    fontWeight: '500',
+  labName: {
+    fontSize: s(15),
+    fontWeight: '800',
+    color: COLOR_TEXT_DARK,
   },
-  configValue: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
-    marginTop: 2,
-    fontVariant: ['tabular-nums'],
+  labCourse: {
+    fontSize: s(12.5),
+    color: COLOR_TEXT_MUTED,
   },
-  labFooter: {
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(5),
+    flexShrink: 1,
+  },
+  metaText: {
+    fontSize: s(12),
+    color: COLOR_TEXT_MUTED,
+    flexShrink: 1,
+  },
+  bottomRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: LaboraColors.cardBorder,
+    marginTop: s(2),
   },
-  coordText: {
-    fontSize: 11.5,
-    color: LaboraColors.textMuted,
-    fontVariant: ['tabular-nums'],
-  },
-  memberCountText: {
-    fontSize: 11.5,
+  memberText: {
+    fontSize: s(12),
     fontWeight: '600',
-    color: LaboraColors.textSecondary,
+    color: COLOR_TEXT_DARK,
+  },
+  statusPill: {
+    paddingHorizontal: s(10),
+    paddingVertical: s(3),
+    borderRadius: s(10),
+    backgroundColor: '#DCFCE7',
+  },
+  statusPillInactive: {
+    backgroundColor: '#F1F5F9',
+  },
+  statusPillText: {
+    fontSize: s(11),
+    fontWeight: '700',
+    color: '#15803D',
+  },
+  statusPillTextInactive: {
+    color: '#475569',
+  },
+  chevron: {
+    marginLeft: s(2),
+  },
+
+  emptyBox: {
+    alignItems: 'center',
+    paddingVertical: s(40),
+    paddingHorizontal: s(24),
+    gap: s(6),
+  },
+  emptyTitle: {
+    fontSize: s(15),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+  },
+  emptySub: {
+    fontSize: s(12.5),
+    color: COLOR_TEXT_MUTED,
+    textAlign: 'center',
+  },
+
+  footer: {
+    paddingHorizontal: s(16),
+    paddingTop: s(6),
+    backgroundColor: COLOR_BG,
+  },
+  addBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: s(8),
+    backgroundColor: COLOR_MAROON,
+    borderRadius: s(16),
+    paddingVertical: s(14),
+    shadowColor: COLOR_MAROON,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    elevation: 5,
+  },
+  addBtnText: {
+    fontSize: s(15),
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

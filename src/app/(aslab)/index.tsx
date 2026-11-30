@@ -24,6 +24,7 @@ import {
   formatClassName,
   formatRupiah,
   formatScheduleTime,
+  getSessionLabHref,
   summarizeFines,
 } from '@/features/aslab/aslab-dashboard-helpers';
 import { useAslabNotifications } from '@/features/aslab/aslab-notifications';
@@ -51,7 +52,8 @@ function toLocalDateStr(ms: number): string {
 
 export default function AslabHomeScreen() {
   const { profile } = useAuth();
-  const { users, attendance, getSessionsWithDetails, getSessionStatusLogs } = useSessionContext();
+  const { users, labs, attendance, getSessionsWithDetails, getSessionStatusLogs } =
+    useSessionContext();
   const { fines } = useAslab();
   const { unreadCount } = useAslabNotifications();
   const now = useNow();
@@ -109,6 +111,11 @@ export default function AslabHomeScreen() {
     // Data tersinkron real-time; refresh hanya memberi umpan balik visual.
     setRefreshing(true);
     setTimeout(() => setRefreshing(false), 600);
+  };
+
+  // Lihat Detail → selalu membuka Detail Laboratorium dari sesi tersebut.
+  const openSessionLab = (sess: SessionWithDetails) => {
+    router.push(getSessionLabHref(sess, labs) as Href);
   };
 
   const onActiveScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -238,10 +245,10 @@ export default function AslabHomeScreen() {
                       </View>
                     </View>
 
-                    {/* Aslab hanya memantau: detail read-only (tanpa buka/tutup sesi) */}
+                    {/* Aslab hanya memantau: buka Detail Laboratorium sesi ini */}
                     <TouchableOpacity
                       style={styles.detailBtn}
-                      onPress={() => setDetailSession(sess)}
+                      onPress={() => openSessionLab(sess)}
                       activeOpacity={0.85}
                     >
                       <Text style={styles.detailBtnText}>Lihat Detail</Text>
