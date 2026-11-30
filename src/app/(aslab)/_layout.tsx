@@ -49,19 +49,27 @@ export default function AslabLayout() {
   return (
     <AslabProvider>
       <AslabNotificationsProvider>
+        {/*
+          Navbar kustom (AslabTabBar) hanya merender 5 tab di TAB_ITEMS, jadi rute lain
+          (notifikasi, keuangan, labs, lab/[id]) otomatis tidak tampil di navbar.
+          Jangan pakai `href: null`: di Expo Router SDK 58 opsi itu menjadi `hidden: true`
+          dan navigasi ke rute tersebut dialihkan (halaman tidak terbuka).
+          backBehavior="history" agar tombol kembali pulang ke halaman asal.
+        */}
         <Tabs
+          backBehavior="history"
           screenOptions={{ headerShown: false }}
           tabBar={(props) => <AslabTabBar {...props} />}
         >
           <Tabs.Screen name="index" options={{ title: 'Beranda' }} />
-          <Tabs.Screen name="jadwal" options={{ title: 'Jadwal' }} />
+          <Tabs.Screen name="labs" options={{ title: 'Lab' }} />
           <Tabs.Screen name="members" options={{ title: 'Anggota' }} />
           <Tabs.Screen name="bulk" options={{ title: 'Import' }} />
           <Tabs.Screen name="profil" options={{ title: 'Profil' }} />
-          <Tabs.Screen name="notifikasi" options={{ title: 'Notifikasi', href: null }} />
-          <Tabs.Screen name="keuangan" options={{ title: 'Keuangan', href: null }} />
-          {/* Halaman kelola Lab & MK tidak lagi di navbar (diganti Jadwal), rute tetap ada. */}
-          <Tabs.Screen name="labs" options={{ title: 'Lab', href: null }} />
+          <Tabs.Screen name="notifikasi" options={{ title: 'Notifikasi' }} />
+          <Tabs.Screen name="keuangan" options={{ title: 'Keuangan' }} />
+          <Tabs.Screen name="jadwal" options={{ title: 'Jadwal' }} />
+          <Tabs.Screen name="lab/[id]" options={{ title: 'Detail Laboratorium' }} />
         </Tabs>
       </AslabNotificationsProvider>
     </AslabProvider>

@@ -11,14 +11,14 @@ type IconName = keyof typeof Ionicons.glyphMap;
 
 const TAB_ITEMS: { name: string; label: string; icon: IconName; iconActive: IconName }[] = [
   { name: 'index', label: 'Beranda', icon: 'home-outline', iconActive: 'home' },
-  { name: 'jadwal', label: 'Jadwal', icon: 'calendar-outline', iconActive: 'calendar' },
+  { name: 'labs', label: 'Lab', icon: 'flask-outline', iconActive: 'flask' },
   { name: 'members', label: 'Anggota', icon: 'people-outline', iconActive: 'people' },
   { name: 'bulk', label: 'Import', icon: 'cloud-upload-outline', iconActive: 'cloud-upload' },
   { name: 'profil', label: 'Profil', icon: 'person-outline', iconActive: 'person' },
 ];
 
 /** Rute (aslab) yang merupakan sub-halaman: navbar disembunyikan, sama seperti sub-halaman asprak. */
-const HIDDEN_ON_ROUTES = new Set(['notifikasi', 'keuangan']);
+const HIDDEN_ON_ROUTES = new Set(['notifikasi', 'keuangan', 'lab/[id]', 'jadwal']);
 
 /**
  * Navbar Aslab — gaya identik dengan navbar Asisten Praktikum

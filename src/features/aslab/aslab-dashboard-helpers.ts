@@ -1,4 +1,57 @@
-import type { Attendance, FineDoc } from '@/types';
+import { LAB_ROOM_LOCATIONS } from '@/constants/lab-location';
+import type { Attendance, FineDoc, Lab, Schedule, Session } from '@/types';
+import { findLabForRoom } from '@/utils/attendance-location';
+
+const normalize = (value?: string) => (value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/**
+ * Lab dari nama ruang lewat peta alias LAB_ROOM_LOCATIONS
+ * (mis. "Lab Komputer 1" → "Laboratorium Basis Data (D.203)" → lab berkode D.203).
+ */
+function findLabByRoomAlias(labs: Lab[], room?: string): Lab | undefined {
+  const trimmed = room?.trim();
+  if (!trimmed) return undefined;
+  const aliasKey =
+    LAB_ROOM_LOCATIONS[trimmed] !== undefined
+      ? trimmed
+      : Object.keys(LAB_ROOM_LOCATIONS).find((key) => normalize(trimmed).includes(normalize(key)));
+  if (!aliasKey) return undefined;
+
+  const alias = LAB_ROOM_LOCATIONS[aliasKey];
+  const code = alias.name.match(/\(([^)]+)\)/)?.[1];
+  if (code) {
+    const byCode = labs.find((lab) => lab.code && normalize(lab.code) === normalize(code));
+    if (byCode) return byCode;
+  }
+  return findLabForRoom(labs, alias.name.replace(/\s*\([^)]*\)\s*$/, ''));
+}
+
+/**
+ * Mencari ID lab dari sebuah sesi:
+ * 1. `labId` sesi, 2. nama ruang = nama/kode lab, 3. alias ruang → kode lab.
+ */
+export function resolveSessionLabId(
+  session: Pick<Session, 'labId'> & { schedule?: Pick<Schedule, 'room'> },
+  labs: Lab[]
+): string | undefined {
+  if (session.labId && labs.some((lab) => lab.id === session.labId)) return session.labId;
+  const room = session.schedule?.room;
+  return findLabForRoom(labs, room)?.id ?? findLabByRoomAlias(labs, room)?.id;
+}
+
+/** ID placeholder rute detail lab saat lab sesi tidak ditemukan (ruang dikirim via ?room=). */
+export const UNKNOWN_LAB_ID = 'tidak-terdaftar';
+
+/** Href Detail Laboratorium untuk sebuah sesi (selalu membuka halaman detail lab). */
+export function getSessionLabHref(
+  session: Pick<Session, 'labId'> & { schedule?: Pick<Schedule, 'room'> },
+  labs: Lab[]
+): string {
+  const labId = resolveSessionLabId(session, labs);
+  if (labId) return `/(aslab)/lab/${encodeURIComponent(labId)}`;
+  const room = session.schedule?.room ?? '';
+  return `/(aslab)/lab/${UNKNOWN_LAB_ID}?room=${encodeURIComponent(room)}`;
+}
 
 export function formatRupiah(amount: number): string {
   return `Rp${amount.toLocaleString('id-ID')}`;
