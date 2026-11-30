@@ -303,7 +303,34 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     });
 
     const unsubLabs = subscribeToCollection<Lab>(COLLECTIONS.LABS, (items) => {
-      setLabs(items);
+      // Pastikan koordinat lab selalu disinkronkan jika di cloud Firestore masih menyimpan koordinat lama atau field name belum lengkap
+      const sanitized = items.map((item) => {
+        const itemName = (item?.name || '').toLowerCase().trim();
+        const match = initialLabs.find(
+          (l) => l.id === item?.id || (Boolean(l?.name && itemName) && l.name.toLowerCase().trim() === itemName)
+        );
+        if (match) {
+          const itemLat = typeof item?.latitude === 'number' ? item.latitude : match.latitude;
+          const isFar = Math.abs(itemLat - match.latitude) > 0.5;
+          return {
+            ...item,
+            name: item?.name || match.name,
+            code: item?.code || match.code,
+            building: item?.building || match.building,
+            latitude: isFar ? match.latitude : itemLat,
+            longitude: isFar ? match.longitude : (typeof item?.longitude === 'number' ? item.longitude : match.longitude),
+            radius: match.radius || item?.radius || 30,
+          };
+        }
+        return {
+          ...item,
+          name: item?.name || 'Laboratorium',
+          latitude: typeof item?.latitude === 'number' ? item.latitude : -7.048253449091173,
+          longitude: typeof item?.longitude === 'number' ? item.longitude : 110.4408429769738,
+          radius: item?.radius || 30,
+        };
+      });
+      setLabs(sanitized);
       markRealtimeSync();
     });
 
@@ -1365,10 +1392,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   // SRS-10 & SRS-11: Aktivitas Laboratorium Real-time (Sesi Berlangsung & Berikutnya)
   const getLabActivity = useCallback(
     (labNameOrId: string) => {
+      if (!labNameOrId) return { ongoing: null, next: null };
+      const searchKey = labNameOrId.toLowerCase().trim();
       const targetLab = labs.find(
-        (l) => l.id === labNameOrId || l.name.toLowerCase() === labNameOrId.toLowerCase()
+        (l) => l.id === labNameOrId || (Boolean(l?.name) && l.name.toLowerCase().trim() === searchKey)
       );
-      const targetName = targetLab ? targetLab.name.toLowerCase().trim() : labNameOrId.toLowerCase().trim();
+      const targetName = targetLab?.name ? targetLab.name.toLowerCase().trim() : searchKey;
 
       const labSchedules = schedules.filter(
         (s) => s.room && s.room.toLowerCase().trim() === targetName

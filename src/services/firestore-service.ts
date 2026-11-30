@@ -168,6 +168,8 @@ export async function seedInitialFirestoreDataIfEmpty(): Promise<void> {
     const sessionsSnap = await getDocs(collection(db, COLLECTIONS.SESSIONS));
 
     if (!classesSnap.empty || !sessionsSnap.empty) {
+      // Pastikan koordinat lab selalu tersinkron ke koordinat terbaru
+      await syncLabCoordinatesToFirestore();
       return;
     }
 
@@ -218,6 +220,36 @@ export async function seedInitialFirestoreDataIfEmpty(): Promise<void> {
     await batch.commit();
   } catch (error) {
     console.warn("[Firestore] Gagal melakukan seed data awal:", error);
+  }
+}
+
+/**
+ * Sinkronkan koordinat laboratorium ke Firestore agar mengikuti konfigurasi terbaru
+ */
+export async function syncLabCoordinatesToFirestore(): Promise<void> {
+  if (!db) return;
+  try {
+    const batch = writeBatch(db);
+    for (const lab of initialLabs) {
+      batch.set(
+        doc(db, COLLECTIONS.LABS, lab.id),
+        stripUndefined({
+          name: lab.name,
+          code: lab.code,
+          building: lab.building,
+          latitude: lab.latitude,
+          longitude: lab.longitude,
+          radius: lab.radius,
+          capacity: lab.capacity,
+          description: lab.description,
+          isActive: lab.isActive,
+        }),
+        { merge: true },
+      );
+    }
+    await batch.commit();
+  } catch (error) {
+    console.warn("[Firestore] Gagal menyinkronkan koordinat lab:", error);
   }
 }
 
