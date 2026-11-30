@@ -80,7 +80,7 @@ export function getEffectiveSessionStatus(
  * dari koleksi `attendances`, `fines`, `leave_requests`, `labMembers`, dan `users`.
  */
 export function buildSessionAttendanceRoster(params: {
-  session: Pick<Session, "id" | "labId" | "openedAt" | "closedAt"> & { status: string };
+  session: Pick<Session, "id" | "labId" | "startAt" | "createdAt" | "openedAt" | "closedAt"> & { status: string };
   attendanceDocs: AttendanceDoc[];
   legacyRecords?: AttendanceRecord[];
   fines: FineDoc[];
@@ -100,6 +100,8 @@ export function buildSessionAttendanceRoster(params: {
   const hasMembershipSnapshot = params.labMembers !== undefined;
 
   const effectiveStatus = getEffectiveSessionStatus(session);
+  const rosterReferenceAt = session.startAt ?? session.openedAt ?? session.createdAt;
+  const rosterReferenceMs = rosterReferenceAt ? Date.parse(rosterReferenceAt) : Number.NaN;
   const sessionAttDocs = attendanceDocs.filter((a) => a.sessionId === session.id);
   const sessionFines = fines.filter((f) => f.sessionId === session.id);
   const sessionLeaves = leaveRequests.filter((l) => l.sessionId === session.id);
@@ -108,7 +110,17 @@ export function buildSessionAttendanceRoster(params: {
   const enrolledLabMemberIds = session.labId
     ? new Set(
         labMembers
-          .filter((m) => m.labId === session.labId && m.role === "praktikan")
+          .filter((m) => {
+            if (m.labId !== session.labId || m.role !== "praktikan") return false;
+            if (!Number.isFinite(rosterReferenceMs)) return m.isActive !== false;
+
+            const assignedAtMs = m.assignedAt ? Date.parse(m.assignedAt) : Number.NaN;
+            const removedAtMs = m.removedAt ? Date.parse(m.removedAt) : Number.NaN;
+            if (Number.isFinite(assignedAtMs) && assignedAtMs > rosterReferenceMs) return false;
+            if (Number.isFinite(removedAtMs) && removedAtMs < rosterReferenceMs) return false;
+            if (m.isActive === false && !Number.isFinite(removedAtMs)) return false;
+            return true;
+          })
           .map((m) => m.userId)
       )
     : new Set<string>();

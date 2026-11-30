@@ -753,6 +753,31 @@ assert(
   rosterWithoutMembers.length === 0,
   'Empty lab membership does not expose every practitioner in the roster'
 );
+const rosterWithHistoricalMembership = buildSessionAttendanceRoster({
+  session: {
+    id: 'sess-history',
+    labId: 'lab-01',
+    startAt: '2026-11-25T08:00:00Z',
+    status: 'CLOSED',
+  },
+  attendanceDocs: [],
+  fines: [],
+  users: mockUsersRoster,
+  leaveRequests: [],
+  labMembers: [
+    { id: 'lab-01_m1', labId: 'lab-01', userId: 'm1', role: 'praktikan', assignedAt: '2026-11-25T07:00:00Z', isActive: false, removedAt: '2026-11-25T09:00:00Z' },
+    { id: 'lab-01_m2', labId: 'lab-01', userId: 'm2', role: 'praktikan', assignedAt: '2026-11-25T09:00:00Z', isActive: true },
+    { id: 'lab-01_m3', labId: 'lab-01', userId: 'm3', role: 'praktikan', assignedAt: '2026-11-25T07:00:00Z', isActive: false, removedAt: '2026-11-25T07:30:00Z' },
+    { id: 'lab-01_m4', labId: 'lab-01', userId: 'm4', role: 'praktikan', assignedAt: '2026-11-25T07:00:00Z', isActive: true },
+  ],
+});
+assert(
+  rosterWithHistoricalMembership.length === 2 &&
+    rosterWithHistoricalMembership.some((row) => row.studentId === 'm1') &&
+    rosterWithHistoricalMembership.some((row) => row.studentId === 'm4') &&
+    !rosterWithHistoricalMembership.some((row) => row.studentId === 'm2' || row.studentId === 'm3'),
+  'Historical session roster keeps members at session time after transfer and excludes later/earlier memberships'
+);
 
 // 10.4 Approval & rejection guards untuk fine unpaid, pending, paid, waived + offline/unauthorized/processed
 const pendingReq = { status: 'PENDING' };
