@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { getFirestore } from 'firebase-admin/firestore';
+import { enqueuePush } from '../notifications/push-queue.js';
 import {
   calculateLateness,
   distanceInMeters,
@@ -140,6 +141,10 @@ export async function handleCheckIn(req: Request, res: Response) {
       transaction.create(legacyAttendanceRef, legacyAttendance);
       if (fine) {
         transaction.create(fineRef, fine);
+        enqueuePush(db, transaction, `fine_${attendanceId}`, {
+          userId: studentId, title: 'Tagihan Denda Keterlambatan',
+          body: 'Ada tagihan baru di Labora.', data: { type: 'fine_created', fineId: attendanceId },
+        });
         transaction.create(db.collection('notifications').doc(`fine_${attendanceId}`), {
           id: `fine_${attendanceId}`,
           userId: studentId,

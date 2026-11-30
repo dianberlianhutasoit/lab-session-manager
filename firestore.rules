@@ -964,7 +964,16 @@ service cloud.firestore {
     }
 
     // ===============================================================
-    // Default Deny Catch-All
+    match /push_devices/{userId} {
+      allow get, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId) &&
+        request.resource.data.keys().hasOnly(['token']) &&
+        request.resource.data.token is string &&
+        request.resource.data.token.size() <= 255 &&
+        request.resource.data.token.matches('^(Expo|Exponent)PushToken\\[[A-Za-z0-9_-]+\\]$');
+    }
+
+    // Default Deny Catch-All (includes server-only push_jobs)
     // ===============================================================
     match /{document=**} {
       allow read, write: if false;

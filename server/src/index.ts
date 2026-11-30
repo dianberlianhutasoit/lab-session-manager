@@ -2,9 +2,12 @@ import 'dotenv/config';
 import cors from 'cors';
 import express from 'express';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
 
 import { paymentRouter } from './payments/payment-routes.js';
 import { attendanceRouter } from './attendance/attendance-routes.js';
+import { pushRouter } from './notifications/push-routes.js';
+import { startPushWorker } from './notifications/push-queue.js';
 
 if (getApps().length === 0) {
   const projectId = process.env.FIREBASE_PROJECT_ID;
@@ -32,7 +35,9 @@ app.get('/health', (_req, res) => {
 
 app.use('/api/payment', paymentRouter);
 app.use('/api/attendance', attendanceRouter);
+app.use('/api/push', pushRouter);
 
+if (process.env.PUSH_NOTIFICATIONS_ENABLED === 'true') startPushWorker(getFirestore());
 
 const port = Number(process.env.PORT || 4000);
 export const server = app.listen(port, () => {

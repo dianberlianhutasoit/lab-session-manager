@@ -273,6 +273,14 @@ async function main() {
   await expectAccess('approval izin atomik mengubah izin, presensi, denda, dan salinan lama', 200, () => request(`${FIRESTORE}:commit`, authorized(asprakA, 'POST', leaveApprovalCommit)));
   await expectAccess('presensi canonical tidak dapat dihapus oleh asprak', 403, () => request(documentUrl('attendances', fineA), authorized(asprakA, 'DELETE')));
 
+  const deviceA = documentUrl('push_devices', praktikanA.uid);
+  const pushToken = { fields: toFields({ token: 'ExpoPushToken[test_token]' }) };
+  createdDocuments.push(['push_devices', praktikanA.uid]);
+  await expectAccess('praktikan dapat mendaftarkan token sendiri', 200, () => request(deviceA, authorized(praktikanA, 'PATCH', pushToken)));
+  await expectAccess('token perangkat tidak bocor ke asprak', 403, () => request(deviceA, authorized(asprakA)));
+  await expectAccess('praktikan tidak dapat menulis token akun lain', 403, () => request(deviceA, authorized(praktikanB, 'PATCH', pushToken)));
+  await expectAccess('praktikan tidak dapat menyisipkan pekerjaan push', 403, () => request(documentUrl('push_jobs', fineA), authorized(praktikanA, 'PATCH', { fields: toFields({ userId: praktikanA.uid }) })));
+
   await expectAccess('aslab dapat membaca denda laboratorium miliknya', 200, () => request(documentUrl('fines', fineA), authorized(aslabA)));
   await expectAccess('aslab tidak dapat membaca denda laboratorium lain', 403, () => request(documentUrl('fines', fineB), authorized(aslabA)));
   await expectAccess('aslab dapat membaca riwayat pembayaran lab miliknya', 200, () => request(documentUrl('payments', paymentA), authorized(aslabA)));

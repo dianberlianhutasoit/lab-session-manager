@@ -20,21 +20,6 @@ Notifications.setNotificationHandler({
   }),
 });
 
-export interface PushNotificationPayload {
-  to: string | string[];
-  title: string;
-  body: string;
-  data?: Record<string, unknown>;
-  sound?: "default" | null;
-  priority?: "default" | "normal" | "high";
-}
-
-export interface PushNotificationResult {
-  success: boolean;
-  response?: unknown;
-  error?: string;
-}
-
 /**
  * Mengecek apakah izin notifikasi saat ini telah diberikan (granted) oleh pengguna.
  */
@@ -120,102 +105,6 @@ export async function registerForPushNotificationsAsync(): Promise<
 }
 
 /**
- * Mengirim push notification ke satu atau beberapa perangkat melalui Expo Push Service.
- * Endpoint resmi: https://exp.host/--/api/v2/push/send
- * 
- * Catatan: Mengirim setiap token secara terpisah (atau chunked per target) menggunakan
- * Promise.allSettled untuk mencegah error PUSH_TOO_MANY_EXPERIENCE_IDS jika terdapat
- * token dari project/akun Expo yang berbeda di database.
- */
-export async function sendPushNotification(
-  payload: PushNotificationPayload,
-): Promise<PushNotificationResult> {
-  const targetTokens: string[] = Array.isArray(payload.to)
-    ? payload.to.filter((t) => typeof t === "string" && t.trim().length > 0)
-    : payload.to &&
-        typeof payload.to === "string" &&
-        payload.to.trim().length > 0
-      ? [payload.to.trim()]
-      : [];
-
-  if (targetTokens.length === 0) {
-    return {
-      success: false,
-      error: "Tidak ada token push notification tujuan yang valid.",
-    };
-  }
-
-  // Kirim per-token secara paralel agar token dari project berbeda tidak saling menggagalkan (PUSH_TOO_MANY_EXPERIENCE_IDS)
-  const sendPromises = targetTokens.map(async (token) => {
-    const message = {
-      to: token,
-      sound: payload.sound ?? 'default',
-      title: payload.title,
-      body: payload.body,
-      data: payload.data ?? {},
-      priority: payload.priority ?? 'high',
-      channelId: 'default',
-    };
-
-    try {
-      const response = await fetch('https://exp.host/--/api/v2/push/send', {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Accept-encoding': 'gzip, deflate',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(message),
-      });
-
-      if (!response.ok) {
-        const errText = await response.text();
-        console.warn(`[NotificationService] Token ${token} gagal dikirim (${response.status}):`, errText);
-        return { success: false, error: `HTTP ${response.status}: ${errText}`, token };
-      }
-
-      const resData = await response.json();
-      return { success: true, response: resData, token };
-    } catch (netErr) {
-      const msg = netErr instanceof Error ? netErr.message : 'Network error';
-      console.warn(`[NotificationService] Kesalahan jaringan untuk token ${token}:`, msg);
-      return { success: false, error: msg, token };
-    }
-  });
-
-  try {
-    const results = await Promise.allSettled(sendPromises);
-    const fulfilled = results
-      .filter((r): r is PromiseFulfilledResult<{ success: boolean; error?: string; response?: any; token: string }> => r.status === 'fulfilled')
-      .map((r) => r.value);
-
-    const hasSuccess = fulfilled.some((f) => f.success);
-    const failures = fulfilled.filter((f) => !f.success);
-
-    if (failures.length > 0 && !hasSuccess) {
-      return {
-        success: false,
-        error: failures.map((f) => f.error).join('; '),
-      };
-    }
-
-    return {
-      success: true,
-      response: fulfilled.filter((f) => f.success).map((f) => f.response),
-    };
-  } catch (error) {
-    console.error('[NotificationService] Kesalahan saat mengirim notifikasi:', error);
-    return {
-      success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Kesalahan jaringan tidak diketahui",
-    };
-  }
-}
-
-/**
  * Menyiapkan listener notifikasi untuk menangani pesan saat diterima dan saat ditekan (tap).
  * Mengembalikan fungsi cleanup untuk membatalkan subscription saat unmount.
  */
@@ -238,20 +127,12 @@ export function setupNotificationListeners(
       if (onNotificationResponse) {
         onNotificationResponse(response);
       } else {
-        const targetScreen = (
-          response.notification.request.content.data as { url?: string }
-        ).url;
-
-        if (targetScreen && typeof targetScreen === "string") {
-          try {
-            // Navigasi ke rute tujuan menggunakan Expo Router
-            router.push(targetScreen as any);
-          } catch (navError) {
-            console.error(
-              "[NotificationService] Gagal melakukan navigasi ke rute dari notifikasi:",
-              navError,
-            );
-          }
+        const type = response.notification.request.content.data?.type;
+        if (type === "session_opened" || type === "schedule_updated" ||
+          type === "SESSION_OPENED" || type === "SCHEDULE_UPDATED") router.push("/praktikan/jadwal");
+        else if (type === "leave_decision" || type === "LEAVE_DECISION") router.push("/praktikan/izin");
+        else if (type === "fine_created" || type === "payment_success" || type === "payment_failed") {
+          router.push("/praktikan/tagihan");
         }
       }
     });

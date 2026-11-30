@@ -69,6 +69,7 @@ import {
   firestoreUpdateSessionStatus,
   subscribeToCollection,
 } from '@/services/firestore-service';
+import { queuePushEvent } from "@/features/notifications/push-event-api";
 import type {
   Attendance,
   AttendanceDoc,
@@ -96,6 +97,12 @@ import type {
   User,
 } from '@/types';
 import { distanceInMeters, findLabForRoom } from "@/utils/attendance-location";
+
+function queueCommittedPush(type: Parameters<typeof queuePushEvent>[0], sourceId: string) {
+  void queuePushEvent(type, sourceId).catch((error) => {
+    console.warn("[SessionContext] Gagal menjadwalkan push:", error);
+  });
+}
 
 export interface SessionWithDetails extends Session {
   schedule?: Schedule;
@@ -659,6 +666,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         );
       }
 
+      if (isFirebaseConfigured) queueCommittedPush("schedule_updated", sessionId);
 
       return true;
     },
@@ -823,6 +831,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
+        if (isFirebaseConfigured && targetStatus === "OPEN" && existing.status !== "OPEN") {
+          queueCommittedPush("session_opened", newLog.id);
+        }
 
         return true;
       } catch (err) {
@@ -1252,6 +1263,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           });
         }
 
+        if (isFirebaseConfigured) queueCommittedPush("leave_decision", requestId);
 
         return true;
       } catch (err) {

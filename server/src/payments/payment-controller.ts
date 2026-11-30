@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
+import { enqueuePush } from '../notifications/push-queue.js';
 
 import {
   createSnapTransaction,
@@ -323,6 +324,12 @@ export async function handleMidtransNotification(req: Request, res: Response) {
           status: notificationStatus,
           createdAt: now,
         }));
+        enqueuePush(db, transaction, notificationRef!.id, {
+          userId: payment.studentId,
+          title: notificationStatus === 'success' ? 'Pembayaran Denda Berhasil' : 'Pembayaran Denda Gagal',
+          body: 'Lihat status pembayaran di Labora.',
+          data: { type: `payment_${notificationStatus}`, fineId: payment.fineId },
+        });
       }
       return resolvedStatus;
     });
