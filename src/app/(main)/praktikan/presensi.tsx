@@ -408,8 +408,7 @@ export default function ScanPresensiScreen() {
 
           {/* Center Labora Brand Logo & Title */}
           <View style={styles.headerCenterLogo}>
-            <Ionicons name="flask-outline" size={22} color="#FFFFFF" />
-            <Text style={styles.headerBrandTitle}>Labora</Text>
+            <Text style={styles.headerBrandTitle}>Presensi</Text>
           </View>
 
           <View style={styles.headerPlaceholder} />
@@ -424,11 +423,6 @@ export default function ScanPresensiScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Title Scan Presensi */}
-        <View style={styles.pageTitleRow}>
-          <Ionicons name="scan" size={24} color={COLOR_MAROON} />
-          <Text style={styles.pageTitleText}>Scan Presensi</Text>
-        </View>
 
         {/* ================= KARTU INFO PRAKTIKUM ================= */}
         <View style={styles.courseCard}>
@@ -638,22 +632,117 @@ export default function ScanPresensiScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* ================= ADVISORY / WARNING BOX ================= */}
-        <View style={styles.advisoryBox}>
-          <Ionicons
-            name="information-circle-outline"
-            size={22}
-            color="#881337"
-            style={styles.advisoryIcon}
-          />
-          <View style={styles.advisoryContentCol}>
-            <Text style={styles.advisoryTitle}>
-              Scan QR Code adalah alur presensi alternatif
-            </Text>
-            <Text style={styles.advisoryDesc}>
-              Gunakan fitur ini jika presensi melalui halaman jadwal tidak
-              tersedia atau diarahkan oleh dosen/asisten.
-            </Text>
+        {/* ================= 1. KARTU VALIDASI LOKASI & RADAR (SESUAI REFERENSI) ================= */}
+        <View
+          style={[
+            styles.radarCard,
+            !isWithinRadius && isGpsActive && styles.radarCardOutOfRadius,
+            !isGpsActive && styles.radarCardNoGps,
+          ]}
+        >
+          <View style={styles.radarCardTopRow}>
+            {/* Visual Radar Konsentris dengan Pin Lokasi */}
+            <View style={styles.radarGraphicBox}>
+              <View
+                style={[
+                  styles.radarOuterRing,
+                  !isWithinRadius && isGpsActive && styles.radarOuterRingRed,
+                  !isGpsActive && styles.radarOuterRingMuted,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.radarMiddleRing,
+                    !isWithinRadius && isGpsActive && styles.radarMiddleRingRed,
+                    !isGpsActive && styles.radarMiddleRingMuted,
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.radarCenterCircle,
+                      !isWithinRadius && isGpsActive && styles.radarCenterCircleRed,
+                      !isGpsActive && styles.radarCenterCircleMuted,
+                    ]}
+                  >
+                    <Ionicons name="location" size={17} color="#FFFFFF" />
+                  </View>
+                </View>
+              </View>
+            </View>
+
+            {/* Header Keterangan Radius & Status Badge */}
+            <View style={styles.radarContentCol}>
+              <Text style={styles.radarHeaderTitle}>
+                {!isGpsActive
+                  ? "Menunggu sinyal lokasi GPS..."
+                  : isWithinRadius
+                  ? "Anda berada dalam radius"
+                  : "Anda berada di luar radius"}
+              </Text>
+
+              <View
+                style={[
+                  styles.radiusStatusBadge,
+                  !isWithinRadius && isGpsActive && styles.radiusStatusBadgeRed,
+                  !isGpsActive && styles.radiusStatusBadgeMuted,
+                ]}
+              >
+                <Ionicons
+                  name={
+                    !isGpsActive
+                      ? "time-outline"
+                      : isWithinRadius
+                      ? "checkmark"
+                      : "close"
+                  }
+                  size={14}
+                  color={
+                    !isGpsActive
+                      ? "#D97706"
+                      : isWithinRadius
+                      ? "#15803D"
+                      : "#DC2626"
+                  }
+                />
+                <Text
+                  style={[
+                    styles.radiusStatusBadgeText,
+                    !isWithinRadius && isGpsActive && styles.radiusStatusBadgeTextRed,
+                    !isGpsActive && styles.radiusStatusBadgeTextMuted,
+                  ]}
+                >
+                  {!isGpsActive
+                    ? "Cek GPS"
+                    : isWithinRadius
+                    ? "Dalam Radius"
+                    : "Di Luar Radius"}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Garis Pemisah */}
+          <View style={styles.radarCardDivider} />
+
+          {/* 2 Metrik Kolom: Jarak dari Lab vs Radius Diizinkan */}
+          <View style={styles.radarMetricsRow}>
+            <View style={styles.radarMetricCol}>
+              <Text style={styles.radarMetricLabel}>Jarak dari Lab</Text>
+              <Text style={styles.radarMetricValue}>
+                {distance !== null
+                  ? `${Math.round(distance)} meter`
+                  : gpsLoading
+                  ? "Menghitung..."
+                  : "-"}
+              </Text>
+            </View>
+
+            <View style={styles.radarMetricDividerVertical} />
+
+            <View style={styles.radarMetricCol}>
+              <Text style={styles.radarMetricLabel}>Radius Diizinkan</Text>
+              <Text style={styles.radarMetricValue}>≤ {maxRadius} meter</Text>
+            </View>
           </View>
         </View>
 
@@ -1155,35 +1244,145 @@ const styles = StyleSheet.create({
     right: 16,
   },
 
-  /* ================= ADVISORY / WARNING BOX ================= */
-  advisoryBox: {
-    backgroundColor: "#FFF1F2",
+  /* ================= 1. KARTU VALIDASI LOKASI RADAR ================= */
+  radarCard: {
+    backgroundColor: "#F0FDF4",
     borderWidth: 1,
-    borderColor: "#FFE4E6",
-    borderRadius: 14,
-    padding: 12,
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 10,
+    borderColor: "#BBF7D0",
+    borderRadius: 16,
+    padding: 14,
     marginBottom: 16,
+    shadowColor: "#166534",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
   },
-  advisoryIcon: {
-    marginTop: 2,
+  radarCardOutOfRadius: {
+    backgroundColor: "#FEF2F2",
+    borderColor: "#FECDD3",
   },
-  advisoryContentCol: {
+  radarCardNoGps: {
+    backgroundColor: "#FFFBEB",
+    borderColor: "#FDE68A",
+  },
+  radarCardTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  radarGraphicBox: {
+    width: 60,
+    height: 60,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 12,
+  },
+  radarOuterRing: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: "rgba(187, 247, 208, 0.5)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  radarOuterRingRed: {
+    backgroundColor: "rgba(254, 205, 211, 0.5)",
+  },
+  radarOuterRingMuted: {
+    backgroundColor: "rgba(253, 230, 138, 0.5)",
+  },
+  radarMiddleRing: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "#BBF7D0",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  radarMiddleRingRed: {
+    backgroundColor: "#FECDD3",
+  },
+  radarMiddleRingMuted: {
+    backgroundColor: "#FDE68A",
+  },
+  radarCenterCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "#16A34A",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  radarCenterCircleRed: {
+    backgroundColor: "#DC2626",
+  },
+  radarCenterCircleMuted: {
+    backgroundColor: "#D97706",
+  },
+  radarContentCol: {
     flex: 1,
   },
-  advisoryTitle: {
+  radarHeaderTitle: {
     fontSize: 13,
-    fontWeight: "700",
-    color: COLOR_MAROON,
-    marginBottom: 3,
+    color: "#334155",
+    fontWeight: "500",
+    marginBottom: 4,
   },
-  advisoryDesc: {
-    fontSize: 11,
-    color: "#881337",
-    lineHeight: 16,
-    opacity: 0.9,
+  radiusStatusBadge: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#DCFCE7",
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 12,
+    gap: 4,
+  },
+  radiusStatusBadgeRed: {
+    backgroundColor: "#FEE2E2",
+  },
+  radiusStatusBadgeMuted: {
+    backgroundColor: "#FEF3C7",
+  },
+  radiusStatusBadgeText: {
+    fontSize: 12,
+    fontWeight: "800",
+    color: "#15803D",
+  },
+  radiusStatusBadgeTextRed: {
+    color: "#DC2626",
+  },
+  radiusStatusBadgeTextMuted: {
+    color: "#B45309",
+  },
+  radarCardDivider: {
+    height: 1,
+    backgroundColor: "rgba(187, 247, 208, 0.8)",
+    marginVertical: 12,
+  },
+  radarMetricsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-around",
+  },
+  radarMetricCol: {
+    flex: 1,
+    alignItems: "center",
+  },
+  radarMetricLabel: {
+    fontSize: 12,
+    color: "#64748B",
+    marginBottom: 2,
+  },
+  radarMetricValue: {
+    fontSize: 16,
+    fontWeight: "800",
+    color: "#0F172A",
+  },
+  radarMetricDividerVertical: {
+    width: 1,
+    height: 28,
+    backgroundColor: "#CBD5E1",
   },
 
   /* ================= ACTION BUTTONS ================= */
