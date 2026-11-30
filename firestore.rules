@@ -922,5 +922,42 @@ service cloud.firestore {
     match /{document=**} {
       allow read, write: if false;
     }
+
+    // ==========================================
+    // 7. DENDA, PEMBAYARAN & NOTIFIKASI (SPRINT 4)
+    // ==========================================
+    match /fines/{fineId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.studentId == request.auth.uid || isAssistant());
+      // Tagihan hanya boleh diterbitkan dengan status awal unpaid.
+      allow create: if isAssistant() && request.resource.data.status == 'unpaid';
+      // Client hanya dapat membebaskan denda unpaid setelah izin disetujui.
+      allow update: if isAssistant() && resource.data.status == 'unpaid' &&
+        request.resource.data.status == 'waived' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'waivedAt', 'waivedBy', 'updatedAt'
+        ]) &&
+        request.resource.data.studentId == resource.data.studentId &&
+        request.resource.data.sessionId == resource.data.sessionId &&
+        request.resource.data.amount == resource.data.amount;
+      allow delete: if false;
+    }
+
+    match /payments/{paymentId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.studentId == request.auth.uid || isAssistant());
+      // Pembayaran hanya ditulis backend menggunakan Firebase Admin SDK.
+      allow create, update, delete: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      allow create: if isAssistant();
+      allow update: if isAuthenticated() &&
+        resource.data.userId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']) &&
+        request.resource.data.isRead is bool;
+      allow delete: if false;
+    }
   }
 }

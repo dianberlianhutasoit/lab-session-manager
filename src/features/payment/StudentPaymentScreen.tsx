@@ -66,7 +66,6 @@ export default function StudentPaymentScreen({
     try {
       const result = await chargeFinePayment({
         fineId: fine.id,
-        studentId: profile.id,
       });
       await openMidtransSnap(result.redirectUrl);
       await refresh();
