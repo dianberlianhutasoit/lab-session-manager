@@ -60,7 +60,8 @@ service cloud.firestore {
       // Semua pengguna login bisa membaca profil dasar sesama pengguna/asisten
       allow read: if isAuthenticated();
       // Pengguna hanya bisa mendaftarkan profil miliknya sendiri saat awal registrasi
-      allow create: if isAuthenticated() && isOwner(userId);
+      allow create: if isAuthenticated() && isOwner(userId) &&
+        request.resource.data.role == 'praktikan';
       // Pemilik profil dapat memperbarui profil miliknya, TETAPI field 'role' bersifat immutable
       // (mencegah privilege escalation dari praktikan menjadi asisten)
       allow update: if isAuthenticated() && isOwner(userId) &&
@@ -119,7 +120,9 @@ service cloud.firestore {
 
       // Praktikan hanya bisa mencatat kehadiran atas nama dirinya sendiri
       allow create: if isAuthenticated() &&
-        request.resource.data.userId == request.auth.uid;
+        request.resource.data.userId == request.auth.uid &&
+        exists(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)) &&
+        get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.status == 'OPEN';
 
       // Hanya Asisten yang diizinkan mengoreksi atau menghapus data kehadiran
       allow update, delete: if isAssistant();
@@ -189,7 +192,10 @@ service cloud.firestore {
       );
       // Praktikan check-in untuk dirinya sendiri atau Asprak mencatat status EXCUSED/ABSENT
       allow create: if isAuthenticated() && (
-        request.resource.data.studentId == request.auth.uid || isAsprak()
+        (request.resource.data.studentId == request.auth.uid &&
+          exists(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)) &&
+          get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.status == 'OPEN') ||
+        isAsprak()
       );
       allow update, delete: if isAsprak();
     }
@@ -206,12 +212,10 @@ service cloud.firestore {
           request.resource.data.status == 'unpaid')
       );
       // Asprak hanya dapat mengubah denda berstatus 'unpaid' menjadi 'waived'; pemilik tagihan untuk proses bayar
-      allow update: if isAuthenticated() && (
-        (isAsprak() &&
-          (request.resource.data.status != 'waived' || resource.data.status == 'unpaid')) ||
-        (resource.data.studentId == request.auth.uid &&
-          request.resource.data.status in ['pending', 'paid'])
-      );
+      allow update: if isAsprak() &&
+        resource.data.status == 'unpaid' &&
+        request.resource.data.status == 'waived' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
       allow delete: if false; // Denda tidak dihapus permanen, gunakan status 'waived'
     }
   }

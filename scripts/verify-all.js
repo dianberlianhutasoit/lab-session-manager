@@ -637,6 +637,19 @@ assert(
   'Leave approval marks attendance EXCUSED, preserves lateness metadata, and waives unpaid fine'
 );
 
+const approvalWithoutPriorCheckIn = prepareLeaveApprovalEffects({
+  sessionId: 'session-01',
+  studentId: 'user-mhs-3',
+  labId: 'lab-01',
+  reviewedAt: '2026-11-25T09:00:00.000Z',
+});
+assert(
+  approvalWithoutPriorCheckIn.excusedAttendance.status === 'EXCUSED' &&
+    approvalWithoutPriorCheckIn.excusedAttendance.checkedInAt === undefined &&
+    approvalWithoutPriorCheckIn.excusedAttendance.isLate === false,
+  'Approved leave without a check-in does not fabricate a check-in timestamp'
+);
+
 // ----------------------------------------------------
 // 10. Sprint 4 Dev B Stage 4: Asprak Dashboard, Roster & Leave Guards
 // ----------------------------------------------------
@@ -935,7 +948,9 @@ assert(
 // 11.2 Verifikasi hardening firestore.rules untuk session_status_logs & fine waiver guard
 assert(
   rulesContent.includes('match /session_status_logs/') &&
-    rulesContent.includes("request.resource.data.status != 'waived' || resource.data.status == 'unpaid'"),
+    rulesContent.includes("resource.data.status == 'unpaid'") &&
+    rulesContent.includes("request.resource.data.status == 'waived'") &&
+    rulesContent.includes("request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])"),
   'firestore.rules matches session_status_logs and prevents waiving paid/pending fines'
 );
 

@@ -61,7 +61,6 @@ import {
   firestoreDeleteClass,
   firestoreDeleteLab,
   firestoreDeleteSessionAndSchedule,
-  firestoreRecordAttendance,
   firestoreSubmitLeaveRequest,
   firestoreUpdateClass,
   firestoreUpdateLab,
@@ -1151,7 +1150,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         : null;
 
       if (isFirebaseConfigured) {
-        await firestoreRecordAttendance(newRecord);
         if (resolvedConfig) {
           await firestoreCheckInWithFineTransaction({
             sessionId,
@@ -1160,7 +1158,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
             checkedInAt: recordedAt,
             startAtFallback: resolvedStartAt,
             configFallback: resolvedConfig,
+            legacyRecord: newRecord,
           });
+        } else {
+          throw new Error('Konfigurasi Sprint 4 sesi belum tersedia. Presensi tidak dapat disimpan.');
         }
       }
 

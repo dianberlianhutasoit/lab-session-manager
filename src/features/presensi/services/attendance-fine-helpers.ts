@@ -107,7 +107,6 @@ export function prepareLeaveApprovalEffects(
         labId: input.labId.trim() || "lab-default",
         studentId: input.studentId.trim(),
         status: "EXCUSED",
-        checkedInAt: input.reviewedAt,
         isLate: false,
         lateMinutes: 0,
       };

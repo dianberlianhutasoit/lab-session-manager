@@ -2,6 +2,7 @@ import { db } from "@/config/firebase";
 import { COLLECTIONS, stripUndefined } from "@/services/firestore-service";
 import type {
   AttendanceDoc,
+  Attendance,
   FineDoc,
   LeaveStatus,
   SessionConfigSnapshot,
@@ -25,6 +26,8 @@ export interface CheckInWithFineTransactionInput {
   checkedInAt: string;
   startAtFallback?: string;
   configFallback?: SessionConfigSnapshot;
+  /** Legacy projection kept atomic during the transition to the Sprint 4 schema. */
+  legacyRecord?: Attendance;
 }
 
 export interface CheckInWithFineTransactionResult {
@@ -63,6 +66,9 @@ export async function firestoreCheckInWithFineTransaction(
   const sessionRef = doc(db, COLLECTIONS.SESSIONS, input.sessionId);
   const attendanceRef = doc(db, COLLECTIONS.ATTENDANCES, docId);
   const fineRef = doc(db, COLLECTIONS.FINES, fineDocId);
+  const legacyAttendanceRef = input.legacyRecord
+    ? doc(db, COLLECTIONS.ATTENDANCE, input.legacyRecord.id)
+    : null;
 
   return runTransaction(db, async (transaction) => {
     const sessionSnap = await transaction.get(sessionRef);
@@ -79,11 +85,17 @@ export async function firestoreCheckInWithFineTransaction(
       ? (existingAttendanceSnap.data() as AttendanceDoc)
       : null;
 
-    if (existingAttendance && existingAttendance.status === "PRESENT") {
-      throw new Error("Presensi Anda untuk sesi praktikum ini sudah tercatat sebelumnya.");
+    if (existingAttendance) {
+      throw new Error("Presensi atau izin Anda untuk sesi praktikum ini sudah tercatat sebelumnya.");
     }
 
     const existingFineSnap = await transaction.get(fineRef);
+    const existingLegacyAttendanceSnap = legacyAttendanceRef
+      ? await transaction.get(legacyAttendanceRef)
+      : null;
+    if (existingLegacyAttendanceSnap?.exists()) {
+      throw new Error("Presensi Anda untuk sesi praktikum ini sudah tercatat sebelumnya.");
+    }
     const existingFine = existingFineSnap.exists()
       ? ({ id: existingFineSnap.id, ...existingFineSnap.data() } as FineDoc)
       : null;
@@ -107,6 +119,9 @@ export async function firestoreCheckInWithFineTransaction(
     });
 
     transaction.set(attendanceRef, stripUndefined(prepared.attendanceDoc));
+    if (legacyAttendanceRef && input.legacyRecord) {
+      transaction.set(legacyAttendanceRef, stripUndefined(input.legacyRecord));
+    }
 
     if (prepared.fineDoc && !existingFineSnap.exists()) {
       transaction.set(fineRef, stripUndefined(prepared.fineDoc));
@@ -172,13 +187,23 @@ export async function firestoreReviewLeaveAndWaiveFineTransaction(
 
   return runTransaction(db, async (transaction) => {
     const leaveSnap = await transaction.get(leaveRef);
+    if (!leaveSnap.exists()) {
+      throw new Error("Pengajuan izin tidak ditemukan.");
+    }
+    const leaveData = leaveSnap.data();
+    if (
+      leaveData?.status !== "PENDING" ||
+      leaveData?.sessionId !== input.sessionId ||
+      (leaveData?.userId ?? leaveData?.studentId) !== input.studentId
+    ) {
+      throw new Error("Pengajuan izin sudah diproses atau tidak sesuai dengan praktikan dan sesi.");
+    }
     const attendanceSnap =
       input.decision === "APPROVED" ? await transaction.get(attendanceRef) : null;
     const fineSnap =
       input.decision === "APPROVED" ? await transaction.get(fineRef) : null;
 
-    if (leaveSnap.exists()) {
-      transaction.update(
+    transaction.update(
         leaveRef,
         stripUndefined({
           status: input.decision,
@@ -188,7 +213,6 @@ export async function firestoreReviewLeaveAndWaiveFineTransaction(
           reviewerNote: input.metadata.reviewerNote,
         })
       );
-    }
 
     if (input.decision !== "APPROVED") {
       return { excusedAttendance: null, waivedFine: null };
