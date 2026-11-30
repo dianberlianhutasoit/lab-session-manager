@@ -556,6 +556,7 @@ const {
 } = require('../src/features/asprak/services/session-snapshot-helpers.ts');
 const {
   prepareCheckInWithFine,
+  prepareFineCreatedNotification,
   prepareLeaveApprovalEffects,
 } = require('../src/features/presensi/services/attendance-fine-helpers.ts');
 
@@ -621,6 +622,9 @@ const retryWithExistingFine = prepareCheckInWithFine({
   configSnapshot: copiedSnapshot,
   existingFine: checkInLate.fineDoc,
 });
+const fineCreatedNotification = checkInLate.fineDoc
+  ? prepareFineCreatedNotification(checkInLate.fineDoc)
+  : null;
 assert(
   checkInLate.attendanceDoc.isLate &&
     checkInLate.attendanceDoc.lateMinutes === 5 &&
@@ -630,6 +634,13 @@ assert(
     checkInLate.fineDoc.status === 'unpaid' &&
     retryWithExistingFine.fineDoc === null,
   'Late transactional check-in creates deterministic unpaid fine once and stays idempotent'
+);
+assert(
+  fineCreatedNotification?.id === 'fine_session-01_user-mhs-2' &&
+    fineCreatedNotification.userId === 'user-mhs-2' &&
+    fineCreatedNotification.type === 'fine_created' &&
+    fineCreatedNotification.data.amount === 10000,
+  'Late fine creates a deterministic notification for the billed practitioner'
 );
 
 // 9.6 Approval izin mengubah status menjadi EXCUSED, menjaga riwayat keterlambatan, dan me-waive denda unpaid

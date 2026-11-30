@@ -16,6 +16,7 @@ import {
 } from "@/features/presensi/fine-rules";
 import {
   prepareCheckInWithFine,
+  prepareFineCreatedNotification,
   prepareLeaveApprovalEffects,
 } from "./attendance-fine-helpers";
 
@@ -139,6 +140,15 @@ export async function firestoreCheckInWithFineTransaction(
 
     if (prepared.fineDoc && !existingFineSnap.exists()) {
       transaction.set(fineRef, stripUndefined(prepared.fineDoc));
+      const fineNotificationId = `fine_${fineDocId}`;
+      const fineNotificationRef = doc(
+        firestoreDb,
+        COLLECTIONS.NOTIFICATIONS,
+        fineNotificationId
+      );
+      transaction.set(fineNotificationRef, {
+        ...prepareFineCreatedNotification(prepared.fineDoc),
+      });
     }
 
     return {

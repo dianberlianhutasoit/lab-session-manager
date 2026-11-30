@@ -48,6 +48,7 @@ export const COLLECTIONS = {
   COURSES: "courses",
   LAB_MEMBERS: "labMembers",
   FINES: "fines",
+  NOTIFICATIONS: "notifications",
 } as const;
 
 /**

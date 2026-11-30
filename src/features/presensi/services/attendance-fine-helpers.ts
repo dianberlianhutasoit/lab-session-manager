@@ -26,6 +26,24 @@ export interface PreparedCheckInWithFineResult {
   fineDoc: FineDoc | null;
 }
 
+export function prepareFineCreatedNotification(fine: FineDoc) {
+  const id = `fine_${fine.id}`;
+  return {
+    id,
+    userId: fine.studentId,
+    title: "Tagihan Denda Keterlambatan",
+    body: `${fine.reason}. Denda sebesar Rp${fine.amount.toLocaleString("id-ID")} telah diterbitkan.`,
+    type: "fine_created" as const,
+    data: {
+      fineId: fine.id,
+      sessionId: fine.sessionId,
+      amount: fine.amount,
+    },
+    isRead: false,
+    createdAt: fine.createdAt,
+  };
+}
+
 /**
  * Menyusun dokumen presensi Sprint 4 (`attendances/{sessionId}_{studentId}`)
  * sekaligus mengevaluasi keterlambatan dan membuat tagihan denda deterministik (`fines`)
