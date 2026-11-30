@@ -53,6 +53,31 @@ service cloud.firestore {
       );
     }
 
+    function isAsprakAssignedToSession(sessionId) {
+      let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
+      return isAsprak() && exists(sessionPath) && (
+        get(sessionPath).data.get('asprakId', '') == request.auth.uid ||
+        get(sessionPath).data.get('assistantId', '') == request.auth.uid
+      );
+    }
+
+    function isPractitionerInOpenSessionLab(sessionId, studentId) {
+      let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
+      return isOwner(studentId) && isPractitioner() && exists(sessionPath) &&
+        get(sessionPath).data.status == 'OPEN' &&
+        get(sessionPath).data.labId is string &&
+        exists(/databases/$(database)/documents/labMembers/$(get(sessionPath).data.labId + '_' + studentId)) &&
+        get(/databases/$(database)/documents/labMembers/$(get(sessionPath).data.labId + '_' + studentId)).data.labId == get(sessionPath).data.labId &&
+        get(/databases/$(database)/documents/labMembers/$(get(sessionPath).data.labId + '_' + studentId)).data.userId == studentId &&
+        get(/databases/$(database)/documents/labMembers/$(get(sessionPath).data.labId + '_' + studentId)).data.role == 'praktikan';
+    }
+
+    function isAslabOwnerOfLab(labId) {
+      return isAslab() &&
+        exists(/databases/$(database)/documents/labs/$(labId)) &&
+        get(/databases/$(database)/documents/labs/$(labId)).data.aslabId == request.auth.uid;
+    }
+
     // ==========================================
     // 1. KOLEKSI USERS (SRS-02)
     // ==========================================
@@ -76,14 +101,14 @@ service cloud.firestore {
       // Praktikan dan asisten dapat melihat daftar kelas
       allow read: if isAuthenticated();
       // Hanya role Asisten yang berhak membuat, mengedit, atau menghapus kelas
-      allow write: if isAssistant();
+      allow write: if isAslab();
     }
 
     match /schedules/{scheduleId} {
       // Praktikan dan asisten dapat melihat jadwal praktikum
       allow read: if isAuthenticated();
       // Hanya role Asisten yang berhak membuat, mengedit, atau menghapus jadwal
-      allow write: if isAssistant();
+      allow write: if isAslab();
     }
 
     // ==========================================
@@ -93,20 +118,42 @@ service cloud.firestore {
       // Praktikan dan asisten dapat melihat jadwal & status sesi
       allow read: if isAuthenticated();
       // Hanya role Asisten yang berhak membuka/menutup sesi (OPEN/CLOSED) atau mengubah jadwal
-      allow write: if isAssistant();
+      allow create, delete: if isAslab();
+      allow update: if isAslab() || (
+        isAsprakAssignedToSession(sessionId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'openedAt', 'closedAt', 'lastUpdatedBy', 'updatedAt',
+          'configSnapshot', 'labId', 'startAt'
+        ]) &&
+        (
+          (resource.data.status == 'SCHEDULED' && request.resource.data.status == 'OPEN') ||
+          (resource.data.status == 'OPEN' && request.resource.data.status == 'CLOSED')
+        ) &&
+        request.resource.data.get('asprakId', '') == resource.data.get('asprakId', '') &&
+        request.resource.data.get('assistantId', '') == resource.data.get('assistantId', '') &&
+        request.resource.data.lastUpdatedBy == request.auth.uid &&
+        request.resource.data.labId == resource.data.labId &&
+        request.resource.data.startAt == resource.data.startAt &&
+        (request.resource.data.status == 'CLOSED' ||
+          request.resource.data.configSnapshot == get(
+            /databases/$(database)/documents/labs/$(resource.data.labId)
+          ).data.attendanceConfig)
+      );
     }
 
     match /status_logs/{logId} {
       // Praktikan dan asisten dapat membaca riwayat status sesi
       allow read: if isAuthenticated();
       // Hanya role Asisten yang berhak mencatat riwayat perubahan status sesi
-      allow write: if isAssistant();
+      allow create: if isAslab() || isAsprakAssignedToSession(request.resource.data.sessionId);
+      allow update, delete: if isAslab();
     }
 
     match /session_status_logs/{logId} {
       // Koleksi aktual pada COLLECTIONS.STATUS_LOGS
       allow read: if isAuthenticated();
-      allow write: if isAssistant();
+      allow create: if isAslab() || isAsprakAssignedToSession(request.resource.data.sessionId);
+      allow update, delete: if isAslab();
     }
 
     // ==========================================
@@ -115,17 +162,20 @@ service cloud.firestore {
     match /attendance/{attendanceId} {
       // Praktikan bisa melihat riwayat presensi miliknya; Asisten bisa melihat rekap semua presensi
       allow read: if isAuthenticated() && (
-        resource.data.userId == request.auth.uid || isAssistant()
+        resource.data.userId == request.auth.uid ||
+        isAsprakAssignedToSession(resource.data.sessionId) ||
+        isAslab()
       );
 
       // Praktikan hanya bisa mencatat kehadiran atas nama dirinya sendiri
-      allow create: if isAuthenticated() &&
-        request.resource.data.userId == request.auth.uid &&
-        exists(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)) &&
-        get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.status == 'OPEN';
+      allow create: if isPractitionerInOpenSessionLab(
+        request.resource.data.sessionId,
+        request.resource.data.userId
+      ) && attendanceId == 'attendance-' + request.resource.data.sessionId + '-' + request.resource.data.userId;
 
       // Hanya Asisten yang diizinkan mengoreksi atau menghapus data kehadiran
-      allow update, delete: if isAssistant();
+      allow update, delete: if isAslab() ||
+        isAsprakAssignedToSession(resource.data.sessionId);
     }
 
     // ==========================================
@@ -134,7 +184,8 @@ service cloud.firestore {
     match /leave_requests/{requestId} {
       // Praktikan hanya bisa membaca izin miliknya; Asisten bisa membaca seluruh pengajuan izin
       allow read: if isAuthenticated() && (
-        resource.data.userId == request.auth.uid || isAssistant()
+        resource.data.userId == request.auth.uid ||
+        isAsprakAssignedToSession(resource.data.sessionId) || isAslab()
       );
 
       // Praktikan membuat pengajuan izin:
@@ -146,20 +197,28 @@ service cloud.firestore {
 
       // Keputusan Izin (SRS-10):
       // Hanya Asisten yang berhak mengubah status pengajuan izin (APPROVED / REJECTED)
-      allow update: if isAssistant();
+      allow update: if isAsprakAssignedToSession(resource.data.sessionId) &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.sessionId == resource.data.sessionId &&
+        resource.data.status == 'PENDING' &&
+        request.resource.data.status in ['APPROVED', 'REJECTED'];
 
       // Izin hanya bisa dihapus oleh asisten jika diperlukan
-      allow delete: if isAssistant();
+      allow delete: if isAslab();
     }
 
     match /permissions/{permissionId} {
       allow read: if isAuthenticated() && (
-        resource.data.userId == request.auth.uid || isAssistant()
+        resource.data.userId == request.auth.uid ||
+        isAsprakAssignedToSession(resource.data.sessionId) || isAslab()
       );
       allow create: if isAuthenticated() &&
         request.resource.data.userId == request.auth.uid &&
         request.resource.data.status == 'PENDING';
-      allow update, delete: if isAssistant();
+      allow update: if isAsprakAssignedToSession(resource.data.sessionId) &&
+        resource.data.status == 'PENDING' &&
+        request.resource.data.status in ['APPROVED', 'REJECTED'];
+      allow delete: if isAslab();
     }
 
     // ==========================================
@@ -169,7 +228,7 @@ service cloud.firestore {
       // Praktikan dan asisten dapat membaca informasi lokasi laboratorium
       allow read: if isAuthenticated();
       // Hanya role Asisten yang berhak membuat, mengubah, atau menghapus laboratorium
-      allow write: if isAssistant();
+      allow write: if isAslab();
     }
 
     // ==========================================
@@ -177,46 +236,91 @@ service cloud.firestore {
     // ==========================================
     match /courses/{courseId} {
       allow read: if isAuthenticated();
-      allow write: if isAslab() || isAssistant();
+      allow write: if isAslab();
     }
 
     match /labMembers/{memberId} {
       allow read: if isAuthenticated();
-      allow write: if isAslab() || isAssistant();
+      allow write: if isAslab();
     }
 
     match /attendances/{attendanceId} {
       // Praktikan melihat presensi miliknya; Asprak & Aslab melihat seluruh presensi sesi
       allow read: if isAuthenticated() && (
-        resource.data.studentId == request.auth.uid || isAsprak() || isAslab()
+        resource.data.studentId == request.auth.uid ||
+        isAsprakAssignedToSession(resource.data.sessionId) ||
+        isAslabOwnerOfLab(resource.data.labId)
       );
       // Praktikan check-in untuk dirinya sendiri atau Asprak mencatat status EXCUSED/ABSENT
-      allow create: if isAuthenticated() && (
-        (request.resource.data.studentId == request.auth.uid &&
-          exists(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)) &&
-          get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.status == 'OPEN') ||
-        isAsprak()
+      allow create: if (
+        isPractitionerInOpenSessionLab(
+          request.resource.data.sessionId,
+          request.resource.data.studentId
+        ) && request.resource.data.status == 'PRESENT' &&
+        attendanceId == request.resource.data.sessionId + '_' + request.resource.data.studentId &&
+        request.resource.data.id == attendanceId &&
+        request.resource.data.labId == get(
+          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
+        ).data.labId
+      ) || (
+        isAsprakAssignedToSession(request.resource.data.sessionId) &&
+        request.resource.data.status in ['EXCUSED', 'ABSENT'] &&
+        attendanceId == request.resource.data.sessionId + '_' + request.resource.data.studentId &&
+        request.resource.data.id == attendanceId
       );
-      allow update, delete: if isAsprak();
+      allow update: if isAsprakAssignedToSession(resource.data.sessionId) &&
+        resource.data.sessionId == request.resource.data.sessionId &&
+        resource.data.studentId == request.resource.data.studentId &&
+        resource.data.status == 'PRESENT' &&
+        request.resource.data.status == 'EXCUSED' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      allow delete: if isAslab();
     }
 
     match /fines/{fineId} {
       // Praktikan melihat tagihan denda miliknya; Asprak & Aslab memantau tagihan denda
       allow read: if isAuthenticated() && (
-        resource.data.studentId == request.auth.uid || isAsprak() || isAslab()
+        resource.data.studentId == request.auth.uid ||
+        isAsprakAssignedToSession(resource.data.sessionId) ||
+        isAslabOwnerOfLab(resource.data.labId)
       );
-      // Tagihan dibuat oleh Asprak atau saat transaksi check-in terlambat praktikan dengan status awal 'unpaid'
-      allow create: if isAuthenticated() && (
-        isAsprak() ||
-        (request.resource.data.studentId == request.auth.uid &&
-          request.resource.data.status == 'unpaid')
-      );
+      allow create: if isPractitionerInOpenSessionLab(
+          request.resource.data.sessionId,
+          request.resource.data.studentId
+        ) &&
+        fineId == request.resource.data.sessionId + '_' + request.resource.data.studentId &&
+        request.resource.data.id == fineId &&
+        request.resource.data.labId == get(
+          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
+        ).data.labId &&
+        request.resource.data.status == 'unpaid' &&
+        getAfter(/databases/$(database)/documents/attendances/$(fineId)).data.status == 'PRESENT' &&
+        getAfter(/databases/$(database)/documents/attendances/$(fineId)).data.isLate == true &&
+        getAfter(/databases/$(database)/documents/attendances/$(fineId)).data.studentId == request.resource.data.studentId &&
+        getAfter(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.configSnapshot.lateFineAmount == request.resource.data.amount;
       // Asprak hanya dapat mengubah denda berstatus 'unpaid' menjadi 'waived'; pemilik tagihan untuk proses bayar
-      allow update: if isAsprak() &&
+      allow update: if isAsprakAssignedToSession(resource.data.sessionId) &&
         resource.data.status == 'unpaid' &&
         request.resource.data.status == 'waived' &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
       allow delete: if false; // Denda tidak dihapus permanen, gunakan status 'waived'
+    }
+
+    match /payments/{paymentId} {
+      allow read: if isAuthenticated() && (
+        resource.data.studentId == request.auth.uid ||
+        isAslabOwnerOfLab(get(/databases/$(database)/documents/fines/$(resource.data.fineId)).data.labId)
+      );
+      allow create, update, delete: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      allow update: if isAuthenticated() &&
+        resource.data.userId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']) &&
+        request.resource.data.isRead is bool;
+      allow create, delete: if false;
     }
   }
 }

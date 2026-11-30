@@ -69,6 +69,9 @@ export async function firestoreOpenSessionWithSnapshot(
     }
 
     const sessionData = sessionSnap.data() as Partial<SessionDoc> & { labId?: string };
+    if (sessionData.status !== "SCHEDULED") {
+      throw new Error("Sesi hanya dapat dibuka jika statusnya masih terjadwal.");
+    }
     const resolvedLabId = input.labId || sessionData.labId;
 
     let labData: Partial<Lab & LabDoc> | null = null;

@@ -61,16 +61,17 @@ export async function firestoreCheckInWithFineTransaction(
     });
   }
 
+  const firestoreDb = db;
   const docId = buildAttendanceId(input.sessionId, input.studentId);
   const fineDocId = buildFineId(input.sessionId, input.studentId);
-  const sessionRef = doc(db, COLLECTIONS.SESSIONS, input.sessionId);
-  const attendanceRef = doc(db, COLLECTIONS.ATTENDANCES, docId);
-  const fineRef = doc(db, COLLECTIONS.FINES, fineDocId);
+  const sessionRef = doc(firestoreDb, COLLECTIONS.SESSIONS, input.sessionId);
+  const attendanceRef = doc(firestoreDb, COLLECTIONS.ATTENDANCES, docId);
+  const fineRef = doc(firestoreDb, COLLECTIONS.FINES, fineDocId);
   const legacyAttendanceRef = input.legacyRecord
-    ? doc(db, COLLECTIONS.ATTENDANCE, input.legacyRecord.id)
+    ? doc(firestoreDb, COLLECTIONS.ATTENDANCE, input.legacyRecord.id)
     : null;
 
-  return runTransaction(db, async (transaction) => {
+  return runTransaction(firestoreDb, async (transaction) => {
     const sessionSnap = await transaction.get(sessionRef);
     if (!sessionSnap.exists() || sessionSnap.data()?.status !== "OPEN") {
       throw new Error("Sesi ini sudah ditutup. Presensi tidak dapat dilakukan.");
@@ -79,6 +80,21 @@ export async function firestoreCheckInWithFineTransaction(
     const sessionData = sessionSnap.data() as Partial<SessionDoc> & {
       openedAt?: string;
     };
+    const resolvedLabId = sessionData.labId || fallbackLabId;
+    const membershipRef = doc(
+      firestoreDb,
+      COLLECTIONS.LAB_MEMBERS,
+      `${resolvedLabId}_${input.studentId}`
+    );
+    const membershipSnap = await transaction.get(membershipRef);
+    if (
+      !membershipSnap.exists() ||
+      membershipSnap.data()?.role !== "praktikan" ||
+      membershipSnap.data()?.labId !== resolvedLabId ||
+      membershipSnap.data()?.userId !== input.studentId
+    ) {
+      throw new Error("Anda bukan praktikan aktif pada laboratorium sesi ini.");
+    }
 
     const existingAttendanceSnap = await transaction.get(attendanceRef);
     const existingAttendance = existingAttendanceSnap.exists()
@@ -106,8 +122,6 @@ export async function firestoreCheckInWithFineTransaction(
     );
     const resolvedStartAt =
       sessionData.startAt || sessionData.openedAt || fallbackStartAt;
-    const resolvedLabId = sessionData.labId || fallbackLabId;
-
     const prepared = prepareCheckInWithFine({
       sessionId: input.sessionId,
       studentId: input.studentId,
@@ -179,13 +193,19 @@ export async function firestoreReviewLeaveAndWaiveFineTransaction(
     };
   }
 
-  const leaveRef = doc(db, COLLECTIONS.LEAVE_REQUESTS, input.requestId);
+  const firestoreDb = db;
+  const leaveRef = doc(firestoreDb, COLLECTIONS.LEAVE_REQUESTS, input.requestId);
   const docId = buildAttendanceId(input.sessionId, input.studentId);
   const fineDocId = buildFineId(input.sessionId, input.studentId);
-  const attendanceRef = doc(db, COLLECTIONS.ATTENDANCES, docId);
-  const fineRef = doc(db, COLLECTIONS.FINES, fineDocId);
+  const attendanceRef = doc(firestoreDb, COLLECTIONS.ATTENDANCES, docId);
+  const fineRef = doc(firestoreDb, COLLECTIONS.FINES, fineDocId);
+  const legacyAttendanceRef = doc(
+    firestoreDb,
+    COLLECTIONS.ATTENDANCE,
+    `attendance-${input.sessionId}-${input.studentId}`
+  );
 
-  return runTransaction(db, async (transaction) => {
+  return runTransaction(firestoreDb, async (transaction) => {
     const leaveSnap = await transaction.get(leaveRef);
     if (!leaveSnap.exists()) {
       throw new Error("Pengajuan izin tidak ditemukan.");
@@ -202,6 +222,20 @@ export async function firestoreReviewLeaveAndWaiveFineTransaction(
       input.decision === "APPROVED" ? await transaction.get(attendanceRef) : null;
     const fineSnap =
       input.decision === "APPROVED" ? await transaction.get(fineRef) : null;
+    const legacyAttendanceSnap =
+      input.decision === "APPROVED"
+        ? await transaction.get(legacyAttendanceRef)
+        : null;
+
+    if (
+      input.decision === "APPROVED" &&
+      fineSnap?.exists() &&
+      fineSnap.data()?.status === "pending"
+    ) {
+      throw new Error(
+        "Pengajuan izin belum dapat disetujui saat pembayaran masih diproses. Tunggu hasil pembayaran terlebih dahulu."
+      );
+    }
 
     transaction.update(
         leaveRef,
@@ -235,6 +269,9 @@ export async function firestoreReviewLeaveAndWaiveFineTransaction(
     });
 
     transaction.set(attendanceRef, stripUndefined(effects.excusedAttendance));
+    if (legacyAttendanceSnap?.exists()) {
+      transaction.delete(legacyAttendanceRef);
+    }
 
     let waivedFine: FineDoc | null = null;
     if (effects.fineWaiver?.allowed && fineSnap?.exists()) {

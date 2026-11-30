@@ -739,7 +739,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
       const now = new Date().toISOString();
       const effectiveActorId =
-        actorAssistantId && actorAssistantId !== 'ALL'
+        profile && isAsprakRole(profile.role)
+          ? profile.id
+          : actorAssistantId && actorAssistantId !== 'ALL'
           ? actorAssistantId
           : existing.asprakId || existing.assistantId || currentAssistantId;
 
@@ -838,29 +840,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
             await firestoreUpdateSessionStatus(sessionId, targetStatus, metadata, newLog);
           }
         }
-
-        // SRS-15: Push notification broadcast ke seluruh praktikan saat sesi dibuka
-        if (targetStatus === "OPEN") {
-          const schedule = schedules.find((sch) => sch.id === existing.scheduleId);
-          const practitionerTokens = users
-            .filter((u) => u.role === "praktikan" && u.expoPushToken)
-            .map((u) => u.expoPushToken as string);
-
-          if (practitionerTokens.length > 0) {
-            void sendPushNotification({
-              to: practitionerTokens,
-              title: "🟢 Sesi Praktikum Dibuka!",
-              body: `Sesi ${schedule?.title ?? "Praktikum"} (${schedule?.room ?? "Lab"}) telah dibuka. Silakan lakukan presensi sekarang.`,
-              data: { screen: `/praktikan/${sessionId}`, sessionId },
-            }).catch((notifErr) => {
-              console.warn(
-                "[SessionContext] Gagal mengirim push broadcast sesi dibuka:",
-                notifErr,
-              );
-            });
-          }
-        }
-
 
         // SRS-15: Pemicu push notification saat sesi praktikum dibuka
         if (targetStatus === 'OPEN' && existing.status !== 'OPEN') {

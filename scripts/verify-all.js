@@ -14,6 +14,7 @@
 
 const fs = require('fs');
 const path = require('path');
+/* global __dirname */
 
 // Colors for terminal output
 const green = '\x1b[32m';
@@ -332,6 +333,8 @@ const expectedCollections = [
   'labMembers',
   'attendances',
   'fines',
+  'payments',
+  'notifications',
 ];
 
 for (const col of expectedCollections) {
@@ -343,6 +346,16 @@ const hasAssistantCheck = rulesContent.includes('function isAssistant()');
 const hasAsprakCheck = rulesContent.includes('function isAsprak()');
 const hasAslabCheck = rulesContent.includes('function isAslab()');
 assert(hasAssistantCheck && hasAsprakCheck && hasAslabCheck, 'firestore.rules enforces role-based assistant/asprak/aslab authorization check');
+assert(
+  rulesContent.includes("request.resource.data.role == 'praktikan'") &&
+    rulesContent.includes('function isPractitionerInOpenSessionLab'),
+  'firestore.rules restricts self-registration and validates session lab membership'
+);
+assert(
+  rulesContent.includes('isAsprakAssignedToSession(sessionId)') &&
+    rulesContent.includes("allow create, update, delete: if false"),
+  'firestore.rules ties staff access to assigned sessions and denies client payment writes'
+);
 
 // ----------------------------------------------------
 // 8. Sprint 4 Dev B: Lateness Calculation & Deterministic Fine Rules
@@ -728,6 +741,18 @@ assert(
     m4Row?.attendanceStatus === 'ABSENT',
   'Attendance roster renders PRESENT (late + fine), EXCUSED (waived fine), and ABSENT accurately'
 );
+const rosterWithoutMembers = buildSessionAttendanceRoster({
+  session: { id: 'sess-empty', labId: 'lab-empty', status: 'CLOSED' },
+  attendanceDocs: [],
+  fines: [],
+  users: mockUsersRoster,
+  leaveRequests: [],
+  labMembers: [],
+});
+assert(
+  rosterWithoutMembers.length === 0,
+  'Empty lab membership does not expose every practitioner in the roster'
+);
 
 // 10.4 Approval & rejection guards untuk fine unpaid, pending, paid, waived + offline/unauthorized/processed
 const pendingReq = { status: 'PENDING' };
@@ -777,7 +802,8 @@ const unauthorizedEval = evaluateLeaveActionState({
 assert(
   fineUnpaidEval.canAct &&
     fineUnpaidEval.fineNoticeType === 'info' &&
-    finePendingEval.canAct &&
+    !finePendingEval.canAct &&
+    Boolean(finePendingEval.blockReason) &&
     finePendingEval.fineNoticeType === 'warning' &&
     finePaidEval.canAct &&
     finePaidEval.fineNoticeType === 'warning' &&
@@ -785,7 +811,7 @@ assert(
     !processedEval.canAct &&
     !offlineEval.canAct &&
     !unauthorizedEval.canAct,
-  'Leave action evaluator guards processed/offline/unauthorized states and warns for pending/paid fines'
+  'Leave action evaluator blocks decisions during pending payment and guards processed/offline/unauthorized states'
 );
 
 // 10.5 Pastikan approval izin TIDAK mengubah fine pending/paid, dan REJECTED tidak membebaskan fine unpaid

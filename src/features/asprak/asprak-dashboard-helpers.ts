@@ -97,6 +97,7 @@ export function buildSessionAttendanceRoster(params: {
     leaveRequests,
     labMembers = [],
   } = params;
+  const hasMembershipSnapshot = params.labMembers !== undefined;
 
   const effectiveStatus = getEffectiveSessionStatus(session);
   const sessionAttDocs = attendanceDocs.filter((a) => a.sessionId === session.id);
@@ -115,7 +116,11 @@ export function buildSessionAttendanceRoster(params: {
   const practitionerMap = new Map<string, User>();
   for (const user of users) {
     if (user.role !== "praktikan") continue;
-    if (enrolledLabMemberIds.size > 0 && !enrolledLabMemberIds.has(user.id)) {
+    if (
+      session.labId &&
+      hasMembershipSnapshot &&
+      !enrolledLabMemberIds.has(user.id)
+    ) {
       continue;
     }
     practitionerMap.set(user.id, user);
@@ -247,6 +252,16 @@ export function evaluateLeaveActionState(params: {
     return {
       canAct: false,
       blockReason: `Permintaan izin ini sudah diproses (${request.status}).`,
+      fineNoticeType,
+      fineNoticeMessage,
+    };
+  }
+
+  if (relatedFine?.status === "pending") {
+    return {
+      canAct: false,
+      blockReason:
+        "Tunggu hasil pembayaran denda sebelum menyetujui atau menolak pengajuan izin.",
       fineNoticeType,
       fineNoticeMessage,
     };
