@@ -14,7 +14,8 @@
       "googleServicesFile": "./google-services.json",
       "permissions": [
         "ACCESS_FINE_LOCATION",
-        "ACCESS_COARSE_LOCATION"
+        "ACCESS_COARSE_LOCATION",
+        "CAMERA"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
@@ -23,7 +24,12 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.dianberlianhutasoit.labsessionmanager"
+      "package": "com.dianberlianhutasoit.labsessionmanager",
+      "config": {
+        "googleMaps": {
+          "apiKey": "AIzaSyA2tIUim_FpW1ytktRUwDast34TJlD0Swo"
+        }
+      }
     },
     "web": {
       "favicon": "./assets/images/favicon.png"
@@ -38,12 +44,18 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
-          "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "backgroundColor": "#F8F5F2",
+          "image": "./assets/images/logo_labora.png",
+          "imageWidth": 200
         }
       ],
       "@react-native-firebase/auth",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Aplikasi membutuhkan izin kamera untuk memindai QR Code presensi praktikum."
+        }
+      ],
       [
         "expo-location",
         {
@@ -53,7 +65,9 @@
       ],
       [
         "react-native-maps",
-        {}
+        {
+          "androidGoogleMapsApiKey": "AIzaSyA2tIUim_FpW1ytktRUwDast34TJlD0Swo"
+        }
       ],
       [
         "expo-notifications",

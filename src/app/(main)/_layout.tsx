@@ -64,11 +64,10 @@ export default function MainLayout() {
 
   if (
     isStaffRole(profile.role) &&
-    (pathname === '/praktikan' || pathname.startsWith('/praktikan/'))
+    (pathname === '/praktikan' || pathname === '/praktikan/izin')
   ) {
     return <Redirect href={'/' as Href} />;
   }
-
   return <AppTabs />;
 }
 

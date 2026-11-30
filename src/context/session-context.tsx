@@ -61,6 +61,7 @@ import {
   firestoreDeleteClass,
   firestoreDeleteLab,
   firestoreDeleteSessionAndSchedule,
+  firestorePayFine,
   firestoreSubmitLeaveRequest,
   firestoreUpdateClass,
   firestoreUpdateLab,
@@ -152,7 +153,7 @@ interface SessionContextValue {
   ) => Promise<boolean>;
   reviewLeaveRequest: (
     requestId: string,
-    decision: Exclude<LeaveStatus, 'PENDING'>,
+    decision: LeaveStatus,
     reviewerNote?: string,
     actorAssistantId?: string
   ) => Promise<boolean>;
@@ -189,9 +190,11 @@ interface SessionContextValue {
     ongoing: { session: Session; schedule: Schedule } | null;
     next: { session: Session; schedule: Schedule } | null;
   };
+  // Tagihan & Denda Praktikan
+  fines: FineDoc[];
+  payFine: (fineId: string, paymentMethod?: string) => Promise<boolean>;
   // Sprint 4 Dev B: Presensi terlambat, configSnapshot sesi, tagihan denda real-time & read-only master
   attendances: AttendanceDoc[];
-  fines: FineDoc[];
   courses: CourseDoc[];
   labMembers: LabMemberDoc[];
   actionError: string | null;
@@ -287,29 +290,25 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       });
 
     const unsubClasses = subscribeToCollection<LabClass>(COLLECTIONS.CLASSES, (items) => {
-      if (items.length > 0) setClasses(items);
+      setClasses(items);
     });
 
     const unsubSchedules = subscribeToCollection<Schedule>(COLLECTIONS.SCHEDULES, (items) => {
-      if (items.length > 0) setSchedules(items);
+      setSchedules(items);
     });
 
     const unsubSessions = subscribeToCollection<Session>(COLLECTIONS.SESSIONS, (items) => {
-      if (items.length > 0) {
-        setSessions(items);
-        markRealtimeSync();
-      }
+      setSessions(items);
+      markRealtimeSync();
     });
 
     const unsubLogs = subscribeToCollection<SessionStatusLog>(
       COLLECTIONS.STATUS_LOGS,
       (items) => {
-        if (items.length > 0) {
-          const sorted = [...items].sort((a, b) =>
-            b.changedAt.localeCompare(a.changedAt)
-          );
-          setStatusLogs(sorted);
-        }
+        const sorted = [...items].sort((a, b) =>
+          b.changedAt.localeCompare(a.changedAt)
+        );
+        setStatusLogs(sorted);
       }
     );
 
@@ -321,30 +320,28 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     const unsubLeaves = subscribeToCollection<LeaveRequest>(
       COLLECTIONS.LEAVE_REQUESTS,
       (items) => {
-        if (items.length > 0) {
-          const sorted = [...items].sort((a, b) =>
-            b.submittedAt.localeCompare(a.submittedAt)
-          );
-          setLeaveRequests(sorted);
+        const sorted = [...items].sort((a, b) =>
+          b.submittedAt.localeCompare(a.submittedAt)
+        );
+        setLeaveRequests(sorted);
 
-          // Sinkronisasi real-time ke model permissions agar antarmuka riwayat praktikan ter-update otomatis
-          const mappedPermissions: Permission[] = sorted.map((req) => ({
-            id: req.id,
-            sessionId: req.sessionId,
-            userId: req.userId,
-            studentName: req.userName,
-            studentEmail: req.userEmail,
-            reason: req.reason,
-            sentiment: req.sentiment,
-            category: req.category as PermissionCategory,
-            aiAnalysis: req.aiAnalysis,
-            status: req.status,
-            createdAt: req.submittedAt,
-          }));
-          setPermissions(mappedPermissions);
+        // Sinkronisasi real-time ke model permissions agar antarmuka riwayat praktikan ter-update otomatis
+        const mappedPermissions: Permission[] = sorted.map((req) => ({
+          id: req.id,
+          sessionId: req.sessionId,
+          userId: req.userId,
+          studentName: req.userName,
+          studentEmail: req.userEmail,
+          reason: req.reason,
+          sentiment: req.sentiment,
+          category: req.category as PermissionCategory,
+          aiAnalysis: req.aiAnalysis,
+          status: req.status,
+          createdAt: req.submittedAt,
+        }));
+        setPermissions(mappedPermissions);
 
-          markRealtimeSync();
-        }
+        markRealtimeSync();
       }
     );
 
@@ -353,10 +350,35 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     });
 
     const unsubLabs = subscribeToCollection<Lab>(COLLECTIONS.LABS, (items) => {
-      if (items.length > 0) {
-        setLabs(items);
-        markRealtimeSync();
-      }
+      // Pastikan koordinat lab selalu disinkronkan jika di cloud Firestore masih menyimpan koordinat lama atau field name belum lengkap
+      const sanitized = items.map((item) => {
+        const itemName = (item?.name || '').toLowerCase().trim();
+        const match = initialLabs.find(
+          (l) => l.id === item?.id || (Boolean(l?.name && itemName) && l.name.toLowerCase().trim() === itemName)
+        );
+        if (match) {
+          const itemLat = typeof item?.latitude === 'number' ? item.latitude : match.latitude;
+          const isFar = Math.abs(itemLat - match.latitude) > 0.5;
+          return {
+            ...item,
+            name: item?.name || match.name,
+            code: item?.code || match.code,
+            building: item?.building || match.building,
+            latitude: isFar ? match.latitude : itemLat,
+            longitude: isFar ? match.longitude : (typeof item?.longitude === 'number' ? item.longitude : match.longitude),
+            radius: match.radius || item?.radius || 30,
+          };
+        }
+        return {
+          ...item,
+          name: item?.name || 'Laboratorium',
+          latitude: typeof item?.latitude === 'number' ? item.latitude : -7.048253449091173,
+          longitude: typeof item?.longitude === 'number' ? item.longitude : 110.4408429769738,
+          radius: item?.radius || 30,
+        };
+      });
+      setLabs(sanitized);
+      markRealtimeSync();
     });
 
     const handleListenerError = (err: Error) => {
@@ -409,8 +431,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       unsubLeaves?.();
       unsubUsers?.();
       unsubLabs?.();
-      unsubAttendances?.();
       unsubFines?.();
+      unsubAttendances?.();
       unsubCourses?.();
       unsubLabMembers?.();
     };
@@ -635,25 +657,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       }
 
       // SRS-15: Notifikasi broadcast ke seluruh praktikan saat jadwal diubah
-      const practitionerTokens = users
-        .filter((u) => u.role === "praktikan" && u.expoPushToken)
-        .map((u) => u.expoPushToken as string);
-
-      if (practitionerTokens.length > 0) {
-        void sendPushNotification({
-          to: practitionerTokens,
-          title: "📅 Jadwal Praktikum Diperbarui",
-          body: `Jadwal ${input.title.trim()} (${input.room.trim()}) telah diperbarui ke ${input.date.trim()} pukul ${input.startTime.trim()}-${input.endTime.trim()} WIB.`,
-          data: { screen: "/praktikan", sessionId },
-        }).catch((notifErr) => {
-          console.warn(
-            "[SessionContext] Gagal mengirim push notifikasi pembaruan jadwal:",
-            notifErr,
-          );
-        });
-      }
-
-      // SRS-15: Pemicu push notification saat jadwal sesi diperbarui
       const courseTitle = input.title.trim() || 'Praktikum';
       const formattedTime = `${input.date.trim()} (${input.startTime.trim()} - ${input.endTime.trim()})`;
       const targetTokens = users
@@ -669,12 +672,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         void sendPushNotification({
           to: targetTokens,
           title: '📅 Jadwal Praktikum Diperbarui',
-          body: `Jadwal sesi ${courseTitle} telah diperbarui ke ${formattedTime} di ${input.room.trim()}.`,
+          body: `Jadwal sesi ${courseTitle} (${input.room.trim()}) telah diperbarui ke ${formattedTime} WIB.`,
           data: {
             screen: `/praktikan/${sessionId}`,
             sessionId,
             type: 'SCHEDULE_UPDATED',
           },
+        }).catch((notifErr) => {
+          console.warn(
+            '[SessionContext] Gagal mengirim push notifikasi pembaruan jadwal:',
+            notifErr
+          );
         });
       }
 
@@ -846,6 +854,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           const sessionSchedule = schedules.find((s) => s.id === existing.scheduleId);
           const sessionClass = classes.find((c) => c.id === existing.classId);
           const courseTitle = sessionClass?.title ?? sessionSchedule?.title ?? 'Praktikum';
+          const roomName = sessionSchedule?.room ?? 'Lab';
 
           const targetTokens = users
             .filter(
@@ -860,12 +869,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
             void sendPushNotification({
               to: targetTokens,
               title: '🟢 Sesi Praktikum Dibuka!',
-              body: `Sesi praktikum ${courseTitle} telah dibuka. Silakan lakukan presensi sekarang.`,
+              body: `Sesi praktikum ${courseTitle} (${roomName}) telah dibuka. Silakan lakukan presensi sekarang.`,
               data: {
                 screen: `/praktikan/${sessionId}`,
                 sessionId,
                 type: 'SESSION_OPENED',
               },
+            }).catch((notifErr) => {
+              console.warn(
+                '[SessionContext] Gagal mengirim push broadcast sesi dibuka:',
+                notifErr
+              );
             });
           }
         }
@@ -1170,7 +1184,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const reviewLeaveRequest = useCallback(
     async (
       requestId: string,
-      decision: Exclude<LeaveStatus, 'PENDING'>,
+      decision: LeaveStatus,
       reviewerNote?: string,
       actorAssistantId?: string
     ): Promise<boolean> => {
@@ -1278,7 +1292,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       markRealtimeSync();
 
       try {
-        if (isFirebaseConfigured) {
+        if (isFirebaseConfigured && (decision === 'APPROVED' || decision === 'REJECTED')) {
           await firestoreReviewLeaveAndWaiveFineTransaction({
             requestId,
             decision,
@@ -1290,26 +1304,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         }
 
         // SRS-16: Notifikasi ke praktikan bersangkutan saat izin disetujui / ditolak
-        const student = users.find((u) => u.id === existing.userId);
-        if (student?.expoPushToken) {
-          const isApproved = decision === "APPROVED";
-          void sendPushNotification({
-            to: student.expoPushToken,
-            title: isApproved
-              ? "✅ Izin Praktikum Disetujui"
-              : "❌ Izin Praktikum Ditolak",
-            body: `Permohonan izin Anda telah ${isApproved ? "disetujui" : "ditolak"} oleh ${metadata.reviewedByName}.${trimmedNote ? ` Catatan: "${trimmedNote}"` : ""}`,
-            data: { screen: "/praktikan/izin", requestId },
-          }).catch((notifErr) => {
-            console.warn(
-              "[SessionContext] Gagal mengirim push notifikasi keputusan izin:",
-              notifErr,
-            );
-          });
-        }
-
-
-        // SRS-16: Pemicu push notification saat keputusan izin (APPROVED / REJECTED)
         const targetStudent = users.find((u) => u.id === existing.userId);
         if (
           targetStudent &&
@@ -1326,13 +1320,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           void sendPushNotification({
             to: targetStudent.expoPushToken,
             title: isApproved ? '✅ Pengajuan Izin Disetujui' : '❌ Pengajuan Izin Ditolak',
-            body: `Pengajuan izin Anda untuk praktikum ${courseTitle} telah ${decisionText}.${noteText}`,
+            body: `Pengajuan izin Anda untuk praktikum ${courseTitle} telah ${decisionText} oleh ${metadata.reviewedByName}.${noteText}`,
             data: {
               screen: '/praktikan/izin',
               requestId,
               decision,
               type: 'LEAVE_DECISION',
             },
+          }).catch((notifErr) => {
+            console.warn(
+              '[SessionContext] Gagal mengirim push notifikasi keputusan izin:',
+              notifErr
+            );
           });
         }
 
@@ -1625,10 +1624,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   // SRS-10 & SRS-11: Aktivitas Laboratorium Real-time (Sesi Berlangsung & Berikutnya)
   const getLabActivity = useCallback(
     (labNameOrId: string) => {
+      if (!labNameOrId) return { ongoing: null, next: null };
+      const searchKey = labNameOrId.toLowerCase().trim();
       const targetLab = labs.find(
-        (l) => l.id === labNameOrId || l.name.toLowerCase() === labNameOrId.toLowerCase()
+        (l) => l.id === labNameOrId || (Boolean(l?.name) && l.name.toLowerCase().trim() === searchKey)
       );
-      const targetName = targetLab ? targetLab.name.toLowerCase().trim() : labNameOrId.toLowerCase().trim();
+      const targetName = targetLab?.name ? targetLab.name.toLowerCase().trim() : searchKey;
 
       const labSchedules = schedules.filter(
         (s) => s.room && s.room.toLowerCase().trim() === targetName
@@ -1679,6 +1680,35 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [labs, schedules, sessions]
   );
 
+  const payFine = useCallback(
+    async (fineId: string, paymentMethod?: string): Promise<boolean> => {
+      try {
+        await firestorePayFine(fineId, paymentMethod);
+        const today = new Date().toLocaleDateString('id-ID', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+        });
+        setFines((prev) =>
+          prev.map((f) =>
+            f.id === fineId
+              ? {
+                  ...f,
+                  status: 'LUNAS',
+                  paymentDate: today,
+                  paymentMethod: paymentMethod || 'QRIS Laboratorium',
+                }
+              : f
+          )
+        );
+        return true;
+      } catch (err) {
+        console.warn('[SessionContext] Gagal bayar denda:', err);
+        return false;
+      }
+    },
+    []
+  );
   const clearActionError = useCallback(() => {
     setActionError(null);
   }, []);
@@ -1791,6 +1821,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       deleteLab,
       getLabById,
       getLabActivity,
+      payFine,
     }),
     [
       classes,
@@ -1854,6 +1885,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       deleteLab,
       getLabById,
       getLabActivity,
+      payFine,
     ]
   );
 

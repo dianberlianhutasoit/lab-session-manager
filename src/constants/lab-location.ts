@@ -13,37 +13,72 @@ export const EARTH_RADIUS_METERS = 6371000;
  * Konfigurasi default lokasi laboratorium dan radius toleransi (30 meter)
  */
 export const DEFAULT_LAB_LOCATION: LabLocationConfig = {
-  room: "Default Lab",
-  name: "Gedung Laboratorium Komputer Terpadu",
-  latitude: 2.38324,
-  longitude: 99.14845,
+  room: "Lab. Basis Data",
+  name: "Laboratorium Basis Data",
+  latitude: -7.048253449091173,
+  longitude: 110.4408429769738,
   radiusMeters: 30,
 };
 
 /**
- * Pemetaan koordinat laboratorium berdasarkan nama ruangan (Sinkron dengan data Del / dummy.ts)
+ * Pemetaan koordinat laboratorium berdasarkan nama ruangan
  */
 export const LAB_ROOM_LOCATIONS: Record<string, LabLocationConfig> = {
+  "Lab. Basis Data": {
+    room: "Lab. Basis Data",
+    name: "Laboratorium Basis Data (D.203)",
+    latitude: -7.048253449091173,
+    longitude: 110.4408429769738,
+    radiusMeters: 30,
+  },
+  "Lab. Jaringan": {
+    room: "Lab. Jaringan",
+    name: "Laboratorium Jaringan & Sistem (B.101)",
+    latitude: -7.048045326787807,
+    longitude: 110.44092220316806,
+    radiusMeters: 30,
+  },
+  "Lab. AI": {
+    room: "Lab. AI",
+    name: "Laboratorium AI & Visi Komputer (C.302)",
+    latitude: -7.049048491623168,
+    longitude: 110.44166172821565,
+    radiusMeters: 35,
+  },
+  "Lab. Multimedia": {
+    room: "Lab. Multimedia",
+    name: "Laboratorium Multimedia (B.204)",
+    latitude: -7.048500,
+    longitude: 110.440300,
+    radiusMeters: 30,
+  },
+  "Lab. Sistem Operasi": {
+    room: "Lab. Sistem Operasi",
+    name: "Laboratorium Sistem Operasi (A.105)",
+    latitude: -7.049300,
+    longitude: 110.440700,
+    radiusMeters: 30,
+  },
   "Lab Komputer 1": {
     room: "Lab Komputer 1",
-    name: "Laboratorium Komputer 1 (Lt. 2)",
-    latitude: 2.38324,
-    longitude: 99.14845,
+    name: "Laboratorium Basis Data (D.203)",
+    latitude: -7.048253449091173,
+    longitude: 110.4408429769738,
     radiusMeters: 30,
   },
   "Lab Komputer 2": {
     room: "Lab Komputer 2",
-    name: "Laboratorium Komputer 2 (Lt. 3)",
-    latitude: 2.38340,
-    longitude: 99.14855,
+    name: "Laboratorium Jaringan & Sistem (B.101)",
+    latitude: -7.048045326787807,
+    longitude: 110.44092220316806,
     radiusMeters: 30,
   },
   "Lab Jaringan": {
     room: "Lab Jaringan",
-    name: "Laboratorium Jaringan & Sistem (Lt. 1)",
-    latitude: 2.38310,
-    longitude: 99.14825,
-    radiusMeters: 35,
+    name: "Laboratorium Jaringan (B.101)",
+    latitude: -7.048045326787807,
+    longitude: 110.44092220316806,
+    radiusMeters: 30,
   },
 };
 

@@ -1,40 +1,556 @@
-import React, { useState, useEffect, useCallback } from "react";
-import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+import React, { useMemo, useState } from 'react';
+import { Stack, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import {
   ActivityIndicator,
-  SafeAreaView,
+  Alert,
+  Dimensions,
+  Image,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
-} from "react-native";
-import { StatusBar } from "expo-status-bar";
-import { Feather, Ionicons } from "@expo/vector-icons";
-import * as Location from "expo-location";
-import { useSessionContext } from "@/context/session-context";
-import { useAuth } from "@/context/auth-context";
-import { LaboraColors, Spacing, MaxContentWidth } from "@/constants/theme";
-import { GeofenceRadar } from "@/components/labora/GeofenceRadar";
-import { SensorChecklist } from "@/components/labora/SensorChecklist";
-import { findLabForRoom, distanceInMeters } from "@/utils/attendance-location";
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useSessionContext, type SessionWithDetails } from '@/context/session-context';
+import { useAuth } from '@/context/auth-context';
+import { SessionQRModal } from '@/components/asisten/session-qr-modal';
+import { confirmSessionStatusChange } from '@/components/asisten/session-card';
 
-export default function PraktikanDetailScreen() {
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+const s = (val: number) => Math.round(val * SCALE);
+
+// Color tokens matching the app theme
+const COLOR_BG = '#FBF9F9';
+const COLOR_WHITE = '#FFFFFF';
+const COLOR_MAROON = '#64102A';
+const COLOR_BUTTON = '#791636';
+const COLOR_TEXT_DARK = '#1E293B';
+const COLOR_TEXT_MUTED = '#64748B';
+const COLOR_DIVIDER = '#F1F5F9';
+const COLOR_CARD_BORDER = '#F1E9E9';
+
+const MONTH_NAMES_INDO = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+];
+
+const DAY_NAMES_INDO = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+function formatDateIndo(dateStr?: string) {
+  if (!dateStr) return '';
+  try {
+    const d = new Date(dateStr);
+    if (!isNaN(d.getTime())) {
+      const day = DAY_NAMES_INDO[d.getDay()];
+      const dateNum = d.getDate();
+      const month = MONTH_NAMES_INDO[d.getMonth()].slice(0, 3);
+      const year = d.getFullYear();
+      return `${day}, ${dateNum} ${month} ${year}`;
+    }
+  } catch {}
+  return dateStr;
+}
+
+function formatTime(timeStr?: string) {
+  if (!timeStr) return '';
+  return timeStr.replace(':', '.');
+}
+
+export default function SessionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const [submitting, setSubmitting] = useState(false);
-  const [isCalibrating, setIsCalibrating] = useState(false);
-  const [attendanceError, setAttendanceError] = useState("");
-  const [currentCoords, setCurrentCoords] = useState<{ latitude: number; longitude: number } | null>(null);
-
-  const { sessions, schedules, attendance, recordAttendance, loading, labs } =
-    useSessionContext();
+  const safeAreaInsets = useSafeAreaInsets();
+  const {
+    sessions,
+    schedules,
+    attendance,
+    loading,
+    users,
+    classes,
+    toggleSessionStatus,
+    getSessionAttendanceRecords,
+    getSessionLeaveRequests,
+  } = useSessionContext();
   const { profile } = useAuth();
+
+  const [showQRModal, setShowQRModal] = useState(false);
+  const [showMonitoringModal, setShowMonitoringModal] = useState(false);
 
   const session = sessions.find((item) => item.id === id);
   const schedule = session
     ? schedules.find((item) => item.id === session.scheduleId)
     : undefined;
+
+  // Data presensi sesi untuk monitoring asisten
+  const sessionAttendanceRecords = useMemo(() => {
+    if (!session) return [];
+    return getSessionAttendanceRecords(session.id);
+  }, [session, getSessionAttendanceRecords]);
+
+  // Data izin sesi untuk monitoring asisten
+  const sessionLeaveRequests = useMemo(() => {
+    if (!session) return [];
+    return getSessionLeaveRequests(session.id);
+  }, [session, getSessionLeaveRequests]);
+
+  // SessionWithDetails object for QR Modal
+  const sessionWithDetails: SessionWithDetails | null = useMemo(() => {
+    if (!session) return null;
+    return {
+      ...session,
+      schedule,
+      attendanceCount: sessionAttendanceRecords.length,
+    };
+  }, [session, schedule, sessionAttendanceRecords.length]);
+
+  // Total praktikan terdaftar
+  const totalStudentsCount = useMemo(() => {
+    const matchingClass = classes.find((c) => c.id === schedule?.classId);
+    if (matchingClass?.capacity) return matchingClass.capacity;
+    const praktikanUsers = users.filter((u) => u.role === 'praktikan');
+    return praktikanUsers.length > 0 ? praktikanUsers.length : 36;
+  }, [classes, schedule, users]);
+
+  // Temukan nama asisten praktikum
+  const assistantUser = useMemo(() => {
+    if (!session && !schedule) return undefined;
+    if (session?.assistantId) {
+      const u = users.find((user) => user.id === session.assistantId);
+      if (u) return u;
+    }
+    if (schedule?.classId) {
+      const c = classes.find((item) => item.id === schedule.classId);
+      if (c?.assistantId) {
+        return users.find((user) => user.id === c.assistantId);
+      }
+    }
+    return undefined;
+  }, [session, schedule, users, classes]);
+
+  if (!session || !schedule) {
+    if (loading) {
+      return (
+        <View style={[styles.screen, styles.centerContainer]}>
+          <ActivityIndicator color={COLOR_MAROON} size="large" />
+        </View>
+      );
+    }
+    return (
+      <View style={[styles.screen, styles.centerContainer]}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <Ionicons name="alert-circle-outline" size={54} color={COLOR_MAROON} />
+        <Text style={styles.errorTitle}>Data tidak ditemukan</Text>
+        <Text style={styles.errorSubtitle}>
+          Informasi sesi praktikum ini tidak tersedia atau sudah dihapus
+        </Text>
+        <TouchableOpacity
+          style={styles.errorBackButton}
+          onPress={() => router.back()}
+          activeOpacity={0.8}
+        >
+          <Text style={styles.errorBackButtonText}>Kembali</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  const isOpen = session.status === 'OPEN';
+
+  // ==========================================
+  // HANDLERS UNTUK ASISTEN PRAKTIKUM
+  // ==========================================
+  const handleOpenSession = () => {
+    if (isOpen) return;
+    if (!sessionWithDetails) return;
+    confirmSessionStatusChange({
+      session: sessionWithDetails,
+      onConfirm: () => {
+        void toggleSessionStatus(session.id);
+      },
+    });
+  };
+
+  const handleCloseSession = () => {
+    if (!isOpen) return;
+    if (!sessionWithDetails) return;
+    confirmSessionStatusChange({
+      session: sessionWithDetails,
+      onConfirm: () => {
+        void toggleSessionStatus(session.id);
+      },
+    });
+  };
+
+  const handleQRCodePress = () => {
+    // ATURAN USER: qr code sesi hanya bisa dilakukan hanya ketika sesi sudah dibuka
+    if (!isOpen) {
+      Alert.alert(
+        'QR Code Sesi',
+        'QR Code sesi hanya dapat diakses saat sesi praktikum telah dibuka (Aktif). Silakan buka sesi terlebih dahulu.',
+        [{ text: 'Mengerti' }]
+      );
+      return;
+    }
+    setShowQRModal(true);
+  };
+
+  // ==========================================
+  // 1. TAMPILAN KHUSUS ASISTEN PRAKTIKUM
+  // ==========================================
+  if (profile?.role === 'asisten') {
+    const formattedDate = formatDateIndo(schedule.date) || 'Senin, 28 Apr 2025';
+    const startTime = formatTime(schedule.startTime) || '08.00';
+    const endTime = formatTime(schedule.endTime) || '10.00';
+    const roomName = schedule.room || 'Lab. Fisika 1';
+    const sessionNumber = schedule.sessionNumber ?? 3;
+
+    return (
+      <View style={styles.screen}>
+        <StatusBar style="light" />
+        <Stack.Screen options={{ headerShown: false }} />
+
+        {/* ================= 1. HEADER BATIK SEAMLESS (DETAIL SESI) ================= */}
+        <View
+          style={[
+            styles.headerBackground,
+            { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(10) },
+          ]}
+        >
+          <Image
+            source={require('@/assets/images/bg_batik.png')}
+            style={StyleSheet.absoluteFill}
+            resizeMode="cover"
+          />
+
+          <View style={styles.headerContentRow}>
+            <TouchableOpacity
+              style={styles.backButton}
+              onPress={() => {
+                if (router.canGoBack()) {
+                  router.back();
+                } else {
+                  router.replace('/explore' as Href);
+                }
+              }}
+              activeOpacity={0.7}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
+              <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
+            </TouchableOpacity>
+
+            <Text style={styles.headerTitle}>Detail Sesi</Text>
+
+            <View style={styles.headerRightPlaceholder} />
+          </View>
+        </View>
+
+        <ScrollView
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(safeAreaInsets.bottom, s(20)) + s(30) },
+          ]}
+          showsVerticalScrollIndicator={false}
+        >
+          {/* ================= 2. KARTU DETAIL SESI UTAMA ================= */}
+          <View style={styles.assistantDetailCard}>
+            {/* Header Card: Icon Flask, Nama Praktikum, Kelas */}
+            <View style={styles.cardHeaderTopRow}>
+              <View style={styles.flaskAvatar}>
+                <Ionicons name="flask-outline" size={24} color={COLOR_BUTTON} />
+              </View>
+
+              <View style={styles.cardHeaderTitleCol}>
+                <Text style={styles.courseTitle} numberOfLines={1}>
+                  {schedule.title}
+                </Text>
+                <Text style={styles.classSubtitle}>
+                  {schedule.className || 'Kelas A'}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.cardDivider} />
+
+            {/* List 7 Spesifikasi Detail Sesi */}
+            <View style={styles.specsList}>
+              {/* 1. Sesi ke- */}
+              <View style={styles.specItemRow}>
+                <View style={styles.specLabelGroup}>
+                  <Ionicons name="calendar-outline" size={18} color={COLOR_TEXT_MUTED} />
+                  <Text style={styles.specLabel}>Pertemuan</Text>
+                </View>
+                <Text style={styles.specValueBold}>{sessionNumber}</Text>
+              </View>
+
+              {/* 2. Jadwal */}
+              <View style={styles.specItemRow}>
+                <View style={styles.specLabelGroup}>
+                  <Ionicons name="calendar-outline" size={18} color={COLOR_TEXT_MUTED} />
+                  <Text style={styles.specLabel}>Jadwal</Text>
+                </View>
+                <View style={styles.scheduleValueCol}>
+                  <Text style={styles.specValueDark}>{formattedDate}</Text>
+                  <Text style={styles.specValueDark}>{startTime} – {endTime}</Text>
+                </View>
+              </View>
+
+              {/* 3. Laboratorium */}
+              <View style={styles.specItemRow}>
+                <View style={styles.specLabelGroup}>
+                  <Ionicons name="flask-outline" size={18} color={COLOR_TEXT_MUTED} />
+                  <Text style={styles.specLabel}>Laboratorium</Text>
+                </View>
+                <Text style={styles.specValueDark}>{roomName}</Text>
+              </View>
+
+              {/* 4. Status Sesi */}
+              <View style={styles.specItemRow}>
+                <View style={styles.specLabelGroup}>
+                  <Ionicons name="pulse-outline" size={18} color={COLOR_TEXT_MUTED} />
+                  <Text style={styles.specLabel}>Status Sesi</Text>
+                </View>
+                <View
+                  style={[
+                    styles.statusPillBadge,
+                    isOpen ? styles.statusPillOpen : styles.statusPillScheduled,
+                  ]}
+                >
+                  {isOpen && <View style={styles.statusGreenDot} />}
+                  <Text
+                    style={[
+                      styles.statusPillText,
+                      isOpen ? styles.statusPillTextOpen : styles.statusPillTextScheduled,
+                    ]}
+                  >
+                    {isOpen ? 'Aktif' : 'Terjadwal'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* 5. Jumlah Praktikan */}
+              <View style={styles.specItemRow}>
+                <View style={styles.specLabelGroup}>
+                  <Ionicons name="people-outline" size={18} color={COLOR_TEXT_MUTED} />
+                  <Text style={styles.specLabel}>Jumlah Praktikan</Text>
+                </View>
+                <Text style={styles.specValueDark}>{totalStudentsCount} orang</Text>
+              </View>
+
+              {/* 6. Masa Toleransi */}
+              <View style={styles.specItemRow}>
+                <View style={styles.specLabelGroup}>
+                  <Ionicons name="hourglass-outline" size={18} color={COLOR_TEXT_MUTED} />
+                  <Text style={styles.specLabel}>Waktu Toleransi</Text>
+                </View>
+                <Text style={styles.specValueDark}>10 menit</Text>
+              </View>
+
+              {/* 7. Denda Keterlambatan */}
+              <View style={[styles.specItemRow, { borderBottomWidth: 0 }]}>
+                <View style={styles.specLabelGroup}>
+                  <Ionicons name="layers-outline" size={18} color={COLOR_TEXT_MUTED} />
+                  <Text style={styles.specLabel}>Denda Keterlambatan</Text>
+                </View>
+                <Text style={styles.specValueDark}>Rp5.000</Text>
+              </View>
+            </View>
+          </View>
+
+          {/* ================= 3. DUA TOMBOL AKSI: BUKA SESI & TUTUP SESI ================= */}
+          <View style={styles.actionButtonsRow}>
+            {/* Tombol Buka Sesi */}
+            <TouchableOpacity
+              style={[
+                styles.openSessionBtn,
+                isOpen && styles.btnDisabledStyle,
+              ]}
+              onPress={handleOpenSession}
+              disabled={isOpen}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="play" size={18} color="#FFFFFF" />
+              <Text style={styles.openSessionBtnText}>Buka Sesi</Text>
+            </TouchableOpacity>
+
+            {/* Tombol Tutup Sesi */}
+            <TouchableOpacity
+              style={[
+                styles.closeSessionBtn,
+                !isOpen && styles.btnDisabledStyle,
+              ]}
+              onPress={handleCloseSession}
+              disabled={!isOpen}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="stop" size={16} color={isOpen ? COLOR_BUTTON : COLOR_TEXT_MUTED} />
+              <Text style={[styles.closeSessionBtnText, !isOpen && { color: COLOR_TEXT_MUTED }]}>
+                Tutup Sesi
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* ================= 4. MENU KARTU: MONITORING PRESENSI & QR CODE SESI ================= */}
+          <View style={styles.navigationCardsContainer}>
+            {/* Card Monitoring Presensi */}
+            <TouchableOpacity
+              style={styles.navMenuCard}
+              onPress={() => router.push(`/praktikan/monitoring?sessionId=${session.id}` as any)}
+              activeOpacity={0.75}
+            >
+              <View style={styles.navMenuLeftGroup}>
+                <Ionicons name="bar-chart" size={22} color={COLOR_BUTTON} />
+                <Text style={styles.navMenuTitle}>Monitoring Presensi</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+            </TouchableOpacity>
+
+            {/* Card QR Code Sesi */}
+            <TouchableOpacity
+              style={styles.navMenuCard}
+              onPress={handleQRCodePress}
+              activeOpacity={0.75}
+            >
+              <View style={styles.navMenuLeftGroup}>
+                <Ionicons name="qr-code-outline" size={22} color={COLOR_BUTTON} />
+                <Text style={styles.navMenuTitle}>QR Code Sesi</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+
+        {/* Modal QR Code (Hanya muncul jika sesi Aktif) */}
+        {showQRModal && sessionWithDetails && (
+          <SessionQRModal
+            visible={showQRModal}
+            session={sessionWithDetails}
+            onClose={() => setShowQRModal(false)}
+          />
+        )}
+
+        {/* Modal Monitoring Presensi */}
+        <Modal
+          visible={showMonitoringModal}
+          transparent
+          animationType="slide"
+          onRequestClose={() => setShowMonitoringModal(false)}
+        >
+          <View style={styles.monitoringModalOverlay}>
+            <View style={styles.monitoringModalSheet}>
+              {/* Header Modal */}
+              <View style={styles.monitoringModalHeader}>
+                <View>
+                  <Text style={styles.monitoringModalTitle}>Monitoring Presensi</Text>
+                  <Text style={styles.monitoringModalSubtitle}>
+                    {schedule.title} – {schedule.className}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setShowMonitoringModal(false)}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
+                  <Ionicons name="close" size={24} color={COLOR_TEXT_MUTED} />
+                </TouchableOpacity>
+              </View>
+
+              {/* Ringkasan 3 Angka Kehadiran */}
+              <View style={styles.recapSummaryRow}>
+                <View style={styles.recapItemBox}>
+                  <Text style={[styles.recapNumber, { color: '#15803D' }]}>
+                    {sessionAttendanceRecords.length}
+                  </Text>
+                  <Text style={styles.recapLabel}>Hadir</Text>
+                </View>
+
+                <View style={styles.recapItemBox}>
+                  <Text style={[styles.recapNumber, { color: '#D97706' }]}>
+                    {sessionLeaveRequests.length}
+                  </Text>
+                  <Text style={styles.recapLabel}>Izin</Text>
+                </View>
+
+                <View style={styles.recapItemBox}>
+                  <Text style={[styles.recapNumber, { color: '#DC2626' }]}>
+                    {Math.max(totalStudentsCount - sessionAttendanceRecords.length - sessionLeaveRequests.length, 0)}
+                  </Text>
+                  <Text style={styles.recapLabel}>Belum Presensi</Text>
+                </View>
+              </View>
+
+              {/* List Data Kehadiran */}
+              <Text style={styles.recapSectionTitle}>Daftar Mahasiswa Terdata</Text>
+              <ScrollView
+                style={styles.recapRecordsList}
+                showsVerticalScrollIndicator={false}
+              >
+                {sessionAttendanceRecords.length === 0 && sessionLeaveRequests.length === 0 ? (
+                  <View style={styles.emptyAttendanceWrap}>
+                    <Ionicons name="people-outline" size={38} color="#CBD5E1" />
+                    <Text style={styles.emptyAttendanceText}>
+                      Belum ada praktikan yang melakukan presensi pada sesi ini.
+                    </Text>
+                  </View>
+                ) : (
+                  <>
+                    {sessionAttendanceRecords.map((item) => (
+                      <View key={item.id} style={styles.studentAttendanceCard}>
+                        <View style={styles.studentInitialAvatar}>
+                          <Text style={styles.studentInitialText}>
+                            {item.userName ? item.userName.charAt(0).toUpperCase() : 'M'}
+                          </Text>
+                        </View>
+                        <View style={styles.studentAttendanceInfo}>
+                          <Text style={styles.studentNameText} numberOfLines={1}>
+                            {item.userName || 'Mahasiswa'}
+                          </Text>
+                          <Text style={styles.studentTimeText}>
+                            Waktu: {item.recordedAt ? new Date(item.recordedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '-'} WIB
+                          </Text>
+                        </View>
+                        <View style={styles.badgeHadir}>
+                          <Text style={styles.badgeHadirText}>Hadir</Text>
+                        </View>
+                      </View>
+                    ))}
+
+                    {sessionLeaveRequests.map((item) => (
+                      <View key={`leave-${item.id}`} style={styles.studentAttendanceCard}>
+                        <View style={[styles.studentInitialAvatar, { backgroundColor: '#FEF3C7' }]}>
+                          <Text style={[styles.studentInitialText, { color: '#D97706' }]}>
+                            {item.userName ? item.userName.charAt(0).toUpperCase() : 'I'}
+                          </Text>
+                        </View>
+                        <View style={styles.studentAttendanceInfo}>
+                          <Text style={styles.studentNameText} numberOfLines={1}>
+                            {item.userName || 'Mahasiswa'}
+                          </Text>
+                          <Text style={styles.studentTimeText}>
+                            Izin: {item.category || 'Alasan Sakit / Izin'}
+                          </Text>
+                        </View>
+                        <View style={styles.badgeIzin}>
+                          <Text style={styles.badgeIzinText}>Izin</Text>
+                        </View>
+                      </View>
+                    ))}
+                  </>
+                )}
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
+      </View>
+    );
+  }
+
+  // ==========================================
+  // 2. TAMPILAN KHUSUS PRAKTIKAN
+  // ==========================================
   const practitioner = profile;
   const attendanceRecord =
     session && practitioner
@@ -43,750 +559,844 @@ export default function PraktikanDetailScreen() {
         )
       : undefined;
 
-  // Temukan objek lab yang cocok
-  const lab = findLabForRoom(labs, schedule?.room);
-
-  // Ambil lokasi GPS saat pertama dibuka
-  useEffect(() => {
-    let isMounted = true;
-    (async () => {
-      try {
-        const permission = await Location.requestForegroundPermissionsAsync();
-        if (permission.status !== Location.PermissionStatus.GRANTED || !isMounted) {
-          return;
-        }
-        const position = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.High,
-        });
-        if (isMounted) {
-          setCurrentCoords({
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-          });
-        }
-      } catch {
-        // ignore background fetch error
-      }
-    })();
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  // Kalibrasi ulang manual
-  const handleCalibrate = useCallback(async () => {
-    try {
-      setIsCalibrating(true);
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (permission.status !== Location.PermissionStatus.GRANTED) {
-        return;
-      }
-      const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
-      });
-      setCurrentCoords({
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
-      });
-    } catch {
-      // ignore
-    } finally {
-      setIsCalibrating(false);
-    }
-  }, []);
-
-  // Hitung jarak aktual ke lab (atau default realistis 14.2 meter untuk preview jika koordinat belum diperoleh)
-  const distance = currentCoords && lab
-    ? distanceInMeters(
-        currentCoords.latitude,
-        currentCoords.longitude,
-        lab.latitude,
-        lab.longitude
-      )
-    : 14.2;
-
-  const isWithinRadius = distance <= 30;
-
-  if (!session || !schedule) {
-    if (loading) {
-      return (
-        <SafeAreaView style={styles.safeArea}>
-          <View style={styles.centerContainer}>
-            <ActivityIndicator color={LaboraColors.primary} size="large" />
-          </View>
-        </SafeAreaView>
-      );
-    }
-    return (
-      <SafeAreaView style={styles.safeArea}>
-        <Stack.Screen options={{ headerShown: false }} />
-        <View style={styles.centerContainer}>
-          <Text style={styles.errorTitle}>Sesi Tidak Ditemukan</Text>
-          <Text style={styles.errorText}>
-            Informasi sesi praktikum ini tidak tersedia atau sudah dihapus.
-          </Text>
-          <TouchableOpacity
-            style={styles.backButtonPill}
-            onPress={() => router.back()}
-          >
-            <Text style={styles.backButtonPillText}>Kembali ke Jadwal</Text>
-          </TouchableOpacity>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
-  const isOpen = session.status === "OPEN";
   const hasAttended = attendanceRecord !== undefined;
+  const courseTitle = schedule.title || 'Data tidak ditemukan';
+  const sessionNumberText =
+    schedule.sessionNumber != null ? `Pertemuan ${schedule.sessionNumber}` : 'Data tidak ditemukan';
+  const topicText = schedule.topic || 'Data tidak ditemukan';
+  const bannerSubtitle = `${sessionNumberText} – ${topicText}`;
+  const assistantName = assistantUser?.name || 'Data tidak ditemukan';
+  const roomName = schedule.room || 'Data tidak ditemukan';
 
-  const handlePresensi = async () => {
-    if (!isOpen || hasAttended || !practitioner) return;
-    setSubmitting(true);
-    setAttendanceError("");
-    try {
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (permission.status !== Location.PermissionStatus.GRANTED) {
-        throw new Error("Izin lokasi diperlukan untuk memverifikasi presensi di laboratorium.");
-      }
-      const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
-      });
-      const created = await recordAttendance(
-        session.id,
-        practitioner.id,
-        new Date().toISOString(),
-        {
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-          accuracy: position.coords.accuracy,
-        }
-      );
-      if (!created) {
-        setAttendanceError("Presensi untuk sesi ini sudah tercatat sebelumnya.");
-      }
-    } catch (cause) {
-      setAttendanceError(
-        cause instanceof Error
-          ? cause.message
-          : "Presensi gagal disimpan. Pastikan Anda berada dalam jangkauan lab 30 meter."
-      );
-    } finally {
-      setSubmitting(false);
-    }
+  const formattedDate = formatDateIndo(schedule.date);
+  const timeRange =
+    schedule.startTime && schedule.endTime
+      ? `${schedule.startTime} – ${schedule.endTime}`
+      : 'Data tidak ditemukan';
+  const dateTimeString = formattedDate
+    ? `${formattedDate}  |  ${timeRange}`
+    : timeRange !== 'Data tidak ditemukan'
+    ? timeRange
+    : 'Data tidak ditemukan';
+
+  const handlePresensi = () => {
+    router.push(`/praktikan/presensi?id=${session.id}` as Href);
+  };
+
+  const handleLihatLokasiLab = () => {
+    router.push('/maps' as Href);
+  };
+
+  const handleAjukanIzin = () => {
+    router.push('/praktikan/izin' as Href);
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <StatusBar style="dark" />
+    <View style={styles.screen}>
+      <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* Top Header Bar */}
-      <View style={styles.topBar}>
-        <TouchableOpacity
-          style={styles.iconNavBtn}
-          onPress={() => router.back()}
-          activeOpacity={0.7}
-        >
-          <Feather name="arrow-left" size={20} color={LaboraColors.primary} />
-        </TouchableOpacity>
+      {/* ================= 1. HEADER BATIK DENGAN TOMBOL BACK ================= */}
+      <View
+        style={[
+          styles.headerBackground,
+          { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(10) },
+        ]}
+      >
+        <Image
+          source={require('@/assets/images/bg_batik.png')}
+          style={StyleSheet.absoluteFill}
+          resizeMode="cover"
+        />
 
-        <Text style={styles.topBarTitle}>Detail Sesi Praktikum</Text>
+        <View style={styles.headerContentRow}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() => router.back()}
+            activeOpacity={0.7}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          >
+            <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
+          </TouchableOpacity>
 
-        <View style={styles.avatarCircle}>
-          <Text style={styles.avatarInitial}>
-            {practitioner?.name?.trim().charAt(0).toUpperCase() || "P"}
-          </Text>
+          <Text style={styles.headerTitle}>Detail Sesi Praktikum</Text>
+
+          <View style={styles.headerRightPlaceholder} />
         </View>
       </View>
 
       <ScrollView
-        showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
       >
-        <View style={styles.container}>
-          {/* Topic Title */}
-          <View style={styles.topicHeader}>
-            <Text style={styles.topicSubtitle}>
-              {schedule.courseCode} • Modul Praktikum
-            </Text>
-            <Text style={styles.topicTitle}>
-              {schedule.topic || schedule.title || "VLAN Routing & Subnet Isolation"}
-            </Text>
-          </View>
-
-          {/* 2 Information Cards: Laboratorium & Batas Presensi */}
-          <View style={styles.infoTwoColRow}>
-            {/* Card 1: Ruang Lab */}
-            <View style={styles.infoCard}>
-              <View style={styles.infoIconCircle}>
-                <Feather name="home" size={16} color={LaboraColors.primary} />
-              </View>
-              <View style={styles.infoCardContent}>
-                <Text style={styles.infoCardLabel}>Laboratorium</Text>
-                <Text style={styles.infoCardMain} numberOfLines={1}>
-                  {schedule.room}
-                </Text>
-                <Text style={styles.infoCardSub}>
-                  {lab?.building ? `Gedung ${lab.building}` : "Gedung F Lantai 3"}
-                </Text>
-              </View>
+        {/* ================= 2. KARTU DETAIL UTAMA (PUTIH) ================= */}
+        <View style={styles.detailCard}>
+          {/* Banner Top Praktikum */}
+          <View style={styles.courseBanner}>
+            <View style={styles.flaskBadge}>
+              <Ionicons name="flask-outline" size={26} color="#FFFFFF" />
             </View>
 
-            {/* Card 2: Batas Waktu */}
-            <View style={styles.infoCard}>
-              <View style={styles.infoIconCircle}>
-                <Feather name="clock" size={16} color={LaboraColors.primary} />
-              </View>
-              <View style={styles.infoCardContent}>
-                <Text style={styles.infoCardLabel}>Batas Presensi</Text>
-                <Text style={styles.infoCardMain}>
-                  {schedule.startTime} - {schedule.endTime}
-                </Text>
-                <Text style={styles.infoCardSubHighlight}>Toleransi 15 Mnt</Text>
-              </View>
+            <View style={styles.courseBannerTextCol}>
+              <Text style={styles.courseBannerTitle} numberOfLines={1}>
+                {courseTitle}
+              </Text>
+              <Text style={styles.courseBannerSubtitle} numberOfLines={2}>
+                {bannerSubtitle}
+              </Text>
             </View>
           </View>
 
-          {/* Section: Pemindaian Geofence 30m */}
-          <View style={styles.sectionBlock}>
-            <View style={styles.sectionHeaderRow}>
-              <View style={styles.sectionTitleWithIcon}>
-                <Feather name="compass" size={18} color={LaboraColors.primary} />
-                <Text style={styles.sectionTitle}>Pemindaian Geofence 30m</Text>
-              </View>
-              <View style={styles.realtimePill}>
-                <Text style={styles.realtimePillText}>GPS Realtime</Text>
-              </View>
+          {/* 1. Baris Asisten Praktikum */}
+          <View style={styles.infoRow}>
+            <Ionicons name="person-outline" size={20} color={COLOR_TEXT_MUTED} />
+            <View style={styles.infoCol}>
+              <Text style={styles.infoLabel}>Asisten Praktikum</Text>
+              <Text style={styles.infoValue}>{assistantName}</Text>
             </View>
+          </View>
 
-            {/* Radar Component */}
-            <GeofenceRadar
-              distanceMeters={distance}
-              maxRadius={30}
-              labName={lab?.name || schedule.room}
-              isWithinRadius={isWithinRadius}
-              onRecenter={handleCalibrate}
+          <View style={styles.rowDivider} />
+
+          {/* 2. Baris Tanggal & Waktu */}
+          <View style={styles.infoRow}>
+            <Ionicons name="calendar-outline" size={20} color={COLOR_TEXT_MUTED} />
+            <View style={styles.infoCol}>
+              <Text style={styles.infoLabel}>Tanggal & Waktu</Text>
+              <Text style={styles.infoValue}>{dateTimeString}</Text>
+            </View>
+          </View>
+
+          <View style={styles.rowDivider} />
+
+          {/* 3. Baris Lokasi Laboratorium */}
+          <View style={styles.infoRow}>
+            <Ionicons name="location-outline" size={20} color={COLOR_TEXT_MUTED} />
+            <View style={styles.infoCol}>
+              <Text style={styles.infoLabel}>Lokasi Laboratorium</Text>
+              <Text style={styles.infoValue}>{roomName}</Text>
+            </View>
+          </View>
+
+          <View style={styles.rowDivider} />
+
+          {/* 4. Baris Status Sesi */}
+          <View style={styles.infoRow}>
+            <Ionicons
+              name="checkmark-circle-outline"
+              size={22}
+              color={isOpen ? '#16A34A' : COLOR_TEXT_MUTED}
             />
-
-            {/* Status Valid Radius Banner */}
-            <View
-              style={[
-                styles.radiusValidBanner,
-                isWithinRadius ? styles.radiusValidOk : styles.radiusValidWarn,
-              ]}
-            >
-              <View style={styles.radiusValidLeft}>
+            <View style={styles.infoCol}>
+              <View style={styles.statusHeaderRow}>
+                <Text style={styles.statusLabelTitle}>Status Sesi</Text>
                 <View
                   style={[
-                    styles.radiusValidIconCircle,
-                    isWithinRadius ? styles.radiusOkBg : styles.radiusWarnBg,
+                    styles.statusPill,
+                    isOpen ? styles.statusPillOpenPraktikan : styles.statusPillClosedPraktikan,
                   ]}
                 >
-                  <Feather
-                    name={isWithinRadius ? "check" : "alert-circle"}
-                    size={16}
-                    color={isWithinRadius ? "#047857" : "#B45309"}
-                  />
-                </View>
-                <View>
-                  <Text style={styles.radiusValidTitle}>
-                    {isWithinRadius ? "Dalam Radius Valid" : "Di Luar Radius Lab"}
-                  </Text>
-                  <Text style={styles.radiusValidSubtitle}>
-                    {isWithinRadius
-                      ? "Toleransi maksimal 30 meter terpenuhi"
-                      : "Silakan mendekat ke area laboratorium"}
+                  <Text
+                    style={[
+                      styles.statusPillText,
+                      isOpen ? styles.statusPillTextOpenPraktikan : styles.statusPillTextClosedPraktikan,
+                    ]}
+                  >
+                    {isOpen ? 'Dibuka' : 'Ditutup'}
                   </Text>
                 </View>
               </View>
+              <Text style={styles.statusSubtext}>
+                {isOpen
+                  ? 'Sesi presensi sedang berlangsung'
+                  : 'Sesi presensi telah ditutup atau belum dibuka'}
+              </Text>
+            </View>
+          </View>
+
+          {/* 5. Box Status Kehadiran Anda */}
+          <View style={styles.attendanceBox}>
+            <View style={styles.attendanceHeaderRow}>
+              <Text style={styles.attendanceBoxTitle}>Status Kehadiran Anda</Text>
               <View
                 style={[
-                  styles.readyPill,
-                  isWithinRadius ? styles.readyOk : styles.readyWarn,
+                  styles.attendanceBadge,
+                  hasAttended ? styles.attendanceBadgeAttended : styles.attendanceBadgePending,
                 ]}
               >
                 <Text
                   style={[
-                    styles.readyPillText,
-                    isWithinRadius ? styles.readyOkText : styles.readyWarnText,
+                    styles.attendanceBadgeText,
+                    hasAttended
+                      ? styles.attendanceBadgeTextAttended
+                      : styles.attendanceBadgeTextPending,
                   ]}
                 >
-                  {isWithinRadius ? "Siap Presensi" : "Jarak Jauh"}
+                  {hasAttended ? 'Hadir' : 'Belum Presensi'}
                 </Text>
               </View>
             </View>
-          </View>
-
-          {/* Section: Verifikasi Sensor & Perangkat */}
-          <View style={styles.sectionBlock}>
-            <SensorChecklist isLocationAccurate={true} isMockDetected={false} />
-          </View>
-
-          {/* Error Banner jika ada */}
-          {!!attendanceError && (
-            <View style={styles.errorAlertBox}>
-              <Feather name="alert-triangle" size={16} color="#B91C1C" />
-              <Text style={styles.errorAlertText}>{attendanceError}</Text>
-            </View>
-          )}
-
-          {/* Already Attended Card */}
-          {hasAttended && (
-            <View style={styles.successAttendanceCard}>
-              <View style={styles.successIconCircle}>
-                <Feather name="check" size={24} color="#047857" />
-              </View>
-              <View style={styles.successTextCol}>
-                <Text style={styles.successTitle}>Presensi Berhasil Diverifikasi</Text>
-                <Text style={styles.successSubtitle}>
-                  Tercatat pada: {formatAttendanceTime(attendanceRecord.recordedAt)} WIB
-                </Text>
-                <Text style={styles.successRadius}>Radius GPS: {distance} meter (Valid)</Text>
-              </View>
-            </View>
-          )}
-
-          {/* Action Buttons */}
-          {!hasAttended ? (
-            <View style={styles.actionButtonGroup}>
-              {/* Primary: Kirim Presensi */}
-              <TouchableOpacity
-                style={[
-                  styles.primaryPresensiBtn,
-                  (!isOpen || submitting) && styles.disabledBtn,
-                ]}
-                disabled={!isOpen || submitting}
-                onPress={handlePresensi}
-                activeOpacity={0.85}
-              >
-                {submitting ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <>
-                    <Ionicons name="finger-print-outline" size={20} color="#FFFFFF" style={{ marginRight: 8 }} />
-                    <Text style={styles.primaryPresensiBtnText}>
-                      {isOpen ? "Kirim Presensi Sekarang" : "Sesi Praktikum Tertutup"}
-                    </Text>
-                  </>
-                )}
-              </TouchableOpacity>
-
-              {/* Secondary: Kalibrasi Ulang GPS */}
-              <TouchableOpacity
-                style={styles.calibrateBtn}
-                onPress={handleCalibrate}
-                disabled={isCalibrating}
-                activeOpacity={0.8}
-              >
-                {isCalibrating ? (
-                  <ActivityIndicator size="small" color={LaboraColors.primary} />
-                ) : (
-                  <>
-                    <Feather name="refresh-cw" size={16} color={LaboraColors.primary} style={{ marginRight: 6 }} />
-                    <Text style={styles.calibrateBtnText}>Kalibrasi Ulang GPS</Text>
-                  </>
-                )}
-              </TouchableOpacity>
-            </View>
-          ) : null}
-
-          {/* Ketentuan Presensi Footer Info */}
-          <View style={styles.policyNoticeBox}>
-            <View style={styles.policyIconCircle}>
-              <Feather name="info" size={16} color={LaboraColors.primary} />
-            </View>
-            <View style={styles.policyTextCol}>
-              <Text style={styles.policyHeading}>Ketentuan Presensi</Text>
-              <Text style={styles.policyText}>
-                Presensi hanya diakui jika perangkat Anda terdeteksi dalam zona perimeter 30 meter dan berstatus aktif selama jam operasional modul. Tindakan manipulasi koordinat akan otomatis membatalkan kehadiran.
-              </Text>
-            </View>
+            <Text style={styles.attendanceBoxSubtext}>
+              {hasAttended
+                ? 'Presensi Anda telah berhasil tercatat pada sesi ini'
+                : 'Anda belum melakukan presensi pada sesi ini'}
+            </Text>
           </View>
         </View>
+
+        {/* ================= 3. TOMBOL AKSI ================= */}
+        <View style={styles.actionButtonsContainer}>
+          {/* Tombol Utama: Presensi */}
+          <TouchableOpacity
+            style={[
+              styles.primaryButton,
+              (hasAttended || !isOpen) && styles.primaryButtonDisabled,
+            ]}
+            onPress={handlePresensi}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="qr-code-outline" size={20} color="#FFFFFF" />
+            <Text style={styles.primaryButtonText}>
+              {hasAttended ? 'Sudah Presensi' : 'Presensi'}
+            </Text>
+          </TouchableOpacity>
+
+          {/* Tombol Kedua: Lihat Lokasi Lab */}
+          <TouchableOpacity
+            style={styles.secondaryButton}
+            onPress={handleLihatLokasiLab}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="location-outline" size={19} color={COLOR_MAROON} />
+            <Text style={styles.secondaryButtonText}>Lihat Lokasi Lab</Text>
+          </TouchableOpacity>
+
+          {/* Tombol Ketiga: Ajukan Izin */}
+          <TouchableOpacity
+            style={styles.secondaryButton}
+            onPress={handleAjukanIzin}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="paper-plane-outline" size={18} color={COLOR_MAROON} />
+            <Text style={styles.secondaryButtonText}>Ajukan Izin</Text>
+          </TouchableOpacity>
+        </View>
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 
-function formatAttendanceTime(recordedAt: string) {
-  try {
-    const d = new Date(recordedAt);
-    return d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
-  } catch {
-    return "-";
-  }
-}
-
 const styles = StyleSheet.create({
-  safeArea: {
+  screen: {
     flex: 1,
-    backgroundColor: LaboraColors.background,
+    backgroundColor: COLOR_BG,
   },
-  topBar: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: Spacing.four,
-    paddingVertical: 12,
-    backgroundColor: LaboraColors.background,
-    borderBottomWidth: 1,
-    borderBottomColor: LaboraColors.cardBorder,
-  },
-  iconNavBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: LaboraColors.card,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  topBarTitle: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: LaboraColors.primary,
-  },
-  avatarCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: LaboraColors.primary,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarInitial: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: "#FFFFFF",
+  centerContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: s(24),
   },
   scrollContent: {
-    paddingHorizontal: Spacing.four,
-    paddingTop: 16,
-    paddingBottom: 40,
-    maxWidth: MaxContentWidth,
-    alignSelf: "center",
-    width: "100%",
-  },
-  container: {
-    gap: 16,
-  },
-  topicHeader: {
-    gap: 4,
-  },
-  topicSubtitle: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: LaboraColors.primary,
-    letterSpacing: 0.6,
-  },
-  topicTitle: {
-    fontSize: 20,
-    fontWeight: "800",
-    color: LaboraColors.textPrimary,
+    flexGrow: 1,
+    paddingBottom: s(36),
   },
 
-  /* 2 Info Cards */
-  infoTwoColRow: {
-    flexDirection: "row",
-    gap: 10,
+  /* ================= 1. HEADER ================= */
+  headerBackground: {
+    width: '100%',
+    backgroundColor: '#64102A',
+    paddingHorizontal: s(16),
+    paddingBottom: s(18),
+    position: 'relative',
+    overflow: 'hidden',
   },
-  infoCard: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: LaboraColors.card,
-    borderRadius: 16,
-    padding: 12,
+  headerContentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  backButton: {
+    width: s(40),
+    height: s(40),
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    fontSize: s(18),
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.3,
+  },
+  headerRightPlaceholder: {
+    width: s(40),
+  },
+
+  /* ================= 2. ASISTEN DETAIL CARD ================= */
+  assistantDetailCard: {
+    backgroundColor: COLOR_WHITE,
+    borderRadius: s(20),
+    marginHorizontal: s(16),
+    marginTop: s(14),
+    padding: s(18),
     borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    gap: 10,
+    borderColor: COLOR_CARD_BORDER,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
   },
-  infoIconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: LaboraColors.blush,
-    alignItems: "center",
-    justifyContent: "center",
+  cardHeaderTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
-  infoCardContent: {
+  flaskAvatar: {
+    width: s(48),
+    height: s(48),
+    borderRadius: s(14),
+    backgroundColor: '#FDF2F4',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: s(14),
+  },
+  cardHeaderTitleCol: {
     flex: 1,
   },
-  infoCardLabel: {
-    fontSize: 10,
-    fontWeight: "600",
-    color: LaboraColors.textMuted,
+  courseTitle: {
+    fontSize: s(16),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+    lineHeight: s(22),
   },
-  infoCardMain: {
-    fontSize: 12,
-    fontWeight: "800",
-    color: LaboraColors.textPrimary,
+  classSubtitle: {
+    fontSize: s(14),
+    fontWeight: '500',
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(2),
   },
-  infoCardSub: {
-    fontSize: 10,
-    color: LaboraColors.textSecondary,
-  },
-  infoCardSubHighlight: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: LaboraColors.warning,
+  cardDivider: {
+    height: 1,
+    backgroundColor: COLOR_DIVIDER,
+    marginVertical: s(14),
   },
 
-  /* Section Block */
-  sectionBlock: {
-    gap: 10,
+  /* Spesifikasi List */
+  specsList: {
+    gap: s(14),
   },
-  sectionHeaderRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
+  specItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  sectionTitleWithIcon: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
+  specLabelGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(10),
+    flex: 1,
   },
-  sectionTitle: {
-    fontSize: 15,
-    fontWeight: "800",
-    color: LaboraColors.textPrimary,
+  specLabel: {
+    fontSize: s(13.5),
+    color: COLOR_TEXT_DARK,
+    fontWeight: '500',
   },
-  realtimePill: {
-    backgroundColor: LaboraColors.surfaceAlt,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 9999,
+  specValueDark: {
+    fontSize: s(13.5),
+    color: COLOR_TEXT_DARK,
+    fontWeight: '600',
+    textAlign: 'right',
   },
-  realtimePillText: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: LaboraColors.textSecondary,
+  specValueBold: {
+    fontSize: s(14),
+    color: COLOR_TEXT_DARK,
+    fontWeight: '700',
+    textAlign: 'right',
+  },
+  scheduleValueCol: {
+    alignItems: 'flex-end',
   },
 
-  /* Radius Banner */
-  radiusValidBanner: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    borderRadius: 16,
-    padding: 12,
+  /* Status Pill Badge */
+  statusPillBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: s(10),
+    paddingVertical: s(4),
+    borderRadius: s(12),
+    gap: s(5),
+  },
+  statusGreenDot: {
+    width: s(6),
+    height: s(6),
+    borderRadius: s(3),
+    backgroundColor: '#15803D',
+  },
+  statusPillOpen: {
+    backgroundColor: '#DCFCE7',
+  },
+  statusPillScheduled: {
+    backgroundColor: '#F1F5F9',
+  },
+  statusPillText: {
+    fontSize: s(12),
+    fontWeight: '700',
+  },
+  statusPillTextOpen: {
+    color: '#15803D',
+  },
+  statusPillTextScheduled: {
+    color: '#475569',
+  },
+
+  /* ================= 3. DUA TOMBOL AKSI ================= */
+  actionButtonsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: s(16),
+    marginTop: s(16),
+    gap: s(12),
+  },
+  openSessionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLOR_BUTTON,
+    borderRadius: s(14),
+    paddingVertical: s(13),
+    gap: s(8),
+    shadowColor: COLOR_BUTTON,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  openSessionBtnText: {
+    fontSize: s(14),
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  closeSessionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLOR_WHITE,
+    borderWidth: 1.5,
+    borderColor: COLOR_BUTTON,
+    borderRadius: s(14),
+    paddingVertical: s(13),
+    gap: s(8),
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 3,
+    elevation: 1,
+  },
+  closeSessionBtnText: {
+    fontSize: s(14),
+    fontWeight: '700',
+    color: COLOR_BUTTON,
+  },
+  btnDisabledStyle: {
+    opacity: 0.45,
+  },
+
+  /* ================= 4. MENU NAVIGASI KARTU ================= */
+  navigationCardsContainer: {
+    paddingHorizontal: s(16),
+    marginTop: s(14),
+    gap: s(10),
+  },
+  navMenuCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLOR_WHITE,
+    borderRadius: s(16),
+    paddingVertical: s(15),
+    paddingHorizontal: s(16),
     borderWidth: 1,
+    borderColor: COLOR_CARD_BORDER,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 2,
   },
-  radiusValidOk: {
-    backgroundColor: "#F0FDF4",
-    borderColor: "#DCFCE7",
+  navMenuLeftGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(12),
   },
-  radiusValidWarn: {
-    backgroundColor: "#FFFBEB",
-    borderColor: "#FEF3C7",
-  },
-  radiusValidLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    flex: 1,
-  },
-  radiusValidIconCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  radiusOkBg: {
-    backgroundColor: "#DCFCE7",
-  },
-  radiusWarnBg: {
-    backgroundColor: "#FEF3C7",
-  },
-  radiusValidTitle: {
-    fontSize: 13,
-    fontWeight: "800",
-    color: LaboraColors.textPrimary,
-  },
-  radiusValidSubtitle: {
-    fontSize: 11,
-    color: LaboraColors.textSecondary,
-  },
-  readyPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-  },
-  readyOk: {
-    backgroundColor: "#DCFCE7",
-  },
-  readyWarn: {
-    backgroundColor: "#FEF3C7",
-  },
-  readyPillText: {
-    fontSize: 11,
-    fontWeight: "800",
-  },
-  readyOkText: {
-    color: "#047857",
-  },
-  readyWarnText: {
-    color: "#B45309",
+  navMenuTitle: {
+    fontSize: s(14.5),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
   },
 
-  /* Action Buttons */
-  actionButtonGroup: {
-    gap: 10,
-    marginTop: 4,
+  /* ================= 5. MODAL MONITORING PRESENSI ================= */
+  monitoringModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-end',
   },
-  primaryPresensiBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: LaboraColors.primary,
-    borderRadius: 14,
-    paddingVertical: 14,
-    shadowColor: LaboraColors.primary,
+  monitoringModalSheet: {
+    backgroundColor: COLOR_WHITE,
+    borderTopLeftRadius: s(24),
+    borderTopRightRadius: s(24),
+    maxHeight: '80%',
+    paddingHorizontal: s(18),
+    paddingTop: s(18),
+    paddingBottom: s(30),
+  },
+  monitoringModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: s(14),
+    borderBottomWidth: 1,
+    borderBottomColor: COLOR_DIVIDER,
+  },
+  monitoringModalTitle: {
+    fontSize: s(17),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+  },
+  monitoringModalSubtitle: {
+    fontSize: s(13),
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(2),
+  },
+  recapSummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginVertical: s(14),
+    gap: s(10),
+  },
+  recapItemBox: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderRadius: s(12),
+    paddingVertical: s(12),
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  recapNumber: {
+    fontSize: s(20),
+    fontWeight: '800',
+  },
+  recapLabel: {
+    fontSize: s(11),
+    color: COLOR_TEXT_MUTED,
+    fontWeight: '600',
+    marginTop: s(2),
+  },
+  recapSectionTitle: {
+    fontSize: s(14),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+    marginBottom: s(10),
+  },
+  recapRecordsList: {
+    maxHeight: s(280),
+  },
+  studentAttendanceCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(12),
+    padding: s(12),
+    marginBottom: s(8),
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+  },
+  studentInitialAvatar: {
+    width: s(36),
+    height: s(36),
+    borderRadius: s(18),
+    backgroundColor: '#DCFCE7',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: s(12),
+  },
+  studentInitialText: {
+    fontSize: s(14),
+    fontWeight: '700',
+    color: '#15803D',
+  },
+  studentAttendanceInfo: {
+    flex: 1,
+  },
+  studentNameText: {
+    fontSize: s(13.5),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+  },
+  studentTimeText: {
+    fontSize: s(12),
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(2),
+  },
+  badgeHadir: {
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: s(8),
+    paddingVertical: s(3),
+    borderRadius: s(10),
+  },
+  badgeHadirText: {
+    fontSize: s(11),
+    fontWeight: '700',
+    color: '#15803D',
+  },
+  badgeIzin: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: s(8),
+    paddingVertical: s(3),
+    borderRadius: s(10),
+  },
+  badgeIzinText: {
+    fontSize: s(11),
+    fontWeight: '700',
+    color: '#D97706',
+  },
+  emptyAttendanceWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: s(30),
+    paddingHorizontal: s(20),
+  },
+  emptyAttendanceText: {
+    fontSize: s(13),
+    color: COLOR_TEXT_MUTED,
+    textAlign: 'center',
+    marginTop: s(8),
+    lineHeight: s(18),
+  },
+
+  /* ================= 6. PRAKTIKAN VIEW STYLES ================= */
+  detailCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(20),
+    marginHorizontal: s(16),
+    marginTop: s(14),
+    padding: s(16),
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  courseBanner: {
+    backgroundColor: COLOR_MAROON,
+    borderRadius: s(14),
+    padding: s(14),
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: s(16),
+  },
+  flaskBadge: {
+    width: s(44),
+    height: s(44),
+    borderRadius: s(12),
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: s(12),
+  },
+  courseBannerTextCol: {
+    flex: 1,
+  },
+  courseBannerTitle: {
+    color: '#FFFFFF',
+    fontSize: s(16),
+    fontWeight: '700',
+  },
+  courseBannerSubtitle: {
+    color: '#F8D7DA',
+    fontSize: s(12),
+    fontWeight: '500',
+    marginTop: s(2),
+  },
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingVertical: s(8),
+    gap: s(12),
+  },
+  infoCol: {
+    flex: 1,
+  },
+  infoLabel: {
+    color: COLOR_TEXT_MUTED,
+    fontSize: s(12),
+    fontWeight: '500',
+  },
+  infoValue: {
+    color: COLOR_TEXT_DARK,
+    fontSize: s(14),
+    fontWeight: '600',
+    marginTop: s(2),
+  },
+  rowDivider: {
+    height: 1,
+    backgroundColor: COLOR_DIVIDER,
+    marginVertical: s(4),
+  },
+  statusHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  statusLabelTitle: {
+    color: COLOR_TEXT_MUTED,
+    fontSize: s(12),
+    fontWeight: '500',
+  },
+  statusPill: {
+    paddingHorizontal: s(10),
+    paddingVertical: s(2),
+    borderRadius: s(12),
+  },
+  statusPillOpenPraktikan: {
+    backgroundColor: '#DCFCE7',
+  },
+  statusPillClosedPraktikan: {
+    backgroundColor: '#F1F5F9',
+  },
+  statusPillTextOpenPraktikan: {
+    color: '#15803D',
+    fontSize: s(11),
+    fontWeight: '700',
+  },
+  statusPillTextClosedPraktikan: {
+    color: '#64748B',
+    fontSize: s(11),
+    fontWeight: '700',
+  },
+  statusSubtext: {
+    color: COLOR_TEXT_MUTED,
+    fontSize: s(11),
+    marginTop: s(2),
+  },
+  attendanceBox: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: s(12),
+    padding: s(12),
+    marginTop: s(12),
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  attendanceHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  attendanceBoxTitle: {
+    color: COLOR_TEXT_DARK,
+    fontSize: s(13),
+    fontWeight: '600',
+  },
+  attendanceBadge: {
+    paddingHorizontal: s(8),
+    paddingVertical: s(2),
+    borderRadius: s(10),
+  },
+  attendanceBadgeAttended: {
+    backgroundColor: '#DCFCE7',
+  },
+  attendanceBadgePending: {
+    backgroundColor: '#FEF3C7',
+  },
+  attendanceBadgeText: {
+    fontSize: s(11),
+    fontWeight: '700',
+  },
+  attendanceBadgeTextAttended: {
+    color: '#16A34A',
+  },
+  attendanceBadgeTextPending: {
+    color: '#D97706',
+  },
+  attendanceBoxSubtext: {
+    color: COLOR_TEXT_MUTED,
+    fontSize: s(11),
+    marginTop: s(4),
+  },
+  actionButtonsContainer: {
+    paddingHorizontal: s(16),
+    marginTop: s(16),
+    gap: s(10),
+  },
+  primaryButton: {
+    backgroundColor: COLOR_MAROON,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: s(13),
+    borderRadius: s(14),
+    gap: s(8),
+    shadowColor: COLOR_MAROON,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.25,
     shadowRadius: 8,
-    elevation: 3,
+    elevation: 4,
   },
-  primaryPresensiBtnText: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#FFFFFF",
+  primaryButtonDisabled: {
+    backgroundColor: '#CBD5E1',
+    shadowOpacity: 0,
+    elevation: 0,
   },
-  calibrateBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: LaboraColors.surfaceAlt,
-    borderRadius: 14,
-    paddingVertical: 12,
+  primaryButtonText: {
+    color: '#FFFFFF',
+    fontSize: s(14),
+    fontWeight: '700',
   },
-  calibrateBtnText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: LaboraColors.primary,
+  secondaryButton: {
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: s(12),
+    borderRadius: s(14),
+    borderWidth: 1.5,
+    borderColor: COLOR_MAROON,
+    gap: s(6),
   },
-  disabledBtn: {
-    opacity: 0.6,
-  },
-
-  /* Policy notice */
-  policyNoticeBox: {
-    flexDirection: "row",
-    backgroundColor: LaboraColors.card,
-    borderRadius: 16,
-    padding: 14,
-    gap: 10,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-  },
-  policyIconCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: LaboraColors.blush,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  policyTextCol: {
-    flex: 1,
-    gap: 4,
-  },
-  policyHeading: {
-    fontSize: 12,
-    fontWeight: "800",
-    color: LaboraColors.textPrimary,
-  },
-  policyText: {
-    fontSize: 11,
-    color: LaboraColors.textSecondary,
-    lineHeight: 16,
-  },
-
-  /* Success card */
-  successAttendanceCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#F0FDF4",
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: "#DCFCE7",
-    gap: 12,
-  },
-  successIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: "#DCFCE7",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  successTextCol: {
-    flex: 1,
-    gap: 2,
-  },
-  successTitle: {
-    fontSize: 14,
-    fontWeight: "800",
-    color: "#047857",
-  },
-  successSubtitle: {
-    fontSize: 12,
-    color: "#065F46",
-  },
-  successRadius: {
-    fontSize: 11,
-    color: "#047857",
-    fontWeight: "600",
-  },
-
-  /* Error state */
-  errorAlertBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#FEF2F2",
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "#FEE2E2",
-    gap: 8,
-  },
-  errorAlertText: {
-    color: "#B91C1C",
-    fontSize: 12,
-    flex: 1,
-    fontWeight: "600",
-  },
-  centerContainer: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 24,
+  secondaryButtonText: {
+    color: COLOR_MAROON,
+    fontSize: s(13),
+    fontWeight: '700',
   },
   errorTitle: {
-    fontSize: 18,
-    fontWeight: "800",
-    color: LaboraColors.textPrimary,
-    marginBottom: 8,
+    fontSize: s(18),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+    marginTop: s(12),
   },
-  errorText: {
-    fontSize: 13,
-    color: LaboraColors.textSecondary,
-    textAlign: "center",
-    marginBottom: 16,
+  errorSubtitle: {
+    fontSize: s(13),
+    color: COLOR_TEXT_MUTED,
+    textAlign: 'center',
+    marginTop: s(6),
+    lineHeight: s(18),
   },
-  backButtonPill: {
-    backgroundColor: LaboraColors.primary,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 12,
+  errorBackButton: {
+    marginTop: s(18),
+    backgroundColor: COLOR_MAROON,
+    paddingHorizontal: s(24),
+    paddingVertical: s(10),
+    borderRadius: s(20),
   },
-  backButtonPillText: {
-    color: "#FFFFFF",
-    fontWeight: "700",
-    fontSize: 13,
+  errorBackButtonText: {
+    color: '#FFFFFF',
+    fontSize: s(13),
+    fontWeight: '600',
   },
 });

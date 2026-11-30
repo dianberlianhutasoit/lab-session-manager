@@ -410,7 +410,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     [attendances, ownedSessionIds]
   );
   const ownedFines = useMemo(
-    () => fines.filter((item) => ownedLabIds.has(item.labId)),
+    () => fines.filter((item) => Boolean(item.labId && ownedLabIds.has(item.labId))),
     [fines, ownedLabIds]
   );
 

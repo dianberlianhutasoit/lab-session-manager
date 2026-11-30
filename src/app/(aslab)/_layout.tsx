@@ -39,6 +39,9 @@ export default function AslabLayout() {
   }
 
   if (profile.role !== 'aslab') {
+    if (profile.role === 'praktikan') {
+      return <Redirect href={'/praktikan' as Href} />;
+    }
     return <Redirect href={'/' as Href} />;
   }
 

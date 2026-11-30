@@ -1,6 +1,4 @@
-import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
-import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
 import * as XLSX from 'xlsx';
 
@@ -125,13 +123,19 @@ export async function downloadBulkTemplate(
     await targetFile.write(new Uint8Array(bytes));
   }
 
-  const canShare = await Sharing.isAvailableAsync();
-  if (canShare) {
-    await Sharing.shareAsync(targetFile.uri, {
-      mimeType,
-      dialogTitle: `Unduh ${fileName}`,
-      UTI: format === 'csv' ? 'public.comma-separated-values-text' : 'org.openxmlformats.spreadsheetml.sheet',
-    });
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const Sharing = require('expo-sharing');
+    const canShare = await Sharing.isAvailableAsync();
+    if (canShare) {
+      await Sharing.shareAsync(targetFile.uri, {
+        mimeType,
+        dialogTitle: `Unduh ${fileName}`,
+        UTI: format === 'csv' ? 'public.comma-separated-values-text' : 'org.openxmlformats.spreadsheetml.sheet',
+      });
+    }
+  } catch (err) {
+    console.warn('[BulkImport] expo-sharing tidak tersedia di build ini:', err);
   }
 
   return { fileName, uri: targetFile.uri };
@@ -300,6 +304,20 @@ export async function pickAndParseSpreadsheetFile(): Promise<{
   fileName: string;
   records: Record<string, unknown>[];
 } | null> {
+  let DocumentPicker: any = null;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    DocumentPicker = require('expo-document-picker');
+  } catch (err) {
+    console.warn('[BulkImport] expo-document-picker tidak tersedia:', err);
+  }
+
+  if (!DocumentPicker || typeof DocumentPicker.getDocumentAsync !== 'function') {
+    throw new Error(
+      "Modul native 'expo-document-picker' belum terpasang di build ini. Jalankan kompilasi Development Build untuk menggunakan fitur import spreadsheet."
+    );
+  }
+
   const result = await DocumentPicker.getDocumentAsync({
     type: [
       'text/csv',

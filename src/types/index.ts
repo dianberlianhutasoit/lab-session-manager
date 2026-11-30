@@ -142,19 +142,38 @@ export interface SprintAttendanceDoc {
 /**
  * Sprint 4 Contract — fines/{sessionId_studentId} (Read by Dev A)
  */
-export type FineStatus = "unpaid" | "pending" | "paid" | "waived";
+export type FineStatus =
+  | "unpaid"
+  | "pending"
+  | "paid"
+  | "waived"
+  | "BELUM_DIBAYAR"
+  | "MENUNGGU"
+  | "LUNAS"
+  | "DIBEBASKAN";
 
 export interface FineDoc {
   id: string;
   studentId: string;
   sessionId: string;
-  labId: string;
+  labId?: string;
   amount: number;
   reason: string;
   status: FineStatus;
   createdAt: string;
   paidAt?: string;
+  // UI and backward compatibility fields
+  userId?: string;
+  title?: string;
+  courseName?: string;
+  sessionFull?: string;
+  tolerance?: string;
+  checkInTime?: string;
+  paymentDate?: string;
+  paymentMethod?: string;
 }
+
+export type FineItem = FineDoc;
 
 /**
  * Payload Form untuk Tambah / Edit Laboratorium
@@ -388,6 +407,8 @@ export interface SessionScheduleFormInput {
   status?: SessionStatus;
 }
 
+// Note: FineDoc, FineItem, and FineStatus are defined above.
+
 // ==========================================
 // SPRINT 4 FROZEN SCHEMA CONTRACTS
 // ==========================================
@@ -437,4 +458,3 @@ export interface AttendanceDoc {
   isLate: boolean;
   lateMinutes: number;
 }
-

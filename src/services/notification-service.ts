@@ -69,8 +69,7 @@ export async function registerForPushNotificationsAsync(): Promise<
       name: "Default Notifications",
       importance: AndroidImportance.MAX,
       vibrationPattern: [0, 250, 250, 250],
-      lightColor: "#208AEF",
-      sound: "default",
+      lightColor: '#208AEF',
     });
   }
 
@@ -123,6 +122,10 @@ export async function registerForPushNotificationsAsync(): Promise<
 /**
  * Mengirim push notification ke satu atau beberapa perangkat melalui Expo Push Service.
  * Endpoint resmi: https://exp.host/--/api/v2/push/send
+ * 
+ * Catatan: Mengirim setiap token secara terpisah (atau chunked per target) menggunakan
+ * Promise.allSettled untuk mencegah error PUSH_TOO_MANY_EXPERIENCE_IDS jika terdapat
+ * token dari project/akun Expo yang berbeda di database.
  */
 export async function sendPushNotification(
   payload: PushNotificationPayload,
@@ -142,47 +145,66 @@ export async function sendPushNotification(
     };
   }
 
-  const messages = targetTokens.map((token) => ({
-    to: token,
-    sound: payload.sound ?? "default",
-    title: payload.title,
-    body: payload.body,
-    data: payload.data ?? {},
-    priority: payload.priority ?? "high",
-    channelId: "default",
-  }));
+  // Kirim per-token secara paralel agar token dari project berbeda tidak saling menggagalkan (PUSH_TOO_MANY_EXPERIENCE_IDS)
+  const sendPromises = targetTokens.map(async (token) => {
+    const message = {
+      to: token,
+      sound: payload.sound ?? 'default',
+      title: payload.title,
+      body: payload.body,
+      data: payload.data ?? {},
+      priority: payload.priority ?? 'high',
+      channelId: 'default',
+    };
+
+    try {
+      const response = await fetch('https://exp.host/--/api/v2/push/send', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Accept-encoding': 'gzip, deflate',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(message),
+      });
+
+      if (!response.ok) {
+        const errText = await response.text();
+        console.warn(`[NotificationService] Token ${token} gagal dikirim (${response.status}):`, errText);
+        return { success: false, error: `HTTP ${response.status}: ${errText}`, token };
+      }
+
+      const resData = await response.json();
+      return { success: true, response: resData, token };
+    } catch (netErr) {
+      const msg = netErr instanceof Error ? netErr.message : 'Network error';
+      console.warn(`[NotificationService] Kesalahan jaringan untuk token ${token}:`, msg);
+      return { success: false, error: msg, token };
+    }
+  });
 
   try {
-    const response = await fetch("https://exp.host/--/api/v2/push/send", {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Accept-encoding": "gzip, deflate",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(messages),
-    });
+    const results = await Promise.allSettled(sendPromises);
+    const fulfilled = results
+      .filter((r): r is PromiseFulfilledResult<{ success: boolean; error?: string; response?: any; token: string }> => r.status === 'fulfilled')
+      .map((r) => r.value);
 
-    if (!response.ok) {
-      const errText = await response.text();
-      console.error(
-        "[NotificationService] Gagal mengirim push notification:",
-        response.status,
-        errText,
-      );
+    const hasSuccess = fulfilled.some((f) => f.success);
+    const failures = fulfilled.filter((f) => !f.success);
+
+    if (failures.length > 0 && !hasSuccess) {
       return {
         success: false,
-        error: `HTTP ${response.status}: ${errText}`,
+        error: failures.map((f) => f.error).join('; '),
       };
     }
 
-    const data = await response.json();
-    return { success: true, response: data };
+    return {
+      success: true,
+      response: fulfilled.filter((f) => f.success).map((f) => f.response),
+    };
   } catch (error) {
-    console.error(
-      "[NotificationService] Kesalahan jaringan saat mengirim notifikasi:",
-      error,
-    );
+    console.error('[NotificationService] Kesalahan saat mengirim notifikasi:', error);
     return {
       success: false,
       error:

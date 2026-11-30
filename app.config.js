@@ -35,7 +35,7 @@ module.exports = ({ config }) => {
     process.env.GOOGLE_MAPS_API_KEY ||
     existingPluginKey ||
     config.android?.config?.googleMaps?.apiKey ||
-    'NOT_CONFIGURED';
+    'AIzaSyA2tIUim_FpW1ytktRUwDast34TJlD0Swo';
 
   const mapsPluginConfig = [
     'react-native-maps',

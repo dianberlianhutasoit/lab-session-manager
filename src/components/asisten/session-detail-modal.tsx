@@ -54,13 +54,19 @@ function getFineBadgeMeta(status: FineStatus): {
 } {
   switch (status) {
     case 'unpaid':
+    case 'BELUM_DIBAYAR':
       return { label: 'Denda: unpaid', bg: '#FEE2E2', color: '#B91C1C' };
     case 'pending':
+    case 'MENUNGGU':
       return { label: 'Denda: pending', bg: '#FEF3C7', color: '#B45309' };
     case 'paid':
+    case 'LUNAS':
       return { label: 'Denda: paid', bg: '#DCFCE7', color: '#15803D' };
     case 'waived':
+    case 'DIBEBASKAN':
       return { label: 'Denda: waived', bg: '#E0F2FE', color: '#0369A1' };
+    default:
+      return { label: 'Denda', bg: '#F1F5F9', color: '#475569' };
   }
 }
 

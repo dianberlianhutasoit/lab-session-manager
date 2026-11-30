@@ -289,7 +289,7 @@ export default function AslabDashboardScreen() {
             <View style={{ gap: 8 }}>
               {filteredFines.slice(0, 5).map((fine) => {
                 const student = userMap.get(fine.studentId);
-                const lab = labMap.get(fine.labId);
+                const lab = fine.labId ? labMap.get(fine.labId) : undefined;
                 const statusColor =
                   fine.status === 'paid'
                     ? LaboraColors.successDark

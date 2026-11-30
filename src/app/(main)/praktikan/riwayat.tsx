@@ -1,559 +1,933 @@
-import { CircularGauge } from "@/components/labora/CircularGauge";
-import { LaboraColors, MaxContentWidth, Spacing } from "@/constants/theme";
-import { useAuth } from "@/context/auth-context";
-import { useSessionContext } from "@/context/session-context";
-import { Feather } from "@expo/vector-icons";
-import { Stack, useRouter } from "expo-router";
-import { useMemo } from "react";
+import React, { useMemo, useState } from 'react';
+import { Stack, useRouter, type Href } from 'expo-router';
 import {
-  FlatList,
-  SafeAreaView,
+  Alert,
+  Dimensions,
+  Image,
+  RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
-} from "react-native";
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useSessionContext } from '@/context/session-context';
+import { useAuth } from '@/context/auth-context';
+
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+const s = (val: number) => Math.round(val * SCALE);
+
+// Color tokens matching modern brand system
+const COLOR_BG = '#FFFFFF';
+const COLOR_MAROON = '#64102A';
+const COLOR_TEXT_DARK = '#1E293B';
+const COLOR_TEXT_MUTED = '#64748B';
+
+type TabType = 'kehadiran' | 'izin';
+type AttendanceFilter = 'ALL' | 'HADIR' | 'IZIN' | 'TERLAMBAT';
+type AttendanceStatusType = 'hadir' | 'izin' | 'terlambat';
+
+const MONTH_NAMES_INDO = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+];
+
+const DAY_NAMES_INDO = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+
+function formatDateIndo(dateStr?: string) {
+  if (!dateStr) return '';
+  try {
+    const d = new Date(dateStr);
+    if (!isNaN(d.getTime())) {
+      const day = DAY_NAMES_INDO[d.getDay()];
+      const dateNum = d.getDate();
+      const month = MONTH_NAMES_INDO[d.getMonth()].slice(0, 3);
+      const year = d.getFullYear();
+      return `${day}, ${dateNum} ${month} ${year}`;
+    }
+  } catch {}
+  return dateStr;
+}
 
 export default function PraktikanRiwayatScreen() {
   const router = useRouter();
-  const { attendance, sessions, schedules, permissions } = useSessionContext();
-  const { profile } = useAuth();
-  const practitioner = profile;
+  const safeAreaInsets = useSafeAreaInsets();
+  const [activeTab, setActiveTab] = useState<TabType>('kehadiran');
+  const [statusFilter, setStatusFilter] = useState<AttendanceFilter>('ALL');
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const myAttendance = useMemo(() => {
-    return attendance
-      .filter((record) => record.userId === practitioner?.id)
+  const { attendance, sessions, schedules, leaveRequests, loading } = useSessionContext();
+  const { profile } = useAuth();
+  const practitionerId = profile?.id;
+
+  // 1. Data Riwayat Kehadiran Pengguna (100% Real-time dari Database / Context)
+  const attendanceList = useMemo(() => {
+    // Ambil data presensi pengguna yang sedang login
+    const userRecords = attendance
+      .filter((record) => !practitionerId || record.userId === practitionerId)
       .flatMap((record) => {
         const session = sessions.find((item) => item.id === record.sessionId);
         const schedule = session
           ? schedules.find((item) => item.id === session.scheduleId)
           : undefined;
         return schedule ? [{ record, schedule, session }] : [];
+      });
+
+    // Ambil izin yang telah disetujui (APPROVED) sebagai bagian dari riwayat kehadiran berstatus Izin
+    const approvedLeaves = leaveRequests
+      .filter(
+        (req) =>
+          (!practitionerId || req.userId === practitionerId) &&
+          req.status === 'APPROVED'
+      )
+      .flatMap((req) => {
+        const session = sessions.find((item) => item.id === req.sessionId);
+        const schedule = session
+          ? schedules.find((item) => item.id === session.scheduleId)
+          : undefined;
+        // Hindari duplikasi jika sudah tercatat presensi
+        const alreadyInAttendance = userRecords.some((r) => r.session?.id === session?.id);
+        if (alreadyInAttendance) return [];
+        return schedule
+          ? [
+              {
+                record: {
+                  id: `leave-att-${req.id}`,
+                  sessionId: req.sessionId,
+                  userId: req.userId,
+                  recordedAt: req.reviewedAt || req.submittedAt,
+                },
+                schedule,
+                session,
+                isApprovedLeave: true,
+              },
+            ]
+          : [];
+      });
+
+    const combined = [...userRecords, ...approvedLeaves].sort((a, b) =>
+      b.record.recordedAt.localeCompare(a.record.recordedAt)
+    );
+
+    return combined.map((item) => {
+      if ('isApprovedLeave' in item && item.isApprovedLeave) {
+        return {
+          ...item,
+          status: 'Izin',
+          statusType: 'izin' as AttendanceStatusType,
+        };
+      }
+
+      // Hitung keterlambatan berdasarkan waktu sesi + toleransi 10 menit
+      let isLate = false;
+      try {
+        if (item.schedule?.startTime && item.record?.recordedAt) {
+          const recDate = new Date(item.record.recordedAt);
+          if (!isNaN(recDate.getTime())) {
+            const [startHour, startMin] = item.schedule.startTime.split(':').map(Number);
+            const scheduledStart = new Date(recDate);
+            scheduledStart.setHours(startHour, startMin, 0, 0);
+            const toleranceMs = 10 * 60 * 1000;
+            if (recDate.getTime() > scheduledStart.getTime() + toleranceMs) {
+              isLate = true;
+            }
+          }
+        }
+      } catch {}
+
+      const status = isLate ? 'Terlambat' : 'Hadir';
+      const statusType: AttendanceStatusType = isLate ? 'terlambat' : 'hadir';
+
+      return {
+        ...item,
+        status,
+        statusType,
+      };
+    });
+  }, [attendance, sessions, schedules, leaveRequests, practitionerId]);
+
+  // Data Kehadiran yang Terfilter Berdasarkan Status
+  const filteredAttendanceList = useMemo(() => {
+    if (statusFilter === 'ALL') return attendanceList;
+    if (statusFilter === 'HADIR') return attendanceList.filter((item) => item.statusType === 'hadir');
+    if (statusFilter === 'IZIN') return attendanceList.filter((item) => item.statusType === 'izin');
+    if (statusFilter === 'TERLAMBAT') return attendanceList.filter((item) => item.statusType === 'terlambat');
+    return attendanceList;
+  }, [attendanceList, statusFilter]);
+
+  // 2. Data Riwayat Izin Pengguna (100% Real-time dari Database / Context)
+  const leaveList = useMemo(() => {
+    const userLeaves = leaveRequests
+      .filter((req) => !practitionerId || req.userId === practitionerId)
+      .map((req) => {
+        const session = sessions.find((s) => s.id === req.sessionId);
+        const schedule = session
+          ? schedules.find((s) => s.id === session.scheduleId)
+          : undefined;
+        return {
+          req,
+          schedule,
+          session,
+        };
       })
-      .sort((a, b) => b.record.recordedAt.localeCompare(a.record.recordedAt));
-  }, [attendance, sessions, schedules, practitioner?.id]);
+      .sort((a, b) => b.req.submittedAt.localeCompare(a.req.submittedAt));
 
-  const myPermissions = useMemo(() => {
-    return permissions.filter((p) => p.userId === practitioner?.id);
-  }, [permissions, practitioner?.id]);
+    return userLeaves.map((item) => {
+      let statusText = 'Menunggu';
+      let statusType: 'pending' | 'approved' | 'rejected' = 'pending';
+      if (item.req.status === 'APPROVED') {
+        statusText = 'Disetujui';
+        statusType = 'approved';
+      } else if (item.req.status === 'REJECTED') {
+        statusText = 'Ditolak';
+        statusType = 'rejected';
+      }
+      return {
+        ...item,
+        statusText,
+        statusType,
+      };
+    });
+  }, [leaveRequests, sessions, schedules, practitionerId]);
 
-  const hadirCount = myAttendance.length;
-  const izinCount = myPermissions.length;
-  const totalSessions = sessions.length;
-  const tepatWaktuCount = hadirCount;
-  const terlambatCount = 0;
-  const alpaCount = Math.max(0, totalSessions - (hadirCount + izinCount));
+  const onRefresh = () => {
+    setRefreshing(true);
+    setTimeout(() => {
+      setRefreshing(false);
+    }, 800);
+  };
 
-  const attendanceRate = totalSessions > 0
-    ? Math.min(100, Math.round(((hadirCount + izinCount) / totalSessions) * 1000) / 10)
-    : (hadirCount > 0 ? 100 : 0);
+  const handleSessionPress = (sessionId?: string) => {
+    if (sessionId) {
+      router.push(`/praktikan/${sessionId}` as Href);
+    }
+  };
 
-  const isUasEligible = attendanceRate >= 80;
-
-  const filteredHistory = myAttendance;
+  const handleAjukanIzinPress = () => {
+    router.push('/praktikan/izin' as Href);
+  };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <View style={styles.screen}>
+      <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* Top Bar Header */}
-      <View style={styles.topBar}>
-        <TouchableOpacity
-          style={styles.iconNavBtn}
-          onPress={() => router.back()}
-          activeOpacity={0.7}
-        >
-          <Feather name="arrow-left" size={20} color={LaboraColors.primary} />
-        </TouchableOpacity>
+      {/* ================= 1. HEADER BATIK DENGAN TOMBOL BACK ================= */}
+      <View
+        style={[
+          styles.headerBackground,
+          { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(10) },
+        ]}
+      >
+        <Image
+          source={require('@/assets/images/bg_batik.png')}
+          style={StyleSheet.absoluteFill}
+          resizeMode="cover"
+        />
 
-        <View style={styles.topBarCenter}>
-          <Text style={styles.topBarBrand}>LABORA</Text>
-          <Text style={styles.topBarTitle}>Izin & Riwayat</Text>
-        </View>
+        <View style={styles.headerContentRow}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() => router.back()}
+            activeOpacity={0.7}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          >
+            <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
+          </TouchableOpacity>
 
-        <View style={styles.avatarCircle}>
-          <Text style={styles.avatarInitial}>
-            {practitioner?.name?.trim().charAt(0).toUpperCase() || "P"}
-          </Text>
+          <Text style={styles.headerTitle}>Riwayat</Text>
+
+          <View style={styles.headerRightPlaceholder} />
         </View>
       </View>
 
-      <FlatList
-        data={filteredHistory}
-        keyExtractor={({ record }) => record.id}
-        contentContainerStyle={styles.listContainer}
+      {/* ================= 2. SEGMENTED TAB SWITCHER ================= */}
+      <View style={styles.tabSwitcherContainer}>
+        <TouchableOpacity
+          style={[
+            styles.tabButton,
+            activeTab === 'kehadiran' && styles.tabButtonActive,
+          ]}
+          onPress={() => setActiveTab('kehadiran')}
+          activeOpacity={0.8}
+        >
+          <Text
+            style={[
+              styles.tabButtonText,
+              activeTab === 'kehadiran' && styles.tabButtonTextActive,
+            ]}
+          >
+            Riwayat Kehadiran
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[
+            styles.tabButton,
+            activeTab === 'izin' && styles.tabButtonActive,
+          ]}
+          onPress={() => setActiveTab('izin')}
+          activeOpacity={0.8}
+        >
+          <Text
+            style={[
+              styles.tabButtonText,
+              activeTab === 'izin' && styles.tabButtonTextActive,
+            ]}
+          >
+            Riwayat Izin
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
-        ListHeaderComponent={
-          <View style={styles.headerBlock}>
-            {/* 1. Cumulative Attendance Card (Screen 8 Stitch) */}
-            <View style={styles.cumulativeCard}>
-              <View style={styles.cumulativeHeaderRow}>
-                <Text style={styles.cumulativeSubtitle}>AKUMULASI KEHADIRAN</Text>
-                <Text style={styles.cumulativeSemester}>Semester Ganjil 2024/2025</Text>
-              </View>
-
-              {/* Gauge Row */}
-              <View style={styles.cumulativeGaugeRow}>
-                <View style={styles.gaugeCenterCol}>
-                  <CircularGauge
-                    percentage={attendanceRate}
-                    size={110}
-                    strokeWidth={10}
-                    color={LaboraColors.primary}
-                    trackColor="#F5EBF0"
-                    centerIcon="checkmark"
-                  />
-                  <Text style={styles.gaugeNumberText}>{attendanceRate}%</Text>
-                  <Text style={styles.gaugeSubText}>Tingkat Kehadiran</Text>
-                  <View style={[styles.uasEligiblePill, !isUasEligible && { backgroundColor: '#FEE2E2', borderColor: '#FECACA' }]}>
-                    <Feather name={isUasEligible ? "shield" : "alert-circle"} size={11} color={isUasEligible ? "#047857" : "#DC2626"} style={{ marginRight: 4 }} />
-                    <Text style={[styles.uasEligibleText, !isUasEligible && { color: "#DC2626" }]}>
-                      {isUasEligible ? "Memenuhi Syarat UAS" : "Belum Memenuhi Syarat (Min. 80%)"}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-
-              {/* 4 Mini Breakdown Boxes */}
-              <View style={styles.fourBoxGrid}>
-                <View style={styles.miniStatBox}>
-                  <Text style={styles.miniStatLabel}>Tepat Waktu</Text>
-                  <Text style={styles.miniStatNumber}>{tepatWaktuCount}</Text>
-                  <Text style={styles.miniStatSub}>Sesi</Text>
-                </View>
-
-                <View style={styles.miniStatBox}>
-                  <Text style={styles.miniStatLabel}>Terlambat</Text>
-                  <Text style={styles.miniStatNumber}>{terlambatCount}</Text>
-                  <Text style={styles.miniStatSub}>Sesi</Text>
-                </View>
-
-                <View style={styles.miniStatBox}>
-                  <Text style={styles.miniStatLabel}>Izin Sah</Text>
-                  <Text style={styles.miniStatNumber}>{izinCount}</Text>
-                  <Text style={styles.miniStatSub}>Sesi</Text>
-                </View>
-
-                <View style={styles.miniStatBox}>
-                  <Text style={styles.miniStatLabel}>Alpa</Text>
-                  <Text style={styles.miniStatNumber}>{alpaCount}</Text>
-                  <Text style={styles.miniStatSub}>Sesi</Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Filter Pill Row */}
-            <View style={styles.filterBarRow}>
-              <View style={styles.filterDropdownPill}>
-                <Text style={styles.filterDropdownText}>Semua Praktikum ⌄</Text>
-              </View>
-
-              <TouchableOpacity style={styles.calendarFilterBtn}>
-                <Feather name="calendar" size={16} color={LaboraColors.primary} />
-              </TouchableOpacity>
-            </View>
-
-            {/* Timeline Heading */}
-            <View style={styles.timelineHeaderRow}>
-              <Text style={styles.timelineSectionTitle}>LOG PRESENSI TERKINI</Text>
-              <Text style={styles.timelineCountText}>
-                {filteredHistory.length} Log Tercatat
-              </Text>
-            </View>
-          </View>
+        onScrollBeginDrag={() => setDropdownOpen(false)}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing || loading}
+            onRefresh={onRefresh}
+            tintColor={COLOR_MAROON}
+          />
         }
-        renderItem={({ item, index }) => (
-          <View style={styles.timelineItemRow}>
-            {/* Timeline indicator with line */}
-            <View style={styles.timelineLeftCol}>
-              <View style={styles.timelineDot}>
-                <Feather name="check" size={12} color="#FFFFFF" />
-              </View>
-              {index < filteredHistory.length - 1 && <View style={styles.timelineLine} />}
+      >
+        {/* ================= 3. SEKSI KONTEN RIWAYAT (KEHADIRAN & IZIN) ================= */}
+        <View style={styles.sectionContainer}>
+          {/* Backdrop untuk menutup dropdown saat klik di luar */}
+          {activeTab === 'kehadiran' && dropdownOpen && (
+            <TouchableOpacity
+              style={styles.dropdownBackdrop}
+              activeOpacity={1}
+              onPress={() => setDropdownOpen(false)}
+            />
+          )}
+
+          {/* Header Bagian - Posisi & Ketinggian Presisi Sama Antara Kehadiran & Izin */}
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionTitleLeft}>
+              <Ionicons
+                name={activeTab === 'kehadiran' ? 'calendar-outline' : 'paper-plane-outline'}
+                size={18}
+                color={COLOR_MAROON}
+              />
+              <Text style={styles.sectionTitle}>
+                {activeTab === 'kehadiran' ? 'Riwayat Kehadiran' : 'Riwayat Izin'}
+              </Text>
             </View>
 
-            {/* Timeline content card */}
-            <View style={styles.timelineCard}>
-              <View style={styles.timelineCardHeader}>
-                <Text style={styles.timelineCardTitle} numberOfLines={1}>
-                  {item.schedule.title}
-                </Text>
-                <View style={styles.badgePill}>
-                  <Text style={styles.badgePillText}>{item.schedule.courseCode}</Text>
-                </View>
-              </View>
-
-              <Text style={styles.timelineCardModule}>
-                Modul {item.schedule.sessionNumber ?? 4} • Kelas {item.schedule.className ?? "TI-3A"}
-              </Text>
-
-              <View style={styles.timelineMetaRow}>
-                <Feather name="clock" size={12} color={LaboraColors.textMuted} />
-                <Text style={styles.timelineMetaText}>
-                  {formatAttendanceTime(item.record.recordedAt)}
-                </Text>
-              </View>
-
-              <View style={styles.timelineFooterRow}>
-                <View style={styles.gpsDistanceBadge}>
-                  <Feather name="navigation" size={11} color={LaboraColors.primary} />
-                  <Text style={styles.gpsDistanceText}>
-                    {item.record.distanceMeters !== undefined
-                      ? `Presisi GPS: ${item.record.distanceMeters}m`
-                      : `Verifikasi: ${item.record.method ?? "GPS"}`}
+            {/* Aksi Kanan - Sama-sama memiliki ketinggian s(32) yang seragam */}
+            {activeTab === 'kehadiran' ? (
+              <View style={styles.dropdownAnchorContainer}>
+                <TouchableOpacity
+                  style={[
+                    styles.statusFilterDropdownBtn,
+                    dropdownOpen && styles.statusFilterDropdownBtnOpen,
+                  ]}
+                  onPress={() => setDropdownOpen((prev) => !prev)}
+                  activeOpacity={0.7}
+                >
+                  <Text style={styles.statusFilterDropdownText}>
+                    {statusFilter === 'ALL'
+                      ? 'Semua'
+                      : statusFilter === 'HADIR'
+                      ? 'Hadir'
+                      : statusFilter === 'IZIN'
+                      ? 'Izin'
+                      : 'Terlambat'}
                   </Text>
-                </View>
+                  <Ionicons
+                    name={dropdownOpen ? 'chevron-up' : 'chevron-down'}
+                    size={14}
+                    color={COLOR_MAROON}
+                  />
+                </TouchableOpacity>
 
-                <View style={styles.onTimeBadge}>
-                  <Text style={styles.onTimeText}>Tepat Waktu</Text>
-                </View>
+                {/* Dropdown Menu Popup - Langsung di bawah tombol dropdown */}
+                {dropdownOpen && (
+                  <View style={styles.dropdownMenu}>
+                    {[
+                      { key: 'ALL', label: 'Semua' },
+                      { key: 'HADIR', label: 'Hadir' },
+                      { key: 'IZIN', label: 'Izin' },
+                      { key: 'TERLAMBAT', label: 'Terlambat' },
+                    ].map((opt) => {
+                      const isSelected = statusFilter === opt.key;
+                      return (
+                        <TouchableOpacity
+                          key={opt.key}
+                          style={[
+                            styles.dropdownMenuItem,
+                            isSelected && styles.dropdownMenuItemSelected,
+                          ]}
+                          onPress={() => {
+                            setStatusFilter(opt.key as AttendanceFilter);
+                            setDropdownOpen(false);
+                          }}
+                          activeOpacity={0.7}
+                        >
+                          <Text
+                            style={[
+                              styles.dropdownMenuText,
+                              isSelected && styles.dropdownMenuTextSelected,
+                            ]}
+                          >
+                            {opt.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                )}
               </View>
-            </View>
+            ) : (
+              <TouchableOpacity
+                style={styles.actionHeaderBtn}
+                onPress={handleAjukanIzinPress}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.actionHeaderText}>Ajukan Izin +</Text>
+              </TouchableOpacity>
+            )}
           </View>
-        )}
-        ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            <Feather name="inbox" size={36} color={LaboraColors.textMuted} style={{ marginBottom: 12 }} />
-            <Text style={styles.emptyTitle}>Belum Ada Riwayat Presensi</Text>
-            <Text style={styles.emptyText}>
-              Presensi yang berhasil diverifikasi akan tercatat secara permanen pada log kehadiran ini.
-            </Text>
-          </View>
-        }
-      />
-    </SafeAreaView>
+
+          {/* ================= KONTEN TAB: RIWAYAT KEHADIRAN ================= */}
+          {activeTab === 'kehadiran' &&
+            (attendanceList.length === 0 ? (
+              <View style={styles.emptyContainer}>
+                <Ionicons name="calendar-outline" size={44} color="#CBD5E1" />
+                <Text style={styles.emptyTitle}>Belum Ada Riwayat Kehadiran</Text>
+                <Text style={styles.emptySubtitle}>
+                  Data kehadiran Anda pada praktikum semester ini akan muncul di sini
+                </Text>
+              </View>
+            ) : filteredAttendanceList.length === 0 ? (
+              <View style={styles.emptyContainer}>
+                <Ionicons name="funnel-outline" size={44} color="#CBD5E1" />
+                <Text style={styles.emptyTitle}>Tidak Ada Data</Text>
+                <Text style={styles.emptySubtitle}>
+                  {`Tidak ditemukan riwayat kehadiran dengan status "${
+                    statusFilter === 'HADIR'
+                      ? 'Hadir'
+                      : statusFilter === 'IZIN'
+                      ? 'Izin'
+                      : 'Terlambat'
+                  }".`}
+                </Text>
+                <TouchableOpacity
+                  style={styles.emptyFilterResetBtn}
+                  onPress={() => setStatusFilter('ALL')}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.emptyFilterResetText}>Tampilkan Semua</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              filteredAttendanceList.map((item, index) => {
+                const title = item.schedule?.title || 'Data tidak ditemukan';
+                const sessionNum = item.schedule?.sessionNumber ?? 1;
+                const dateText = item.record?.recordedAt
+                  ? formatDateIndo(item.record.recordedAt)
+                  : item.schedule?.date
+                  ? formatDateIndo(item.schedule.date)
+                  : 'Data tidak ditemukan';
+                const roomText = item.schedule?.room || 'Lab';
+
+                return (
+                  <TouchableOpacity
+                    key={`attendance-item-${item.record?.id || index}`}
+                    style={styles.historyCard}
+                    onPress={() => handleSessionPress(item.session?.id)}
+                    activeOpacity={0.75}
+                  >
+                    {/* Lab Flask Avatar */}
+                    <View style={styles.flaskAvatar}>
+                      <Ionicons name="flask-outline" size={22} color={COLOR_MAROON} />
+                    </View>
+
+                    {/* Info Card: Status di Kanan Atas Se-line dengan Nama Praktikum */}
+                    <View style={styles.cardInfoCol}>
+                      <View style={styles.cardHeaderRow}>
+                        <Text style={styles.courseTitle} numberOfLines={1}>
+                          {title}
+                        </Text>
+                        <View
+                          style={[
+                            styles.statusPill,
+                            item.statusType === 'hadir'
+                              ? styles.statusPillHadir
+                              : item.statusType === 'terlambat'
+                              ? styles.statusPillTerlambat
+                              : styles.statusPillIzin,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.statusPillText,
+                              item.statusType === 'hadir'
+                                ? styles.statusPillTextHadir
+                                : item.statusType === 'terlambat'
+                                ? styles.statusPillTextTerlambat
+                                : styles.statusPillTextIzin,
+                            ]}
+                          >
+                            {item.status}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <Text style={styles.sessionSubtitle}>Pertemuan {sessionNum}</Text>
+                      <Text style={styles.sessionMetaText} numberOfLines={1}>
+                        {dateText}  |  {roomText}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })
+            ))}
+
+          {/* ================= KONTEN TAB: RIWAYAT IZIN ================= */}
+          {activeTab === 'izin' &&
+            (leaveList.length === 0 ? (
+              <View style={styles.emptyContainer}>
+                <Ionicons name="mail-outline" size={44} color="#CBD5E1" />
+                <Text style={styles.emptyTitle}>Belum Ada Pengajuan Izin</Text>
+                <Text style={styles.emptySubtitle}>
+                  Jika berhalangan hadir pada sesi praktikum, Anda dapat mengajukan izin di sini
+                </Text>
+              </View>
+            ) : (
+              leaveList.map((item, index) => {
+                const title = item.schedule?.title || 'Data tidak ditemukan';
+                const sessionNum = item.schedule?.sessionNumber ?? 1;
+                const dateText = item.req?.submittedAt
+                  ? formatDateIndo(item.req.submittedAt)
+                  : item.schedule?.date
+                  ? formatDateIndo(item.schedule.date)
+                  : 'Data tidak ditemukan';
+
+                return (
+                  <TouchableOpacity
+                    key={`leave-item-${item.req?.id || index}`}
+                    style={styles.historyCard}
+                    onPress={() => {
+                      Alert.alert(
+                        'Detail Izin Praktikum',
+                        `Mata Kuliah: ${title}\nPertemuan: ${sessionNum}\nStatus: ${item.statusText}\nAlasan: ${item.req?.reason || 'Tidak ada keterangan tambahan.'}`
+                      );
+                    }}
+                    activeOpacity={0.75}
+                  >
+                    {/* Lab Flask Avatar */}
+                    <View style={styles.flaskAvatar}>
+                      <Ionicons name="flask-outline" size={22} color={COLOR_MAROON} />
+                    </View>
+
+                    {/* Info Card: Status di Kanan Atas Se-line dengan Nama Praktikum */}
+                    <View style={styles.cardInfoCol}>
+                      <View style={styles.cardHeaderRow}>
+                        <Text style={styles.courseTitle} numberOfLines={1}>
+                          {title}
+                        </Text>
+                        <View
+                          style={[
+                            styles.statusPill,
+                            item.statusType === 'approved'
+                              ? styles.statusPillApproved
+                              : item.statusType === 'pending'
+                              ? styles.statusPillPending
+                              : styles.statusPillRejected,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.statusPillText,
+                              item.statusType === 'approved'
+                                ? styles.statusPillTextApproved
+                                : item.statusType === 'pending'
+                                ? styles.statusPillTextPending
+                                : styles.statusPillTextRejected,
+                            ]}
+                          >
+                            {item.statusText}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <Text style={styles.sessionSubtitle} numberOfLines={1}>
+                        Pertemuan {sessionNum} – {dateText}
+                      </Text>
+                      <Text style={styles.sessionMetaText} numberOfLines={1}>
+                        Kategori: {item.req?.category || 'IZIN'}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })
+            ))}
+        </View>
+      </ScrollView>
+    </View>
   );
 }
 
-function formatAttendanceTime(recordedAt: string) {
-  try {
-    const d = new Date(recordedAt);
-    return d.toLocaleString("id-ID", {
-      dateStyle: "medium",
-      timeStyle: "short",
-    });
-  } catch {
-    return "-";
-  }
-}
-
 const styles = StyleSheet.create({
-  safeArea: {
+  screen: {
     flex: 1,
-    backgroundColor: LaboraColors.background,
+    backgroundColor: COLOR_BG,
   },
-  topBar: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: Spacing.four,
-    paddingVertical: 12,
-    backgroundColor: LaboraColors.background,
-    borderBottomWidth: 1,
-    borderBottomColor: LaboraColors.cardBorder,
-  },
-  iconNavBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: LaboraColors.card,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  topBarCenter: {
-    alignItems: "center",
-  },
-  topBarBrand: {
-    fontSize: 13,
-    fontWeight: "800",
-    color: LaboraColors.primary,
-    letterSpacing: 0.6,
-  },
-  topBarTitle: {
-    fontSize: 11,
-    color: LaboraColors.textMuted,
-  },
-  avatarCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: LaboraColors.primary,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarInitial: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: "#FFFFFF",
-  },
-  listContainer: {
-    paddingHorizontal: Spacing.four,
-    paddingTop: 16,
-    paddingBottom: 40,
-    maxWidth: MaxContentWidth,
-    alignSelf: "center",
-    width: "100%",
-  },
-  headerBlock: {
-    gap: 16,
-    marginBottom: 12,
+  scrollContent: {
+    flexGrow: 1,
+    paddingBottom: s(36),
   },
 
-  /* Cumulative Attendance Card */
-  cumulativeCard: {
-    backgroundColor: LaboraColors.card,
-    borderRadius: 22,
-    padding: 18,
+  /* ================= 1. HEADER ================= */
+  headerBackground: {
+    width: '100%',
+    backgroundColor: '#64102A',
+    paddingHorizontal: s(16),
+    paddingBottom: s(18),
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  headerContentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  backButton: {
+    padding: s(6),
+  },
+  headerTitle: {
+    fontSize: s(18),
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.3,
+  },
+  headerRightPlaceholder: {
+    width: s(36),
+  },
+
+  /* ================= 2. SEGMENTED TAB SWITCHER ================= */
+  tabSwitcherContainer: {
+    flexDirection: 'row',
+    backgroundColor: '#F8FAFC',
+    borderRadius: s(24),
+    padding: s(4),
+    marginHorizontal: s(16),
+    marginTop: s(14),
+    marginBottom: s(4),
     borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    gap: 14,
-    shadowColor: LaboraColors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
+    borderColor: '#E2E8F0',
+  },
+  tabButton: {
+    flex: 1,
+    paddingVertical: s(10),
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: s(20),
+  },
+  tabButtonActive: {
+    backgroundColor: COLOR_MAROON,
+    shadowColor: COLOR_MAROON,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
     elevation: 3,
   },
-  cumulativeHeaderRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
+  tabButtonText: {
+    fontSize: s(13),
+    fontWeight: '600',
+    color: COLOR_MAROON,
+    includeFontPadding: false,
   },
-  cumulativeSubtitle: {
-    fontSize: 10,
-    fontWeight: "800",
-    color: LaboraColors.textMuted,
-    letterSpacing: 0.6,
-  },
-  cumulativeSemester: {
-    fontSize: 11,
-    color: LaboraColors.textMuted,
-  },
-  cumulativeGaugeRow: {
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 4,
-  },
-  gaugeCenterCol: {
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-  },
-  gaugeNumberText: {
-    fontSize: 26,
-    fontWeight: "800",
-    color: LaboraColors.textPrimary,
-    marginTop: -8,
-  },
-  gaugeSubText: {
-    fontSize: 12,
-    color: LaboraColors.textMuted,
-  },
-  uasEligiblePill: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#DCFCE7",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 9999,
-    marginTop: 4,
-  },
-  uasEligibleText: {
-    fontSize: 11,
-    fontWeight: "800",
-    color: "#047857",
+  tabButtonTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
   },
 
-  /* 4 mini stat boxes */
-  fourBoxGrid: {
-    flexDirection: "row",
-    gap: 8,
+  /* ================= 3 & 4. SECTIONS ================= */
+  sectionContainer: {
+    marginTop: s(12),
+    paddingHorizontal: s(16),
+    position: 'relative',
+    zIndex: 10,
   },
-  miniStatBox: {
-    flex: 1,
-    backgroundColor: LaboraColors.surfaceAlt,
-    borderRadius: 12,
-    padding: 10,
-    alignItems: "center",
-    gap: 2,
+  sectionHeaderRow: {
+    height: s(36),
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: s(12),
+    paddingHorizontal: s(2),
+    position: 'relative',
+    zIndex: 50,
   },
-  miniStatLabel: {
-    fontSize: 10,
-    color: LaboraColors.textMuted,
-    fontWeight: "600",
+  sectionTitleLeft: {
+    height: s(36),
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(6),
   },
-  miniStatNumber: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: LaboraColors.textPrimary,
+  sectionTitle: {
+    fontSize: s(15.5),
+    lineHeight: s(22),
+    fontWeight: '700',
+    color: COLOR_MAROON,
+    includeFontPadding: false,
   },
-  miniStatSub: {
-    fontSize: 9,
-    color: LaboraColors.textMuted,
-  },
-
-  /* Filter bar */
-  filterBarRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  filterDropdownPill: {
-    backgroundColor: LaboraColors.card,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+  statusFilterDropdownBtn: {
+    height: s(32),
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: s(4),
+    paddingHorizontal: s(10),
+    backgroundColor: '#F8FAFC',
+    borderRadius: s(12),
     borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
+    borderColor: '#E2E8F0',
   },
-  filterDropdownText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: LaboraColors.textPrimary,
+  statusFilterDropdownText: {
+    fontSize: s(12),
+    color: COLOR_MAROON,
+    fontWeight: '700',
+    includeFontPadding: false,
   },
-  calendarFilterBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: LaboraColors.card,
+  actionHeaderBtn: {
+    height: s(32),
+    paddingHorizontal: s(10),
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  actionHeaderText: {
+    fontSize: s(13),
+    fontWeight: '700',
+    color: COLOR_MAROON,
+    includeFontPadding: false,
+  },
+
+  /* ================= KARTU ITEM RIWAYAT ================= */
+  historyCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(16),
+    padding: s(14),
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: s(10),
     borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    alignItems: "center",
-    justifyContent: "center",
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  flaskAvatar: {
+    width: s(44),
+    height: s(44),
+    borderRadius: s(22),
+    backgroundColor: '#FDE8EC',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: s(12),
+  },
+  cardInfoCol: {
+    flex: 1,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: s(3),
+    gap: s(8),
+  },
+  courseTitle: {
+    flex: 1,
+    fontSize: s(14),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+    includeFontPadding: false,
+  },
+  sessionSubtitle: {
+    fontSize: s(12),
+    fontWeight: '500',
+    color: COLOR_TEXT_MUTED,
+    marginBottom: s(2),
+    includeFontPadding: false,
+  },
+  sessionMetaText: {
+    fontSize: s(11.5),
+    color: COLOR_TEXT_MUTED,
+    includeFontPadding: false,
   },
 
-  /* Timeline heading */
-  timelineHeaderRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginTop: 4,
+  /* ================= STATUS PILL (TANPA ICON DI KIRI NOTIF) ================= */
+  statusPill: {
+    paddingVertical: s(4),
+    paddingHorizontal: s(10),
+    borderRadius: s(12),
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  timelineSectionTitle: {
-    fontSize: 12,
-    fontWeight: "800",
-    color: LaboraColors.textMuted,
-    letterSpacing: 0.6,
-  },
-  timelineCountText: {
-    fontSize: 11,
-    color: LaboraColors.textMuted,
+  statusPillText: {
+    fontSize: s(11),
+    fontWeight: '700',
+    includeFontPadding: false,
   },
 
-  /* Timeline Items */
-  timelineItemRow: {
-    flexDirection: "row",
-    marginBottom: 12,
+  /* Status Kehadiran types: Hadir, Terlambat, Izin */
+  statusPillHadir: {
+    backgroundColor: '#EAF8EC',
   },
-  timelineLeftCol: {
-    width: 30,
-    alignItems: "center",
+  statusPillTextHadir: {
+    color: '#16A34A',
   },
-  timelineDot: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: LaboraColors.primary,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 10,
+  statusPillTerlambat: {
+    backgroundColor: '#FEF5E7',
   },
-  timelineLine: {
-    width: 2,
-    flex: 1,
-    backgroundColor: "#F0E4E8",
-    marginTop: 4,
+  statusPillTextTerlambat: {
+    color: '#D97706',
   },
-  timelineCard: {
-    flex: 1,
-    backgroundColor: LaboraColors.card,
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    gap: 6,
-    marginLeft: 6,
+  statusPillIzin: {
+    backgroundColor: '#E0F2FE',
   },
-  timelineCardHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  timelineCardTitle: {
-    fontSize: 14,
-    fontWeight: "800",
-    color: LaboraColors.textPrimary,
-    flex: 1,
-    marginRight: 6,
-  },
-  badgePill: {
-    backgroundColor: LaboraColors.blush,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  badgePillText: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: LaboraColors.primary,
-  },
-  timelineCardModule: {
-    fontSize: 11,
-    color: LaboraColors.textSecondary,
-  },
-  timelineMetaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-  },
-  timelineMetaText: {
-    fontSize: 11,
-    color: LaboraColors.textMuted,
-  },
-  timelineFooterRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginTop: 4,
-  },
-  gpsDistanceBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  gpsDistanceText: {
-    fontSize: 11,
-    color: LaboraColors.primary,
-    fontWeight: "600",
-  },
-  onTimeBadge: {
-    backgroundColor: "#DCFCE7",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  onTimeText: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: "#047857",
+  statusPillTextIzin: {
+    color: '#0284C7',
   },
 
-  /* Empty State */
+  /* Izin types */
+  statusPillApproved: {
+    backgroundColor: '#EAF8EC',
+  },
+  statusPillTextApproved: {
+    color: '#16A34A',
+  },
+  statusPillPending: {
+    backgroundColor: '#FEF5E7',
+  },
+  statusPillTextPending: {
+    color: '#D97706',
+  },
+  statusPillRejected: {
+    backgroundColor: '#FEE2E2',
+  },
+  statusPillTextRejected: {
+    color: '#DC2626',
+  },
+
+  /* ================= EMPTY STATE ================= */
   emptyContainer: {
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 36,
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(16),
+    padding: s(24),
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: s(5),
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
   },
   emptyTitle: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: LaboraColors.textPrimary,
-    marginBottom: 6,
+    fontSize: s(15.5),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+    marginTop: s(10),
+    marginBottom: s(4),
   },
-  emptyText: {
-    fontSize: 13,
-    color: LaboraColors.textMuted,
-    textAlign: "center",
+  emptySubtitle: {
+    fontSize: s(12.5),
+    color: COLOR_TEXT_MUTED,
+    textAlign: 'center',
+    lineHeight: s(18),
+    marginBottom: s(14),
+  },
+  emptyActionBtn: {
+    backgroundColor: COLOR_MAROON,
+    paddingVertical: s(8),
+    paddingHorizontal: s(16),
+    borderRadius: s(20),
+  },
+  emptyActionBtnText: {
+    fontSize: s(12.5),
+    fontWeight: '600',
+    color: '#FFFFFF',
+  },
+  emptyFilterResetBtn: {
+    backgroundColor: COLOR_MAROON,
+    paddingVertical: s(8),
+    paddingHorizontal: s(16),
+    borderRadius: s(20),
+    marginTop: s(4),
+  },
+  emptyFilterResetText: {
+    fontSize: s(12),
+    fontWeight: '600',
+    color: '#FFFFFF',
+  },
+
+  /* ================= DROPDOWN MENU INLINE ================= */
+  dropdownAnchorContainer: {
+    position: 'relative',
+    zIndex: 100,
+  },
+  statusFilterDropdownBtnOpen: {
+    borderColor: COLOR_MAROON,
+    backgroundColor: '#FDF2F4',
+  },
+  dropdownMenu: {
+    position: 'absolute',
+    top: '100%',
+    right: 0,
+    marginTop: s(4),
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(12),
+    paddingVertical: s(4),
+    minWidth: s(130),
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 10,
+    elevation: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    zIndex: 999,
+  },
+  dropdownMenuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: s(8),
+    paddingHorizontal: s(12),
+  },
+  dropdownMenuItemSelected: {
+    backgroundColor: '#FDF2F4',
+  },
+  dropdownMenuText: {
+    fontSize: s(12.5),
+    color: COLOR_TEXT_DARK,
+    fontWeight: '500',
+    includeFontPadding: false,
+  },
+  dropdownMenuTextSelected: {
+    color: COLOR_MAROON,
+    fontWeight: '700',
+  },
+  dropdownBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 40,
   },
 });
