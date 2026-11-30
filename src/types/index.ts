@@ -454,6 +454,7 @@ export interface AttendanceDoc {
   labId: string;
   studentId: string;
   status: AttendanceCheckInStatus;
+  leaveRequestId?: string;
   checkedInAt?: string;
   isLate: boolean;
   lateMinutes: number;

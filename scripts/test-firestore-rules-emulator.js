@@ -1,0 +1,295 @@
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+
+const PROJECT_ID = 'demo-labora';
+const FIRESTORE = `http://127.0.0.1:8080/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
+const AUTH = 'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts';
+const createdUsers = [];
+const createdDocuments = [];
+let passed = 0;
+let failed = 0;
+
+function toValue(value) {
+  if (typeof value === 'string') return { stringValue: value };
+  if (typeof value === 'boolean') return { booleanValue: value };
+  if (typeof value === 'number') {
+    return Number.isInteger(value)
+      ? { integerValue: String(value) }
+      : { doubleValue: value };
+  }
+  if (value === null) return { nullValue: 'NULL_VALUE' };
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(toValue) } };
+  return {
+    mapValue: {
+      fields: Object.fromEntries(Object.entries(value).map(([key, child]) => [key, toValue(child)])),
+    },
+  };
+}
+
+function toFields(data) {
+  return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, toValue(value)]));
+}
+
+async function request(url, options = {}) {
+  const response = await fetch(url, options);
+  const text = await response.text();
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch {}
+  return { status: response.status, body };
+}
+
+function documentUrl(collection, id) {
+  return `${FIRESTORE}/${collection}/${encodeURIComponent(id)}`;
+}
+
+async function putDocument(collection, id, data) {
+  const result = await request(documentUrl(collection, id), {
+    method: 'PATCH',
+    headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: toFields(data) }),
+  });
+  assert.equal(result.status, 200, `fixture ${collection}/${id} could not be seeded`);
+  createdDocuments.push([collection, id]);
+}
+
+async function signUp(label) {
+  const email = `rules-${label}-${randomUUID()}@labora.test`;
+  const result = await request(`${AUTH}:signUp?key=demo-api-key`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password: 'RulesTest123!', returnSecureToken: true }),
+  });
+  assert.equal(result.status, 200, `Auth Emulator sign-up failed for ${label}`);
+  const user = { uid: result.body.localId, idToken: result.body.idToken, email };
+  createdUsers.push(user);
+  return user;
+}
+
+async function expectAccess(name, status, operation) {
+  try {
+    const result = await operation();
+    assert.equal(result.status, status, `got HTTP ${result.status}; expected ${status}; ${JSON.stringify(result.body)}`);
+    passed += 1;
+    console.log(`PASS ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.error(`FAIL ${name}: ${error.message}`);
+  }
+}
+
+function authorized(user, method = 'GET', body) {
+  return {
+    method,
+    headers: {
+      Authorization: `Bearer ${user.idToken}`,
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  };
+}
+
+function queryUrl(collection, field, value) {
+  return `${FIRESTORE}:runQuery`;
+}
+
+async function queryDocuments(user, collection, filters) {
+  const structuredQuery = { from: [{ collectionId: collection }] };
+  if (filters.length === 1) {
+    structuredQuery.where = {
+      fieldFilter: {
+        field: { fieldPath: filters[0][0] },
+        op: 'EQUAL',
+        value: toValue(filters[0][1]),
+      },
+    };
+  }
+  return request(queryUrl(collection), authorized(user, 'POST', { structuredQuery }));
+}
+
+async function cleanup() {
+  for (const [collection, id] of createdDocuments.reverse()) {
+    await request(documentUrl(collection, id), { method: 'DELETE', headers: { Authorization: 'Bearer owner' } });
+  }
+  for (const user of createdUsers) {
+    await request(`${AUTH}:delete?idToken=${encodeURIComponent(user.idToken)}`, { method: 'POST' });
+  }
+}
+
+async function main() {
+  for (const port of [8080, 9099]) {
+    const response = await request(`http://127.0.0.1:${port}/`);
+    assert.notEqual(response.status, 0, `Emulator port ${port} is unreachable`);
+  }
+
+  const [praktikanA, praktikanB, asprakA, asprakB, aslabA, aslabB] = await Promise.all([
+    signUp('praktikan-a'), signUp('praktikan-b'),
+    signUp('asprak-a'), signUp('asprak-b'),
+    signUp('aslab-a'), signUp('aslab-b'),
+  ]);
+
+  const profiles = [
+    [praktikanA, 'praktikan'], [praktikanB, 'praktikan'],
+    [asprakA, 'asprak'], [asprakB, 'asprak'],
+    [aslabA, 'aslab'], [aslabB, 'aslab'],
+  ];
+  for (const [user, role] of profiles) {
+    await putDocument('users', user.uid, {
+      id: user.uid, uid: user.uid, name: `Test ${role}`, email: user.email, role,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  const sessionA = `rules-session-a-${praktikanA.uid}`;
+  const sessionB = `rules-session-b-${praktikanB.uid}`;
+  const labA = `rules-lab-a-${aslabA.uid}`;
+  const labB = `rules-lab-b-${aslabB.uid}`;
+  const fineA = `${sessionA}_${praktikanA.uid}`;
+  const fineB = `${sessionB}_${praktikanB.uid}`;
+  const paymentA = `rules-payment-a-${praktikanA.uid}`;
+  const paymentB = `rules-payment-b-${praktikanB.uid}`;
+  const leaveA = `rules-leave-a-${praktikanA.uid}`;
+  const leaveB = `rules-leave-b-${praktikanB.uid}`;
+  const permissionB = `rules-permission-b-${praktikanB.uid}`;
+  const statusLogB = `rules-status-log-b-${praktikanB.uid}`;
+  const sessionStatusLogB = `rules-session-status-log-b-${praktikanB.uid}`;
+
+  await putDocument('labs', labA, { id: labA, name: 'Lab Uji A', aslabId: aslabA.uid });
+  await putDocument('labs', labB, { id: labB, name: 'Lab Uji B', aslabId: aslabB.uid });
+  await putDocument('sessions', sessionA, { id: sessionA, labId: labA, asprakId: asprakA.uid, status: 'OPEN' });
+  await putDocument('sessions', sessionB, { id: sessionB, labId: labB, asprakId: asprakB.uid, status: 'OPEN' });
+  await putDocument('fines', fineA, {
+    id: fineA, studentId: praktikanA.uid, sessionId: sessionA, labId: labA,
+    amount: 15000, reason: 'Terlambat 5 menit', status: 'unpaid', createdAt: new Date().toISOString(),
+  });
+  await putDocument('fines', fineB, {
+    id: fineB, studentId: praktikanB.uid, sessionId: sessionB, labId: labB,
+    amount: 20000, reason: 'Terlambat 7 menit', status: 'unpaid', createdAt: new Date().toISOString(),
+  });
+  await putDocument('payments', paymentA, {
+    id: paymentA, fineId: fineA, studentId: praktikanA.uid, orderId: paymentA,
+    amount: 15000, status: 'pending', createdAt: new Date().toISOString(),
+  });
+  await putDocument('payments', paymentB, {
+    id: paymentB, fineId: fineB, studentId: praktikanB.uid, orderId: paymentB,
+    amount: 20000, status: 'pending', createdAt: new Date().toISOString(),
+  });
+  await putDocument('attendances', fineA, {
+    id: fineA, sessionId: sessionA, labId: labA, studentId: praktikanA.uid,
+    status: 'PRESENT', checkedInAt: new Date().toISOString(), isLate: true,
+    lateMinutes: 5, latitude: -7.0, longitude: 110.0, distanceMeters: 5, method: 'LOCATION',
+  });
+  await putDocument('attendances', fineB, {
+    id: fineB, sessionId: sessionB, labId: labB, studentId: praktikanB.uid,
+    status: 'PRESENT', checkedInAt: new Date().toISOString(), isLate: false,
+    lateMinutes: 0, latitude: -7.0, longitude: 110.0, distanceMeters: 5, method: 'LOCATION',
+  });
+  await putDocument('leave_requests', leaveB, {
+    id: leaveB, userId: praktikanB.uid, userName: 'Praktikan B', userEmail: praktikanB.email,
+    sessionId: sessionB, reason: 'Sakit', status: 'PENDING', submittedAt: new Date().toISOString(),
+  });
+  await putDocument('leave_requests', leaveA, {
+    id: leaveA, userId: praktikanA.uid, userName: 'Praktikan A', userEmail: praktikanA.email,
+    sessionId: sessionA, reason: 'Sakit', status: 'PENDING', submittedAt: new Date().toISOString(),
+  });
+  await putDocument('permissions', permissionB, {
+    id: permissionB, userId: praktikanB.uid, sessionId: sessionB,
+    reason: 'Sakit', category: 'SAKIT', status: 'PENDING', createdAt: new Date().toISOString(),
+  });
+  const log = {
+    id: statusLogB, sessionId: sessionB, previousStatus: 'SCHEDULED',
+    newStatus: 'OPEN', changedBy: asprakB.uid, changedAt: new Date().toISOString(),
+  };
+  await putDocument('status_logs', statusLogB, log);
+  await putDocument('session_status_logs', sessionStatusLogB, { ...log, id: sessionStatusLogB });
+  const legacyAttendanceA = `attendance-${sessionA}-${praktikanA.uid}`;
+  await putDocument('attendance', legacyAttendanceA, {
+    id: legacyAttendanceA, sessionId: sessionA, userId: praktikanA.uid,
+    recordedAt: new Date().toISOString(), method: 'LOCATION',
+  });
+
+  await expectAccess('praktikan dapat membaca profil sendiri', 200, () => request(documentUrl('users', praktikanA.uid), authorized(praktikanA)));
+  await expectAccess('praktikan tidak dapat membaca profil praktikan lain', 403, () => request(documentUrl('users', praktikanB.uid), authorized(praktikanA)));
+  await expectAccess('praktikan dapat membaca tagihan sendiri', 200, () => request(documentUrl('fines', fineA), authorized(praktikanA)));
+  await expectAccess('praktikan tidak dapat membaca tagihan orang lain', 403, () => request(documentUrl('fines', fineB), authorized(praktikanA)));
+  await expectAccess('query tagihan praktikan wajib dibatasi ke studentId sendiri', 200, () => queryDocuments(praktikanA, 'fines', [['studentId', praktikanA.uid]]));
+  await expectAccess('query semua tagihan praktikan ditolak', 403, () => queryDocuments(praktikanA, 'fines', []));
+  await expectAccess('praktikan dapat membaca pembayaran sendiri', 200, () => request(documentUrl('payments', paymentA), authorized(praktikanA)));
+  await expectAccess('praktikan tidak dapat membaca pembayaran orang lain', 403, () => request(documentUrl('payments', paymentB), authorized(praktikanA)));
+  await expectAccess('praktikan tidak dapat mengubah role sendiri', 403, () => request(documentUrl('users', praktikanA.uid) + '?updateMask.fieldPaths=role', authorized(praktikanA, 'PATCH', { fields: { role: { stringValue: 'aslab' } } })));
+  await expectAccess('praktikan tidak dapat membuat presensi PRESENT langsung', 403, () => request(`${FIRESTORE}/attendances?documentId=rules-forged-${praktikanA.uid}`, authorized(praktikanA, 'POST', { fields: toFields({ id: 'rules-forged', sessionId: sessionA, studentId: praktikanA.uid, status: 'PRESENT' }) })));
+  await expectAccess('praktikan tidak dapat membuat pembayaran langsung', 403, () => request(`${FIRESTORE}/payments?documentId=rules-forged-${praktikanA.uid}`, authorized(praktikanA, 'POST', { fields: toFields({ id: 'rules-forged', fineId: fineA, studentId: praktikanA.uid, orderId: 'forged', amount: 1, status: 'success' }) })));
+  await expectAccess('praktikan tidak dapat mengubah status pembayaran', 403, () => request(documentUrl('payments', paymentA) + '?updateMask.fieldPaths=status', authorized(praktikanA, 'PATCH', { fields: { status: { stringValue: 'success' } } })));
+
+  await expectAccess('asprak dapat membaca denda sesi yang ditugaskan', 200, () => request(documentUrl('fines', fineA), authorized(asprakA)));
+  await expectAccess('asprak tidak dapat membaca denda sesi asprak lain', 403, () => request(documentUrl('fines', fineB), authorized(asprakA)));
+  await expectAccess('asprak tidak dapat membaca pembayaran praktikan', 403, () => request(documentUrl('payments', paymentA), authorized(asprakA)));
+  await expectAccess('asprak tidak dapat membaca presensi sesi yang tidak ditugaskan', 403, () => request(documentUrl('attendances', fineB), authorized(asprakA)));
+  await expectAccess('asprak tidak dapat membuat pengajuan izin untuk praktikan', 403, () => request(`${FIRESTORE}/leave_requests?documentId=rules-forged-leave-${asprakA.uid}`, authorized(asprakA, 'POST', { fields: toFields({ id: 'forged', userId: praktikanA.uid, sessionId: sessionA, reason: 'forged', status: 'APPROVED', submittedAt: new Date().toISOString() }) })));
+  await expectAccess('asprak tidak dapat membuat attendance EXCUSED dari izin yang masih pending', 403, () => request(`${FIRESTORE}/attendances?documentId=rules-forged-excused-${praktikanA.uid}`, authorized(asprakA, 'POST', { fields: toFields({ id: 'forged', sessionId: sessionA, labId: labA, studentId: praktikanA.uid, status: 'EXCUSED', isLate: false, lateMinutes: 0, leaveRequestId: leaveA }) })));
+  await expectAccess('asprak tidak dapat membuat attendance ABSENT palsu', 403, () => request(`${FIRESTORE}/attendances?documentId=rules-forged-absent-${praktikanA.uid}`, authorized(asprakA, 'POST', { fields: toFields({ id: 'forged', sessionId: sessionA, labId: labA, studentId: praktikanA.uid, status: 'ABSENT', isLate: false, lateMinutes: 0 }) })));
+  await expectAccess('asprak tidak dapat mengubah legacy attendance menjadi EXCUSED tanpa alur izin', 403, () => request(documentUrl('attendance', legacyAttendanceA) + '?updateMask.fieldPaths=status', authorized(asprakA, 'PATCH', { fields: { status: { stringValue: 'EXCUSED' } } })));
+  await expectAccess('asprak tidak dapat membuat permission untuk praktikan', 403, () => request(`${FIRESTORE}/permissions?documentId=rules-forged-permission-${asprakA.uid}`, authorized(asprakA, 'POST', { fields: toFields({ id: 'forged', userId: praktikanA.uid, sessionId: sessionA, reason: 'forged', category: 'SAKIT', status: 'APPROVED' }) })));
+  await expectAccess('asprak hanya dapat membaca pengajuan izin sesi yang ditugaskan', 403, () => request(documentUrl('leave_requests', leaveB), authorized(asprakA)));
+  await expectAccess('asprak yang ditugaskan dapat membaca pengajuan izin sesi', 200, () => request(documentUrl('leave_requests', leaveB), authorized(asprakB)));
+  await expectAccess('asprak hanya dapat membaca permission sesi yang ditugaskan', 403, () => request(documentUrl('permissions', permissionB), authorized(asprakA)));
+  await expectAccess('asprak hanya dapat membaca log sesi yang ditugaskan', 403, () => request(documentUrl('status_logs', statusLogB), authorized(asprakA)));
+  await expectAccess('asprak hanya dapat membaca log Sprint 4 sesi yang ditugaskan', 403, () => request(documentUrl('session_status_logs', sessionStatusLogB), authorized(asprakA)));
+  await expectAccess('asprak tidak dapat membebaskan denda di luar persetujuan izin', 403, () => request(documentUrl('fines', fineA) + '?updateMask.fieldPaths=status', authorized(asprakA, 'PATCH', { fields: { status: { stringValue: 'waived' } } })));
+  await expectAccess('asprak tidak dapat membebaskan denda sesi lain', 403, () => request(documentUrl('fines', fineB) + '?updateMask.fieldPaths=status', authorized(asprakA, 'PATCH', { fields: { status: { stringValue: 'waived' } } })));
+
+  const leaveApprovalCommit = {
+    writes: [
+      {
+        update: {
+          name: documentUrl('leave_requests', leaveA).replace('http://127.0.0.1:8080/v1/', ''),
+          fields: toFields({ status: 'APPROVED', reviewedBy: asprakA.uid, reviewedByName: 'Test Asprak', reviewedAt: new Date().toISOString() }),
+        },
+        updateMask: { fieldPaths: ['status', 'reviewedBy', 'reviewedByName', 'reviewedAt'] },
+      },
+      {
+        update: {
+          name: documentUrl('attendances', fineA).replace('http://127.0.0.1:8080/v1/', ''),
+          fields: toFields({
+            id: fineA, sessionId: sessionA, labId: labA, studentId: praktikanA.uid,
+            status: 'EXCUSED', checkedInAt: new Date().toISOString(), isLate: true,
+            lateMinutes: 5, latitude: -7.0, longitude: 110.0, distanceMeters: 5,
+            method: 'LOCATION', leaveRequestId: leaveA,
+          }),
+        },
+        updateMask: { fieldPaths: ['status', 'leaveRequestId'] },
+      },
+      { delete: documentUrl('attendance', legacyAttendanceA).replace('http://127.0.0.1:8080/v1/', '') },
+      {
+        update: {
+          name: documentUrl('fines', fineA).replace('http://127.0.0.1:8080/v1/', ''),
+          fields: toFields({ status: 'waived' }),
+        },
+        updateMask: { fieldPaths: ['status'] },
+      },
+    ],
+  };
+  await expectAccess('approval izin tanpa presensi ditolak', 403, () => request(`${FIRESTORE}:commit`, authorized(asprakA, 'POST', { writes: leaveApprovalCommit.writes.slice(0, 1) })));
+  await expectAccess('approval izin tanpa pembebasan denda unpaid ditolak', 403, () => request(`${FIRESTORE}:commit`, authorized(asprakA, 'POST', { writes: leaveApprovalCommit.writes.slice(0, 3) })));
+  await expectAccess('approval izin atomik mengubah izin, presensi, denda, dan salinan lama', 200, () => request(`${FIRESTORE}:commit`, authorized(asprakA, 'POST', leaveApprovalCommit)));
+  await expectAccess('presensi canonical tidak dapat dihapus oleh asprak', 403, () => request(documentUrl('attendances', fineA), authorized(asprakA, 'DELETE')));
+
+  await expectAccess('aslab dapat membaca denda laboratorium miliknya', 200, () => request(documentUrl('fines', fineA), authorized(aslabA)));
+  await expectAccess('aslab tidak dapat membaca denda laboratorium lain', 403, () => request(documentUrl('fines', fineB), authorized(aslabA)));
+  await expectAccess('aslab dapat membaca riwayat pembayaran lab miliknya', 200, () => request(documentUrl('payments', paymentA), authorized(aslabA)));
+  await expectAccess('aslab tidak dapat membaca riwayat pembayaran lab lain', 403, () => request(documentUrl('payments', paymentB), authorized(aslabA)));
+  await expectAccess('aslab hanya dapat membaca presensi lab miliknya', 403, () => request(documentUrl('attendances', fineB), authorized(aslabA)));
+  await expectAccess('aslab dapat membaca presensi lab miliknya', 200, () => request(documentUrl('attendances', fineA), authorized(aslabA)));
+  await expectAccess('aslab hanya dapat membaca izin lab miliknya', 403, () => request(documentUrl('leave_requests', leaveB), authorized(aslabA)));
+  await expectAccess('aslab hanya dapat membaca log sesi lab miliknya', 403, () => request(documentUrl('status_logs', statusLogB), authorized(aslabA)));
+  await expectAccess('aslab tidak dapat membuat pembayaran langsung', 403, () => request(`${FIRESTORE}/payments?documentId=rules-aslab-forged-${aslabA.uid}`, authorized(aslabA, 'POST', { fields: toFields({ id: 'forged', fineId: fineA, studentId: praktikanA.uid, orderId: 'forged', amount: 1, status: 'success' }) })));
+
+  console.log(`Firestore Rules Emulator: ${passed} passed, ${failed} failed`);
+  if (failed > 0) process.exitCode = 1;
+}
+
+main()
+  .catch((error) => {
+    console.error(`Rules Emulator setup failed: ${error.message}`);
+    process.exitCode = 1;
+  })
+  .finally(cleanup);

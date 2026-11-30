@@ -60,7 +60,8 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "test:rules": "node scripts/test-firestore-rules-emulator.js"
   },
   "private": true
 }

@@ -4,6 +4,7 @@ import express from 'express';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 
 import { paymentRouter } from './payments/payment-routes.js';
+import { attendanceRouter } from './attendance/attendance-routes.js';
 
 if (getApps().length === 0) {
   const projectId = process.env.FIREBASE_PROJECT_ID;
@@ -30,8 +31,10 @@ app.get('/health', (_req, res) => {
 });
 
 app.use('/api/payment', paymentRouter);
+app.use('/api/attendance', attendanceRouter);
+
 
 const port = Number(process.env.PORT || 4000);
-app.listen(port, () => {
+export const server = app.listen(port, () => {
   console.log(`[PaymentServer] Berjalan di http://localhost:${port}`);
 });

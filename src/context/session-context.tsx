@@ -67,10 +67,8 @@ import {
   firestoreUpdateLab,
   firestoreUpdateSessionAndSchedule,
   firestoreUpdateSessionStatus,
-  seedInitialFirestoreDataIfEmpty,
   subscribeToCollection,
 } from '@/services/firestore-service';
-import { sendPushNotification } from "@/services/notification-service";
 import type {
   Attendance,
   AttendanceDoc,
@@ -210,6 +208,8 @@ const SessionContext = createContext<SessionContextValue | undefined>(undefined)
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const { profile } = useAuth();
+  const profileId = profile?.id;
+  const profileRole = profile?.role;
 
   const [classes, setClasses] = useState<LabClass[]>(initialClasses);
   const [sessions, setSessions] = useState<Session[]>(initialSessions);
@@ -272,22 +272,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    let isMounted = true;
-    seedInitialFirestoreDataIfEmpty()
-      .then(() => {
-        if (isMounted) {
-          setIsFirestoreConnected(true);
-        }
-      })
-      .catch((err) => {
-        console.warn('[SessionContext] Gagal inisialisasi Firestore:', err);
-        if (isMounted) {
-          setError(err instanceof Error ? err.message : String(err));
-        }
-      })
-      .finally(() => {
-        if (isMounted) setLoading(false);
-      });
+    if (!profile?.id) return;
 
     const unsubClasses = subscribeToCollection<LabClass>(COLLECTIONS.CLASSES, (items) => {
       setClasses(items);
@@ -299,55 +284,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
     const unsubSessions = subscribeToCollection<Session>(COLLECTIONS.SESSIONS, (items) => {
       setSessions(items);
+      setIsFirestoreConnected(true);
+      setLoading(false);
       markRealtimeSync();
     });
 
-    const unsubLogs = subscribeToCollection<SessionStatusLog>(
-      COLLECTIONS.STATUS_LOGS,
-      (items) => {
-        const sorted = [...items].sort((a, b) =>
-          b.changedAt.localeCompare(a.changedAt)
-        );
-        setStatusLogs(sorted);
-      }
-    );
-
-    const unsubAttendance = subscribeToCollection<Attendance>(COLLECTIONS.ATTENDANCE, (items) => {
-      setAttendance(items);
-      markRealtimeSync();
-    });
-
-    const unsubLeaves = subscribeToCollection<LeaveRequest>(
-      COLLECTIONS.LEAVE_REQUESTS,
-      (items) => {
-        const sorted = [...items].sort((a, b) =>
-          b.submittedAt.localeCompare(a.submittedAt)
-        );
-        setLeaveRequests(sorted);
-
-        // Sinkronisasi real-time ke model permissions agar antarmuka riwayat praktikan ter-update otomatis
-        const mappedPermissions: Permission[] = sorted.map((req) => ({
-          id: req.id,
-          sessionId: req.sessionId,
-          userId: req.userId,
-          studentName: req.userName,
-          studentEmail: req.userEmail,
-          reason: req.reason,
-          sentiment: req.sentiment,
-          category: req.category as PermissionCategory,
-          aiAnalysis: req.aiAnalysis,
-          status: req.status,
-          createdAt: req.submittedAt,
-        }));
-        setPermissions(mappedPermissions);
-
-        markRealtimeSync();
-      }
-    );
-
-    const unsubUsers = subscribeToCollection<User>(COLLECTIONS.USERS, (items) => {
-      if (items.length > 0) setUsers(items);
-    });
+    const unsubUsers = profile.role !== "praktikan"
+      ? subscribeToCollection<User>(COLLECTIONS.USERS, setUsers)
+      : null;
 
     const unsubLabs = subscribeToCollection<Lab>(COLLECTIONS.LABS, (items) => {
       // Pastikan koordinat lab selalu disinkronkan jika di cloud Firestore masih menyimpan koordinat lama atau field name belum lengkap
@@ -385,23 +329,32 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setError(err.message);
     };
 
-    const unsubAttendances = subscribeToCollection<AttendanceDoc>(
-      COLLECTIONS.ATTENDANCES,
-      (items) => {
-        setAttendances(items);
-        markRealtimeSync();
-      },
-      handleListenerError
-    );
+    const practitionerFilter = profile?.role === 'praktikan'
+      ? { field: 'studentId', value: profile.id }
+      : undefined;
+    const unsubAttendances = profile?.role === 'praktikan'
+      ? subscribeToCollection<AttendanceDoc>(
+          COLLECTIONS.ATTENDANCES,
+          (items) => {
+            setAttendances(items);
+            markRealtimeSync();
+          },
+          handleListenerError,
+          practitionerFilter,
+        )
+      : null;
 
-    const unsubFines = subscribeToCollection<FineDoc>(
-      COLLECTIONS.FINES,
-      (items) => {
-        setFines(items);
-        markRealtimeSync();
-      },
-      handleListenerError
-    );
+    const unsubFines = profile?.role === 'praktikan'
+      ? subscribeToCollection<FineDoc>(
+          COLLECTIONS.FINES,
+          (items) => {
+            setFines(items);
+            markRealtimeSync();
+          },
+          handleListenerError,
+          practitionerFilter,
+        )
+      : null;
 
     const unsubCourses = subscribeToCollection<CourseDoc>(
       COLLECTIONS.COURSES,
@@ -418,17 +371,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         setLabMembers(items);
         markRealtimeSync();
       },
-      handleListenerError
+      handleListenerError,
+      profile.role === "praktikan" ? { field: "userId", value: profile.id } : undefined,
     );
 
     return () => {
-      isMounted = false;
       unsubClasses?.();
       unsubSchedules?.();
       unsubSessions?.();
-      unsubLogs?.();
-      unsubAttendance?.();
-      unsubLeaves?.();
       unsubUsers?.();
       unsubLabs?.();
       unsubFines?.();
@@ -436,7 +386,60 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       unsubCourses?.();
       unsubLabMembers?.();
     };
-  }, [markRealtimeSync]);
+  }, [markRealtimeSync, profile?.id, profile?.role]);
+
+  const scopedSessionIds = useMemo(() => {
+    if (!profileId || profileRole === "praktikan") return "";
+    const labIds = new Set(labs.filter((lab) => lab.aslabId === profileId).map((lab) => lab.id));
+    return sessions.filter((session) => profileRole === "aslab"
+      ? labIds.has(session.labId ?? "")
+      : isAsprakAssignedToSession(session, profileId))
+      .map((session) => session.id).sort().join("\n");
+  }, [labs, profileId, profileRole, sessions]);
+
+  useEffect(() => {
+    if (!isFirebaseConfigured) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      setStatusLogs([]);
+      setAttendance([]);
+      setLeaveRequests([]);
+      setPermissions([]);
+    });
+    const filters = !profileId ? [] : profileRole === "praktikan"
+      ? [{ field: "userId", value: profileId }]
+      : scopedSessionIds.split("\n").filter(Boolean).map((value) => ({ field: "sessionId", value }));
+    const watch = <T,>(collection: string, receive: (items: T[]) => void) => {
+      const results = new Map<string, T[]>();
+      return filters.map((filter) => subscribeToCollection<T>(collection, (items) => {
+        if (!active) return;
+        results.set(filter.value, items);
+        receive(Array.from(results.values()).flat());
+      }, (err) => setError(err.message), filter));
+    };
+    const unsubscribe = [
+      ...watch<Attendance>(COLLECTIONS.ATTENDANCE, setAttendance),
+      ...watch<LeaveRequest>(COLLECTIONS.LEAVE_REQUESTS, (items) => {
+        const sorted = items.sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
+        setLeaveRequests(sorted);
+        setPermissions(sorted.map((req) => ({
+          id: req.id, sessionId: req.sessionId, userId: req.userId,
+          studentName: req.userName, studentEmail: req.userEmail, reason: req.reason,
+          sentiment: req.sentiment, category: req.category as PermissionCategory,
+          aiAnalysis: req.aiAnalysis, status: req.status, createdAt: req.submittedAt,
+        })));
+        markRealtimeSync();
+      }),
+      ...(profileRole === "praktikan" ? [] : watch<SessionStatusLog>(COLLECTIONS.STATUS_LOGS, (items) => {
+        setStatusLogs(items.sort((a, b) => b.changedAt.localeCompare(a.changedAt)));
+      })),
+    ];
+    return () => {
+      active = false;
+      unsubscribe.forEach((remove) => remove?.());
+    };
+  }, [markRealtimeSync, profileId, profileRole, scopedSessionIds]);
 
   // SRS-07: Create Kelas Praktikum
   const createClass = useCallback(async (input: LabClassFormInput): Promise<LabClass> => {
@@ -656,39 +659,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         );
       }
 
-      // SRS-15: Notifikasi broadcast ke seluruh praktikan saat jadwal diubah
-      const courseTitle = input.title.trim() || 'Praktikum';
-      const formattedTime = `${input.date.trim()} (${input.startTime.trim()} - ${input.endTime.trim()})`;
-      const targetTokens = users
-        .filter(
-          (u) =>
-            u.role === 'praktikan' &&
-            typeof u.expoPushToken === 'string' &&
-            u.expoPushToken.trim().length > 0
-        )
-        .map((u) => u.expoPushToken as string);
-
-      if (targetTokens.length > 0) {
-        void sendPushNotification({
-          to: targetTokens,
-          title: '📅 Jadwal Praktikum Diperbarui',
-          body: `Jadwal sesi ${courseTitle} (${input.room.trim()}) telah diperbarui ke ${formattedTime} WIB.`,
-          data: {
-            screen: `/praktikan/${sessionId}`,
-            sessionId,
-            type: 'SCHEDULE_UPDATED',
-          },
-        }).catch((notifErr) => {
-          console.warn(
-            '[SessionContext] Gagal mengirim push notifikasi pembaruan jadwal:',
-            notifErr
-          );
-        });
-      }
 
       return true;
     },
-    [sessions, users, markRealtimeSync],
+    [sessions, markRealtimeSync],
   );
 
   // SRS-07: Delete Sesi & Jadwal Praktikum
@@ -849,40 +823,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        // SRS-15: Pemicu push notification saat sesi praktikum dibuka
-        if (targetStatus === 'OPEN' && existing.status !== 'OPEN') {
-          const sessionSchedule = schedules.find((s) => s.id === existing.scheduleId);
-          const sessionClass = classes.find((c) => c.id === existing.classId);
-          const courseTitle = sessionClass?.title ?? sessionSchedule?.title ?? 'Praktikum';
-          const roomName = sessionSchedule?.room ?? 'Lab';
-
-          const targetTokens = users
-            .filter(
-              (u) =>
-                u.role === 'praktikan' &&
-                typeof u.expoPushToken === 'string' &&
-                u.expoPushToken.trim().length > 0
-            )
-            .map((u) => u.expoPushToken as string);
-
-          if (targetTokens.length > 0) {
-            void sendPushNotification({
-              to: targetTokens,
-              title: '🟢 Sesi Praktikum Dibuka!',
-              body: `Sesi praktikum ${courseTitle} (${roomName}) telah dibuka. Silakan lakukan presensi sekarang.`,
-              data: {
-                screen: `/praktikan/${sessionId}`,
-                sessionId,
-                type: 'SESSION_OPENED',
-              },
-            }).catch((notifErr) => {
-              console.warn(
-                '[SessionContext] Gagal mengirim push broadcast sesi dibuka:',
-                notifErr
-              );
-            });
-          }
-        }
 
         return true;
       } catch (err) {
@@ -901,7 +841,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         setUpdatingSessionIds((prev) => prev.filter((id) => id !== sessionId));
       }
     },
-    [sessions, schedules, classes, labs, users, profile, currentAssistantId, markRealtimeSync],
+    [sessions, schedules, labs, users, profile, currentAssistantId, markRealtimeSync],
   );
 
   const openSession = useCallback(
@@ -1144,6 +1084,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
       if (isFirebaseConfigured) {
         if (resolvedConfig) {
+          if (!location) {
+            throw new Error('Izin lokasi diperlukan untuk memverifikasi presensi di laboratorium.');
+          }
           await firestoreCheckInWithFineTransaction({
             sessionId,
             studentId: userId,
@@ -1152,6 +1095,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
             startAtFallback: resolvedStartAt,
             configFallback: resolvedConfig,
             legacyRecord: newRecord,
+            location: {
+              latitude: location.latitude,
+              longitude: location.longitude,
+              accuracy: location.accuracy,
+            },
           });
         } else {
           throw new Error('Konfigurasi Sprint 4 sesi belum tersedia. Presensi tidak dapat disimpan.');
@@ -1272,6 +1220,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           studentId: existing.userId,
           labId: resolvedLabId,
           reviewedAt: now,
+          leaveRequestId: requestId,
           existingAttendance: existingAtt,
           existingFine,
         });
@@ -1303,37 +1252,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           });
         }
 
-        // SRS-16: Notifikasi ke praktikan bersangkutan saat izin disetujui / ditolak
-        const targetStudent = users.find((u) => u.id === existing.userId);
-        if (
-          targetStudent &&
-          typeof targetStudent.expoPushToken === 'string' &&
-          targetStudent.expoPushToken.trim().length > 0
-        ) {
-          const relatedSession = sessions.find((s) => s.id === existing.sessionId);
-          const relatedSchedule = schedules.find((sch) => sch.id === relatedSession?.scheduleId);
-          const courseTitle = relatedSchedule?.title ?? 'Praktikum';
-          const isApproved = decision === 'APPROVED';
-          const decisionText = isApproved ? 'disetujui' : 'ditolak';
-          const noteText = trimmedNote ? ` Catatan: "${trimmedNote}"` : '';
-
-          void sendPushNotification({
-            to: targetStudent.expoPushToken,
-            title: isApproved ? '✅ Pengajuan Izin Disetujui' : '❌ Pengajuan Izin Ditolak',
-            body: `Pengajuan izin Anda untuk praktikum ${courseTitle} telah ${decisionText} oleh ${metadata.reviewedByName}.${noteText}`,
-            data: {
-              screen: '/praktikan/izin',
-              requestId,
-              decision,
-              type: 'LEAVE_DECISION',
-            },
-          }).catch((notifErr) => {
-            console.warn(
-              '[SessionContext] Gagal mengirim push notifikasi keputusan izin:',
-              notifErr
-            );
-          });
-        }
 
         return true;
       } catch (err) {

@@ -1,7 +1,23 @@
-import { users as dummyUsers } from '@/data/dummy';
+import {
+  createUserWithEmailAndPassword,
+  getAuth,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+  type User as FirebaseAuthUser,
+} from 'firebase/auth';
+import {
+  doc,
+  onSnapshot,
+  runTransaction,
+  setDoc,
+  type Firestore,
+} from 'firebase/firestore';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+
 import { isValidAppRole } from '@/features/asprak/role-utils';
+import { app, db } from '@/config/firebase';
 import type { Role, User } from '@/types';
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 
 export type AuthStatus = 'loading' | 'signedOut' | 'authenticated' | 'needsProfile' | 'profileError';
 
@@ -9,115 +25,135 @@ interface AuthContextValue {
   status: AuthStatus;
   profile: User | null;
   error: string | null;
-  register: (name: string, email: string, password: string) => Promise<void>;
-  completePractitionerProfile: (name: string) => Promise<void>;
+  register: (name: string, email: string, password: string, nim?: string) => Promise<void>;
+  completePractitionerProfile: (name: string, nim?: string) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
-const STORAGE_KEY = 'lab_session_web_auth_user';
+const firebaseAuth = app ? getAuth(app) : null;
+
+function requireFirebase(): { auth: NonNullable<typeof firebaseAuth>; firestore: Firestore } {
+  if (!firebaseAuth || !db) {
+    throw new Error('Firebase belum dikonfigurasi untuk autentikasi web.');
+  }
+  return { auth: firebaseAuth, firestore: db };
+}
 
 function isRole(value: unknown): value is Role {
   return isValidAppRole(value);
 }
 
-function inferRoleFromEmail(email: string): Role {
-  if (email.includes('aslab')) return 'aslab';
-  if (email.includes('asprak') || email.includes('asisten')) return 'asprak';
-  return 'praktikan';
-}
-
-function getInitialWebUser(): User | null {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as User;
-        if (parsed && parsed.id && isRole(parsed.role)) {
-          return parsed;
-        }
-      }
-    }
-  } catch {
-    // Ignore storage parse failure on initial load
-  }
-  return null;
-}
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [profile, setProfile] = useState<User | null>(getInitialWebUser);
-  const [status, setStatus] = useState<AuthStatus>(() =>
-    profile ? 'authenticated' : 'signedOut'
-  );
+  const [status, setStatus] = useState<AuthStatus>(firebaseAuth ? 'loading' : 'signedOut');
+  const [profile, setProfile] = useState<User | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [authUser, setAuthUser] = useState<FirebaseAuthUser | null>(null);
 
-  const saveUser = useCallback((user: User | null) => {
-    setProfile(user);
-    if (typeof window !== 'undefined' && window.localStorage) {
-      if (user) {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
-      } else {
-        window.localStorage.removeItem(STORAGE_KEY);
+  useEffect(() => {
+    if (!firebaseAuth) return;
+    return onAuthStateChanged(firebaseAuth, (user) => {
+      setAuthUser(user);
+      setProfile(null);
+      setError(null);
+      setStatus(user ? 'loading' : 'signedOut');
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!authUser || !db) return;
+    return onSnapshot(doc(db, 'users', authUser.uid), (snapshot) => {
+      if (!snapshot.exists()) {
+        setProfile(null);
+        setStatus('needsProfile');
+        setError(null);
+        return;
       }
+
+      const data = snapshot.data();
+      if (!isRole(data.role) || typeof data.name !== 'string' || typeof data.email !== 'string') {
+        setProfile(null);
+        setStatus('needsProfile');
+        setError('Profil akun belum lengkap atau memiliki role yang tidak valid. Hubungi administrator.');
+        return;
+      }
+
+      setProfile({
+        id: snapshot.id,
+        name: data.name,
+        email: data.email,
+        role: data.role,
+        nim: typeof data.nim === 'string' ? data.nim : undefined,
+        expoPushToken: typeof data.expoPushToken === 'string' ? data.expoPushToken : null,
+      });
+      setStatus('authenticated');
+      setError(null);
+    }, (cause) => {
+      setProfile(null);
+      setStatus('profileError');
+      setError(toAuthMessage(cause));
+    });
+  }, [authUser]);
+
+  const register = useCallback(async (name: string, email: string, password: string, nim?: string) => {
+    setError(null);
+    const { auth, firestore } = requireFirebase();
+    const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    try {
+      await setDoc(doc(firestore, 'users', credential.user.uid), {
+        name: name.trim(),
+        email: credential.user.email ?? email.trim(),
+        role: 'praktikan',
+        nim: nim?.trim() || undefined,
+        createdAt: new Date().toISOString(),
+      });
+    } catch (cause) {
+      setError(`Akun dibuat, tetapi profil belum tersimpan. Coba masuk kembali saat koneksi tersedia. ${toAuthMessage(cause)}`);
+      throw cause;
     }
   }, []);
 
-  const register = useCallback(async (name: string, email: string, _password: string) => {
+  const login = useCallback(async (email: string, password: string) => {
     setError(null);
-    const trimmedEmail = email.trim().toLowerCase();
-    const role: Role = inferRoleFromEmail(trimmedEmail);
-    const newUser: User = {
-      id: `web-user-${Date.now()}`,
-      name: name.trim(),
-      email: trimmedEmail,
-      role,
-    };
-    saveUser(newUser);
-    setStatus('authenticated');
-  }, [saveUser]);
+    const { auth } = requireFirebase();
+    await signInWithEmailAndPassword(auth, email.trim(), password);
+  }, []);
 
-  const login = useCallback(async (email: string, _password: string) => {
-    setError(null);
-    const trimmedEmail = email.trim().toLowerCase();
-
-    // 1. Cek apakah ada di daftar dummy users
-    const matched = dummyUsers.find((u) => u.email.toLowerCase() === trimmedEmail);
-    if (matched) {
-      saveUser(matched);
-      setStatus('authenticated');
-      return;
-    }
-
-    // 2. Jika tidak ada di dummy, buat user baru sesuai pola email
-    const role: Role = inferRoleFromEmail(trimmedEmail);
-    const fallbackUser: User = {
-      id: `web-user-${Date.now()}`,
-      name: trimmedEmail.split('@')[0],
-      email: trimmedEmail,
-      role,
-    };
-    saveUser(fallbackUser);
-    setStatus('authenticated');
-  }, [saveUser]);
-
-  const completePractitionerProfile = useCallback(async (name: string) => {
-    if (!profile) throw new Error('Sesi login sudah berakhir. Masuk kembali untuk melanjutkan.');
-    const updated: User = { ...profile, name: name.trim() };
-    saveUser(updated);
-    setStatus('authenticated');
-  }, [profile, saveUser]);
+  const completePractitionerProfile = useCallback(async (name: string, nim?: string) => {
+    if (!authUser) throw new Error('Sesi login sudah berakhir. Masuk kembali untuk melanjutkan.');
+    const { firestore } = requireFirebase();
+    const profileRef = doc(firestore, 'users', authUser.uid);
+    const displayName = name.trim();
+    if (displayName.length < 2) throw new Error('Masukkan nama lengkap Anda.');
+    await runTransaction(firestore, async (transaction) => {
+      const existing = await transaction.get(profileRef);
+      if (existing.exists()) throw new Error('Profil akun sudah ada tetapi belum valid. Hubungi administrator.');
+      transaction.set(profileRef, {
+        name: displayName,
+        email: authUser.email ?? '',
+        role: 'praktikan',
+        nim: nim?.trim() || undefined,
+        createdAt: new Date().toISOString(),
+      });
+    });
+  }, [authUser]);
 
   const logout = useCallback(async () => {
     setError(null);
-    saveUser(null);
-    setStatus('signedOut');
-  }, [saveUser]);
+    const { auth } = requireFirebase();
+    await signOut(auth);
+  }, []);
 
-  const value = useMemo(
-    () => ({ status, profile, error, register, completePractitionerProfile, login, logout }),
-    [status, profile, error, register, completePractitionerProfile, login, logout]
-  );
+  const value = useMemo(() => ({
+    status,
+    profile,
+    error,
+    register,
+    completePractitionerProfile,
+    login,
+    logout,
+  }), [status, profile, error, register, completePractitionerProfile, login, logout]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
@@ -129,8 +165,15 @@ export function useAuth() {
 }
 
 export function toAuthMessage(error: unknown): string {
-  if (typeof error === 'string') return error;
-  if (error instanceof Error) return error.message;
-  return 'Terjadi kendala. Silakan coba kembali.';
+  const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : '';
+  const messages: Record<string, string> = {
+    'auth/email-already-in-use': 'Email sudah terdaftar.',
+    'auth/invalid-email': 'Format email tidak valid.',
+    'auth/weak-password': 'Password minimal terdiri dari 6 karakter.',
+    'auth/invalid-credential': 'Email atau password salah.',
+    'auth/user-disabled': 'Akun ini dinonaktifkan.',
+    'auth/network-request-failed': 'Tidak dapat terhubung. Periksa koneksi internet Anda.',
+    'firestore/permission-denied': 'Akses profil ditolak. Periksa konfigurasi keamanan Firestore.',
+  };
+  return messages[code] ?? (error instanceof Error ? error.message : 'Terjadi kendala. Silakan coba kembali.');
 }
-

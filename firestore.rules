@@ -250,6 +250,13 @@ service cloud.firestore {
         get(/databases/$(database)/documents/labs/$(labId)).data.aslabId == request.auth.uid;
     }
 
+    function isAslabOwnerOfSession(sessionId) {
+      let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
+      return isAuthenticated() && exists(sessionPath) &&
+        get(sessionPath).data.labId is string &&
+        isAslabOwnerOfLab(get(sessionPath).data.labId);
+    }
+
     function isAssignedAsprakToSession(sessionId) {
       let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
       return isAsprak() && exists(sessionPath) && (
@@ -311,6 +318,28 @@ service cloud.firestore {
     function isAttendanceOwner(data) {
       return ('studentId' in data && data.studentId == request.auth.uid) ||
         ('userId' in data && data.userId == request.auth.uid);
+    }
+
+    function isApprovedLeaveForAttendance(leaveRequestId, sessionId, studentId) {
+      let leavePath = /databases/$(database)/documents/leave_requests/$(leaveRequestId);
+      return leaveRequestId is string && existsAfter(leavePath) &&
+        getAfter(leavePath).data.status == 'APPROVED' &&
+        getAfter(leavePath).data.sessionId == sessionId &&
+        getAfter(leavePath).data.userId == studentId &&
+        getAfter(leavePath).data.reviewedBy == request.auth.uid;
+    }
+
+    function hasApprovedLeaveEffects(requestId, sessionId, studentId) {
+      let id = sessionId + '_' + studentId;
+      let attendance = getAfter(/databases/$(database)/documents/attendances/$(id)).data;
+      let fine = /databases/$(database)/documents/fines/$(id);
+      return attendance.status == 'EXCUSED' &&
+        attendance.leaveRequestId == requestId &&
+        attendance.sessionId == sessionId && attendance.studentId == studentId &&
+        (!exists(fine) || (
+          get(fine).data.status != 'pending' &&
+          (get(fine).data.status != 'unpaid' || getAfter(fine).data.status == 'waived')
+        ));
     }
 
     function isSelfAttendanceCreate(data) {
@@ -488,7 +517,7 @@ service cloud.firestore {
           'id', 'sessionId', 'labId', 'studentId', 'userId', 'status',
           'checkedInAt', 'recordedAt', 'isLate', 'lateMinutes',
           'latitude', 'longitude', 'accuracy', 'distanceMeters',
-          'method', 'qrCodeToken', 'createdAt', 'updatedAt'
+          'method', 'qrCodeToken', 'leaveRequestId', 'createdAt', 'updatedAt'
         ]) &&
         (!('id' in data) || (data.id is string && data.id == attendanceId && data.id.size() <= 256)) &&
         data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 &&
@@ -510,6 +539,7 @@ service cloud.firestore {
         (!('distanceMeters' in data) || (data.distanceMeters is number && data.distanceMeters >= 0 && data.distanceMeters <= 1000000)) &&
         (!('method' in data) || data.method in ['LOCATION', 'QR', 'MANUAL']) &&
         isValidOptionalString(data, 'qrCodeToken', 0, 512) &&
+        isValidOptionalString(data, 'leaveRequestId', 1, 256) &&
         isValidOptionalTimestampOrIso(data, 'createdAt') &&
         isValidOptionalTimestampOrIso(data, 'updatedAt');
     }
@@ -605,7 +635,7 @@ service cloud.firestore {
     // 1. USERS (Strict Anti-Escalation RBAC)
     // ===============================================================
     match /users/{userId} {
-      allow read: if isAuthenticated();
+      allow read: if isAuthenticated() && (isOwner(userId) || isStaff());
 
       // Self-registration is strictly locked to role == 'praktikan';
       // Aslab may provision/seed user accounts.
@@ -652,7 +682,8 @@ service cloud.firestore {
     }
 
     match /labMembers/{memberId} {
-      allow read: if isAuthenticated();
+      allow read: if isStaff() ||
+        (isPractitioner() && resource.data.userId == request.auth.uid);
       allow create: if isAslabOwnerOfLab(request.resource.data.labId) &&
         get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.role == request.resource.data.role &&
         isValidLabMember(request.resource.data, memberId);
@@ -711,14 +742,20 @@ service cloud.firestore {
     }
 
     match /status_logs/{logId} {
-      allow read: if isAuthenticated();
+      allow read: if isAuthenticated() && (
+        isAssignedAsprakToSession(resource.data.sessionId) ||
+        isAslabOwnerOfSession(resource.data.sessionId)
+      );
       allow create: if isAssignedAsprakToSession(request.resource.data.sessionId) &&
         isValidStatusLog(request.resource.data, logId);
       allow update, delete: if false;
     }
 
     match /session_status_logs/{logId} {
-      allow read: if isAuthenticated();
+      allow read: if isAuthenticated() && (
+        isAssignedAsprakToSession(resource.data.sessionId) ||
+        isAslabOwnerOfSession(resource.data.sessionId)
+      );
       allow create: if isAssignedAsprakToSession(request.resource.data.sessionId) &&
         isValidStatusLog(request.resource.data, logId);
       allow update, delete: if false;
@@ -729,56 +766,57 @@ service cloud.firestore {
     // ===============================================================
     match /attendances/{attendanceId} {
       allow read: if isAuthenticated() && (
-        isAttendanceOwner(resource.data) || isStaff()
+        isAttendanceOwner(resource.data) ||
+        isAssignedAsprakToSession(resource.data.sessionId) ||
+        isAslabOwnerOfSession(resource.data.sessionId)
       );
 
+      // Presensi PRESENT hanya dibuat backend setelah verifikasi GPS dan waktu server.
       allow create: if isValidAttendance(request.resource.data, attendanceId) && (
-        (
-          isPractitionerInOpenSessionLab(request.resource.data.sessionId, request.resource.data.studentId) &&
-          request.resource.data.status == 'PRESENT' &&
+        isAssignedAsprakToSession(request.resource.data.sessionId) &&
+        request.resource.data.status == 'EXCUSED' &&
           attendanceId == request.resource.data.sessionId + '_' + request.resource.data.studentId &&
           request.resource.data.id == attendanceId &&
-          request.resource.data.labId == get(
-            /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
-          ).data.labId
-        ) || (
-          isAssignedAsprakToSession(request.resource.data.sessionId) &&
-          request.resource.data.status in ['EXCUSED', 'ABSENT'] &&
-          attendanceId == request.resource.data.sessionId + '_' + request.resource.data.studentId &&
-          request.resource.data.id == attendanceId
-        )
+          isApprovedLeaveForAttendance(
+            request.resource.data.leaveRequestId,
+            request.resource.data.sessionId,
+            request.resource.data.studentId
+          )
       );
 
       allow update: if isAssignedAsprakToSession(resource.data.sessionId) &&
         isValidAttendance(request.resource.data, attendanceId) &&
         resource.data.status == 'PRESENT' && request.resource.data.status == 'EXCUSED' &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'leaveRequestId']) &&
         request.resource.data.sessionId == resource.data.sessionId &&
-        request.resource.data.studentId == resource.data.studentId;
+        request.resource.data.studentId == resource.data.studentId &&
+        isApprovedLeaveForAttendance(
+          request.resource.data.leaveRequestId,
+          request.resource.data.sessionId,
+          request.resource.data.studentId
+        );
 
       allow delete: if false;
     }
 
     match /attendance/{attendanceId} {
       allow read: if isAuthenticated() && (
-        isAttendanceOwner(resource.data) || isStaff()
+        isAttendanceOwner(resource.data) ||
+        isAssignedAsprakToSession(resource.data.sessionId) ||
+        isAslabOwnerOfSession(resource.data.sessionId)
       );
 
-      allow create: if isValidAttendance(request.resource.data, attendanceId) &&
-        isPractitionerInOpenSessionLab(
-          request.resource.data.sessionId,
-          request.resource.data.userId
-        ) && request.resource.data.status == 'PRESENT' &&
-        attendanceId == 'attendance-' + request.resource.data.sessionId + '-' + request.resource.data.userId;
+      // Koleksi kompatibilitas hanya ditulis server agar satu transaksi tetap konsisten.
+      allow create: if false;
 
-      allow update: if isAssignedAsprakToSession(resource.data.sessionId) &&
-        isValidAttendance(request.resource.data, attendanceId) &&
-        resource.data.status == 'PRESENT' && request.resource.data.status == 'EXCUSED' &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
-        request.resource.data.sessionId == resource.data.sessionId &&
-        request.resource.data.userId == resource.data.userId;
+      // Legacy attendance is removed only when an approved leave atomically creates EXCUSED attendance.
+      allow update: if false;
 
-      allow delete: if false;
+      allow delete: if isAssignedAsprakToSession(resource.data.sessionId) &&
+        resource.data.userId is string &&
+        existsAfter(/databases/$(database)/documents/attendances/$(resource.data.sessionId + '_' + resource.data.userId)) &&
+        getAfter(/databases/$(database)/documents/attendances/$(resource.data.sessionId + '_' + resource.data.userId)).data.status == 'EXCUSED' &&
+        getAfter(/databases/$(database)/documents/attendances/$(resource.data.sessionId + '_' + resource.data.userId)).data.leaveRequestId is string;
     }
 
     // ===============================================================
@@ -811,7 +849,9 @@ service cloud.firestore {
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
         request.resource.data.studentId == resource.data.studentId &&
         request.resource.data.sessionId == resource.data.sessionId &&
-        request.resource.data.amount == resource.data.amount;
+        request.resource.data.amount == resource.data.amount &&
+        getAfter(/databases/$(database)/documents/attendances/$(fineId)).data.status == 'EXCUSED' &&
+        getAfter(/databases/$(database)/documents/attendances/$(fineId)).data.leaveRequestId is string;
       allow delete: if false;
     }
 
@@ -861,7 +901,9 @@ service cloud.firestore {
     // ===============================================================
     match /leave_requests/{requestId} {
       allow read: if isAuthenticated() && (
-        resource.data.userId == request.auth.uid || isStaff()
+        resource.data.userId == request.auth.uid ||
+        isAssignedAsprakToSession(resource.data.sessionId) ||
+        isAslabOwnerOfSession(resource.data.sessionId)
       );
 
       allow create: if isValidLeaveRequest(request.resource.data, requestId) &&
@@ -874,24 +916,30 @@ service cloud.firestore {
             !('reviewedByName' in request.resource.data) &&
             !('reviewedAt' in request.resource.data) &&
             !('reviewerNote' in request.resource.data)
-          ) ||
-          isStaff()
+          )
         );
 
       allow update: if isAssignedAsprakToSession(resource.data.sessionId) &&
         isValidLeaveRequest(request.resource.data, requestId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'reviewerNote'
+        ]) &&
         request.resource.data.userId == resource.data.userId &&
         request.resource.data.sessionId == resource.data.sessionId &&
         resource.data.status == 'PENDING' &&
         request.resource.data.status in ['APPROVED', 'REJECTED'] &&
-        request.resource.data.reviewedBy == request.auth.uid;
+        request.resource.data.reviewedBy == request.auth.uid &&
+        (request.resource.data.status == 'REJECTED' ||
+          hasApprovedLeaveEffects(requestId, resource.data.sessionId, resource.data.userId));
 
       allow delete: if false;
     }
 
     match /permissions/{permissionId} {
       allow read: if isAuthenticated() && (
-        resource.data.userId == request.auth.uid || isStaff()
+        resource.data.userId == request.auth.uid ||
+        isAssignedAsprakToSession(resource.data.sessionId) ||
+        isAslabOwnerOfSession(resource.data.sessionId)
       );
 
       allow create: if isAuthenticated() &&
@@ -902,8 +950,7 @@ service cloud.firestore {
             !('reviewedBy' in request.resource.data) &&
             !('reviewedAt' in request.resource.data) &&
             !('reviewerNote' in request.resource.data)
-          ) ||
-          isStaff()
+          )
         );
 
       allow update: if isAssignedAsprakToSession(resource.data.sessionId) &&
@@ -923,41 +970,5 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // ==========================================
-    // 7. DENDA, PEMBAYARAN & NOTIFIKASI (SPRINT 4)
-    // ==========================================
-    match /fines/{fineId} {
-      allow read: if isAuthenticated() &&
-        (resource.data.studentId == request.auth.uid || isAssistant());
-      // Tagihan hanya boleh diterbitkan dengan status awal unpaid.
-      allow create: if isAssistant() && request.resource.data.status == 'unpaid';
-      // Client hanya dapat membebaskan denda unpaid setelah izin disetujui.
-      allow update: if isAssistant() && resource.data.status == 'unpaid' &&
-        request.resource.data.status == 'waived' &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status', 'waivedAt', 'waivedBy', 'updatedAt'
-        ]) &&
-        request.resource.data.studentId == resource.data.studentId &&
-        request.resource.data.sessionId == resource.data.sessionId &&
-        request.resource.data.amount == resource.data.amount;
-      allow delete: if false;
-    }
-
-    match /payments/{paymentId} {
-      allow read: if isAuthenticated() &&
-        (resource.data.studentId == request.auth.uid || isAssistant());
-      // Pembayaran hanya ditulis backend menggunakan Firebase Admin SDK.
-      allow create, update, delete: if false;
-    }
-
-    match /notifications/{notificationId} {
-      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
-      allow create: if isAssistant();
-      allow update: if isAuthenticated() &&
-        resource.data.userId == request.auth.uid &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']) &&
-        request.resource.data.isRead is bool;
-      allow delete: if false;
-    }
   }
 }

@@ -1,4 +1,4 @@
-import { db } from "@/config/firebase";
+import { db, isFirebaseConfigured } from '@/config/firebase';
 import { COLLECTIONS, stripUndefined } from "@/services/firestore-service";
 import type {
   AttendanceDoc,
@@ -6,17 +6,16 @@ import type {
   FineDoc,
   LeaveStatus,
   SessionConfigSnapshot,
-  SessionDoc,
 } from "@/types";
 import { doc, runTransaction } from "firebase/firestore";
 import { requireSessionConfigSnapshot } from "@/features/asprak/services/session-snapshot-helpers";
+import { submitVerifiedCheckIn } from './attendance-api';
 import {
   buildAttendanceId,
   buildFineId,
 } from "@/features/presensi/fine-rules";
 import {
   prepareCheckInWithFine,
-  prepareFineCreatedNotification,
   prepareLeaveApprovalEffects,
 } from "./attendance-fine-helpers";
 
@@ -28,12 +27,14 @@ export interface CheckInWithFineTransactionInput {
   startAtFallback?: string;
   configFallback?: SessionConfigSnapshot;
   /** Legacy projection kept atomic during the transition to the Sprint 4 schema. */
-  legacyRecord?: Attendance;
+  legacyRecord: Attendance;
+  location: { latitude: number; longitude: number; accuracy?: number | null };
 }
 
 export interface CheckInWithFineTransactionResult {
   attendanceDoc: AttendanceDoc;
   fineDoc: FineDoc | null;
+  legacyRecord: Attendance;
 }
 
 /**
@@ -47,116 +48,26 @@ export async function firestoreCheckInWithFineTransaction(
   const fallbackStartAt = input.startAtFallback ?? input.checkedInAt;
   const fallbackLabId = input.labId?.trim() || "lab-default";
 
-  if (!db) {
+  if (!isFirebaseConfigured || !db) {
+    if (isFirebaseConfigured) throw new Error('Firebase Firestore belum siap.');
     const resolvedOfflineConfig = requireSessionConfigSnapshot(
       null,
       input.configFallback
     );
-    return prepareCheckInWithFine({
-      sessionId: input.sessionId,
-      studentId: input.studentId,
-      labId: fallbackLabId,
-      sessionStartAt: fallbackStartAt,
-      checkedInAt: input.checkedInAt,
-      configSnapshot: resolvedOfflineConfig,
-    });
+    return {
+      ...prepareCheckInWithFine({
+        sessionId: input.sessionId,
+        studentId: input.studentId,
+        labId: fallbackLabId,
+        sessionStartAt: fallbackStartAt,
+        checkedInAt: input.checkedInAt,
+        configSnapshot: resolvedOfflineConfig,
+      }),
+      legacyRecord: input.legacyRecord,
+    };
   }
 
-  const firestoreDb = db;
-  const docId = buildAttendanceId(input.sessionId, input.studentId);
-  const fineDocId = buildFineId(input.sessionId, input.studentId);
-  const sessionRef = doc(firestoreDb, COLLECTIONS.SESSIONS, input.sessionId);
-  const attendanceRef = doc(firestoreDb, COLLECTIONS.ATTENDANCES, docId);
-  const fineRef = doc(firestoreDb, COLLECTIONS.FINES, fineDocId);
-  const legacyAttendanceRef = input.legacyRecord
-    ? doc(firestoreDb, COLLECTIONS.ATTENDANCE, input.legacyRecord.id)
-    : null;
-
-  return runTransaction(firestoreDb, async (transaction) => {
-    const sessionSnap = await transaction.get(sessionRef);
-    if (!sessionSnap.exists() || sessionSnap.data()?.status !== "OPEN") {
-      throw new Error("Sesi ini sudah ditutup. Presensi tidak dapat dilakukan.");
-    }
-
-    const sessionData = sessionSnap.data() as Partial<SessionDoc> & {
-      openedAt?: string;
-    };
-    const resolvedLabId = sessionData.labId || fallbackLabId;
-    const membershipRef = doc(
-      firestoreDb,
-      COLLECTIONS.LAB_MEMBERS,
-      `${resolvedLabId}_${input.studentId}`
-    );
-    const membershipSnap = await transaction.get(membershipRef);
-    if (
-      !membershipSnap.exists() ||
-      membershipSnap.data()?.role !== "praktikan" ||
-      membershipSnap.data()?.isActive === false ||
-      membershipSnap.data()?.labId !== resolvedLabId ||
-      membershipSnap.data()?.userId !== input.studentId
-    ) {
-      throw new Error("Anda bukan praktikan aktif pada laboratorium sesi ini.");
-    }
-
-    const existingAttendanceSnap = await transaction.get(attendanceRef);
-    const existingAttendance = existingAttendanceSnap.exists()
-      ? (existingAttendanceSnap.data() as AttendanceDoc)
-      : null;
-
-    if (existingAttendance) {
-      throw new Error("Presensi atau izin Anda untuk sesi praktikum ini sudah tercatat sebelumnya.");
-    }
-
-    const existingFineSnap = await transaction.get(fineRef);
-    const existingLegacyAttendanceSnap = legacyAttendanceRef
-      ? await transaction.get(legacyAttendanceRef)
-      : null;
-    if (existingLegacyAttendanceSnap?.exists()) {
-      throw new Error("Presensi Anda untuk sesi praktikum ini sudah tercatat sebelumnya.");
-    }
-    const existingFine = existingFineSnap.exists()
-      ? ({ id: existingFineSnap.id, ...existingFineSnap.data() } as FineDoc)
-      : null;
-
-    const resolvedConfig = requireSessionConfigSnapshot(
-      null,
-      sessionData.configSnapshot ?? input.configFallback
-    );
-    const resolvedStartAt =
-      sessionData.startAt || sessionData.openedAt || fallbackStartAt;
-    const prepared = prepareCheckInWithFine({
-      sessionId: input.sessionId,
-      studentId: input.studentId,
-      labId: resolvedLabId,
-      sessionStartAt: resolvedStartAt,
-      checkedInAt: input.checkedInAt,
-      configSnapshot: resolvedConfig,
-      existingFine,
-    });
-
-    transaction.set(attendanceRef, stripUndefined(prepared.attendanceDoc));
-    if (legacyAttendanceRef && input.legacyRecord) {
-      transaction.set(legacyAttendanceRef, stripUndefined(input.legacyRecord));
-    }
-
-    if (prepared.fineDoc && !existingFineSnap.exists()) {
-      transaction.set(fineRef, stripUndefined(prepared.fineDoc));
-      const fineNotificationId = `fine_${fineDocId}`;
-      const fineNotificationRef = doc(
-        firestoreDb,
-        COLLECTIONS.NOTIFICATIONS,
-        fineNotificationId
-      );
-      transaction.set(fineNotificationRef, {
-        ...prepareFineCreatedNotification(prepared.fineDoc),
-      });
-    }
-
-    return {
-      attendanceDoc: prepared.attendanceDoc,
-      fineDoc: prepared.fineDoc ?? existingFine,
-    };
-  });
+  return submitVerifiedCheckIn({ sessionId: input.sessionId, ...input.location });
 }
 
 export interface ReviewLeaveAndWaiveFineInput {
@@ -275,6 +186,7 @@ export async function firestoreReviewLeaveAndWaiveFineTransaction(
       studentId: input.studentId,
       labId: input.labId?.trim() || existingAttendance?.labId || "lab-default",
       reviewedAt: input.metadata.reviewedAt,
+      leaveRequestId: input.requestId,
       existingAttendance,
       existingFine,
     });
