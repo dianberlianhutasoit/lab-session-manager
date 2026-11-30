@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   View,
   StyleSheet,
@@ -6,14 +6,21 @@ import {
   TouchableOpacity,
   Linking,
   Alert,
-  Modal,
   ScrollView,
-  Pressable,
+  PanResponder,
+  LayoutAnimation,
+  Platform,
+  UIManager,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Lab, Schedule, Session, User } from '@/types';
 import type { UserCoordinates } from '@/hooks/use-location';
 import { useAuth } from '@/context/auth-context';
+
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
 
 export interface LabActivityData {
   ongoing: { session: Session; schedule: Schedule } | null;
@@ -54,13 +61,13 @@ export function LabActivitySheet({
   activity,
   userLocation,
   assistants,
-  onClose,
   onNavigateToPresensi,
   onManageLab,
 }: LabActivitySheetProps) {
+  const insets = useSafeAreaInsets();
   const { profile } = useAuth();
   const isAssistant = profile?.role === 'asisten';
-  const [showDetailModal, setShowDetailModal] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
 
   // Hitung jarak perangkat ke laboratorium
   const distance = userLocation
@@ -79,11 +86,40 @@ export function LabActivitySheet({
       : `${distance} m`
     : '120 m';
 
-  const isOpen = activity.ongoing?.session.status === 'OPEN' || true; // Lab default open in mockup
+  const isOpen = activity.ongoing?.session.status === 'OPEN' || true;
 
   const ongoingAssistant = activity.ongoing
     ? assistants.find((a) => a.id === activity.ongoing?.session.assistantId)
     : null;
+
+  // Toggle expand / collapse
+  const toggleExpanded = (expand?: boolean) => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setIsExpanded((prev) => (typeof expand === 'boolean' ? expand : !prev));
+  };
+
+  // PanResponder untuk gesture swipe up dan swipe down
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, gestureState) => {
+          return (
+            Math.abs(gestureState.dy) > 12 &&
+            Math.abs(gestureState.dx) < Math.abs(gestureState.dy)
+          );
+        },
+        onPanResponderRelease: (_, gestureState) => {
+          if (gestureState.dy < -25) {
+            // Swipe UP -> Buka detail
+            toggleExpanded(true);
+          } else if (gestureState.dy > 25) {
+            // Swipe DOWN -> Tutup detail
+            toggleExpanded(false);
+          }
+        },
+      }),
+    []
+  );
 
   // Buka rute navigasi di Google Maps eksternal
   const handleOpenGoogleMapsRoute = () => {
@@ -104,270 +140,293 @@ export function LabActivitySheet({
   };
 
   return (
-    <>
-      <View style={styles.sheetCard}>
-        {/* Drag handle */}
-        <View style={styles.dragHandleContainer}>
-          <View style={styles.dragHandle} />
+    <View
+      style={[
+        styles.sheetCard,
+        { paddingBottom: Math.max(insets.bottom, 16) },
+        isExpanded && styles.sheetCardExpanded,
+      ]}
+      {...panResponder.panHandlers}
+    >
+      {/* Drag handle & Swipe indicator */}
+      <TouchableOpacity
+        style={styles.dragHandleTouchArea}
+        onPress={() => toggleExpanded()}
+        activeOpacity={0.8}
+      >
+        <View style={styles.dragHandle} />
+        <View style={styles.swipeHintRow}>
+        </View>
+      </TouchableOpacity>
+
+      {/* Header Info */}
+      <View style={styles.headerRow}>
+        {/* Maroon Square Icon with Database/Server Icon */}
+        <View style={styles.iconContainer}>
+          <Ionicons name="server-outline" size={22} color="#FFFFFF" />
         </View>
 
-        {/* Header Info */}
-        <View style={styles.headerRow}>
-          {/* Maroon Square Icon with Database/Server Icon */}
-          <View style={styles.iconContainer}>
-            <Ionicons name="server-outline" size={22} color="#FFFFFF" />
+        {/* Title & Room/Distance */}
+        <View style={styles.headerInfo}>
+          <Text style={styles.labTitle} numberOfLines={1}>
+            {lab.name}
+          </Text>
+          <View style={styles.subtitleRow}>
+            <Ionicons name="location-sharp" size={13} color="#64102A" />
+            <Text style={styles.subtitleText}>{lab.code || 'D.203'}</Text>
+            <Text style={styles.subtitleDivider}>|</Text>
+            <Ionicons name="navigate-outline" size={13} color="#64748B" />
+            <Text style={styles.subtitleText}>{formattedDistance}</Text>
           </View>
+        </View>
 
-          {/* Title & Room/Distance */}
-          <View style={styles.headerInfo}>
-            <Text style={styles.labTitle} numberOfLines={1}>
-              {lab.name}
-            </Text>
-            <View style={styles.subtitleRow}>
-              <Ionicons name="location-sharp" size={13} color="#64102A" />
-              <Text style={styles.subtitleText}>{lab.code || 'D.203'}</Text>
-              <Text style={styles.subtitleDivider}>|</Text>
-              <Ionicons name="navigate-outline" size={13} color="#64748B" />
-              <Text style={styles.subtitleText}>{formattedDistance}</Text>
-            </View>
-          </View>
-
-          {/* Status Pill Badge */}
-          <View
+        {/* Status Pill Badge */}
+        <View
+          style={[
+            styles.statusPill,
+            isOpen ? styles.statusPillOpen : styles.statusPillClosed,
+          ]}
+        >
+          <Text
             style={[
-              styles.statusPill,
-              isOpen ? styles.statusPillOpen : styles.statusPillClosed,
+              styles.statusPillText,
+              isOpen ? styles.statusPillTextOpen : styles.statusPillTextClosed,
             ]}
           >
-            <Text
-              style={[
-                styles.statusPillText,
-                isOpen ? styles.statusPillTextOpen : styles.statusPillTextClosed,
-              ]}
-            >
-              ● {isOpen ? 'OPEN' : 'CLOSED'}
-            </Text>
-          </View>
-        </View>
-
-        {/* Divider */}
-        <View style={styles.divider} />
-
-        {/* Activity Rows */}
-        <View style={styles.activityContainer}>
-          <View style={styles.activityRow}>
-            <Ionicons
-              name="calendar-outline"
-              size={15}
-              color="#64102A"
-              style={styles.calendarIcon}
-            />
-            <Text style={styles.activityText} numberOfLines={1}>
-              <Text style={styles.activityLabel}>Sedang berlangsung: </Text>
-              <Text style={styles.activityValue}>
-                {activity.ongoing
-                  ? activity.ongoing.schedule.title
-                  : 'Praktikum Basis Data'}
-              </Text>
-            </Text>
-          </View>
-
-          <View style={styles.activityRow}>
-            <Ionicons
-              name="calendar-outline"
-              size={15}
-              color="#64102A"
-              style={styles.calendarIcon}
-            />
-            <Text style={styles.activityText} numberOfLines={1}>
-              <Text style={styles.activityLabel}>Jadwal berikutnya: </Text>
-              <Text style={styles.activityValue}>
-                {activity.next
-                  ? `Selasa, 21 Jan 2025 • ${activity.next.schedule.startTime} – ${activity.next.schedule.endTime} WIB`
-                  : 'Selasa, 21 Jan 2025 • 15.30 – 17.30 WIB'}
-              </Text>
-            </Text>
-          </View>
-        </View>
-
-        {/* Action Buttons */}
-        <View style={styles.actionsRow}>
-          <TouchableOpacity
-            style={styles.detailButton}
-            onPress={() => setShowDetailModal(true)}
-            activeOpacity={0.7}
-          >
-            <Ionicons
-              name="information-circle-outline"
-              size={18}
-              color="#64102A"
-              style={{ marginRight: 6 }}
-            />
-            <Text style={styles.detailButtonText}>Lihat Detail</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.navigasiButton}
-            onPress={handleOpenGoogleMapsRoute}
-            activeOpacity={0.7}
-          >
-            <Ionicons
-              name="navigate"
-              size={16}
-              color="#FFFFFF"
-              style={{ marginRight: 6 }}
-            />
-            <Text style={styles.navigasiButtonText}>Navigasi</Text>
-          </TouchableOpacity>
+            ● {isOpen ? 'OPEN' : 'CLOSED'}
+          </Text>
         </View>
       </View>
 
-      {/* Modal Detail Lab */}
-      <Modal
-        visible={showDetailModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowDetailModal(false)}
-      >
-        <Pressable
-          style={styles.modalOverlay}
-          onPress={() => setShowDetailModal(false)}
+      {/* Divider */}
+      <View style={styles.divider} />
+
+      {/* Activity Rows */}
+      <View style={styles.activityContainer}>
+        <View style={styles.activityRow}>
+          <Ionicons
+            name="calendar-outline"
+            size={15}
+            color="#64102A"
+            style={styles.calendarIcon}
+          />
+          <Text style={styles.activityText} numberOfLines={1}>
+            <Text style={styles.activityLabel}>Sedang berlangsung: </Text>
+            <Text style={styles.activityValue}>
+              {activity.ongoing
+                ? activity.ongoing.schedule.title
+                : 'Praktikum Basis Data'}
+            </Text>
+          </Text>
+        </View>
+
+        <View style={styles.activityRow}>
+          <Ionicons
+            name="calendar-outline"
+            size={15}
+            color="#64102A"
+            style={styles.calendarIcon}
+          />
+          <Text style={styles.activityText} numberOfLines={1}>
+            <Text style={styles.activityLabel}>Jadwal berikutnya: </Text>
+            <Text style={styles.activityValue}>
+              {activity.next
+                ? `Selasa, 21 Jan 2025 • ${activity.next.schedule.startTime} – ${activity.next.schedule.endTime} WIB`
+                : 'Selasa, 21 Jan 2025 • 15.30 – 17.30 WIB'}
+            </Text>
+          </Text>
+        </View>
+      </View>
+
+      {/* ================= DETAIL LABORATORIUM (DITAMPILKAN KETIKA DI-SWIPE UP) ================= */}
+      {isExpanded ? (
+        <ScrollView
+          style={styles.expandedScrollView}
+          showsVerticalScrollIndicator={false}
+          bounces={false}
         >
-          <Pressable
-            style={styles.modalCard}
-            onPress={(e) => e.stopPropagation()}
-          >
-            <View style={styles.modalHeader}>
-              <View style={styles.modalTitleRow}>
-                <Ionicons name="business" size={20} color="#64102A" />
-                <Text style={styles.modalTitle}>{lab.name}</Text>
+          <View style={styles.detailCard}>
+            <Text style={styles.detailSectionTitle}>Informasi Laboratorium</Text>
+
+            <View style={styles.detailRow}>
+              <View style={styles.detailLabelCol}>
+                <Ionicons name="business-outline" size={14} color="#64102A" style={{ marginRight: 6 }} />
+                <Text style={styles.detailLabel}>Gedung & Ruangan</Text>
               </View>
-              <TouchableOpacity
-                onPress={() => setShowDetailModal(false)}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <Ionicons name="close" size={22} color="#64748B" />
-              </TouchableOpacity>
+              <Text style={styles.detailValue}>
+                {lab.building} ({lab.code || '-'})
+              </Text>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <View style={styles.modalInfoSection}>
-                <View style={styles.modalInfoRow}>
-                  <Text style={styles.modalInfoLabel}>Gedung / Ruangan:</Text>
-                  <Text style={styles.modalInfoValue}>
-                    {lab.building} ({lab.code || '-'})
-                  </Text>
-                </View>
+            <View style={styles.detailRow}>
+              <View style={styles.detailLabelCol}>
+                <Ionicons name="radio-outline" size={14} color="#64102A" style={{ marginRight: 6 }} />
+                <Text style={styles.detailLabel}>Radius Geofence</Text>
+              </View>
+              <Text style={styles.detailValue}>{lab.radius || 30} meter</Text>
+            </View>
 
-                <View style={styles.modalInfoRow}>
-                  <Text style={styles.modalInfoLabel}>Radius Geofence:</Text>
-                  <Text style={styles.modalInfoValue}>{lab.radius || 30} meter</Text>
-                </View>
+            <View style={styles.detailRow}>
+              <View style={styles.detailLabelCol}>
+                <Ionicons name="people-outline" size={14} color="#64102A" style={{ marginRight: 6 }} />
+                <Text style={styles.detailLabel}>Kapasitas</Text>
+              </View>
+              <Text style={styles.detailValue}>
+                {lab.capacity ? `${lab.capacity} Praktikan` : '40 Praktikan'}
+              </Text>
+            </View>
 
-                <View style={styles.modalInfoRow}>
-                  <Text style={styles.modalInfoLabel}>Jarak Saat Ini:</Text>
+            <View style={styles.detailRow}>
+              <View style={styles.detailLabelCol}>
+                <Ionicons name="location-outline" size={14} color="#64102A" style={{ marginRight: 6 }} />
+                <Text style={styles.detailLabel}>Jarak & Status</Text>
+              </View>
+              <View style={styles.distanceBadgeRow}>
+                <Text style={styles.detailValue}>
+                  {distance !== null ? `${distance} m` : '120 m'}
+                </Text>
+                <View
+                  style={[
+                    styles.geoStatusBadge,
+                    isWithinRadius
+                      ? styles.geoStatusBadgeInside
+                      : styles.geoStatusBadgeOutside,
+                  ]}
+                >
                   <Text
                     style={[
-                      styles.modalInfoValue,
-                      {
-                        color:
-                          isWithinRadius !== null
-                            ? isWithinRadius
-                              ? '#16A34A'
-                              : '#E11D48'
-                            : '#1E293B',
-                      },
+                      styles.geoStatusBadgeText,
+                      isWithinRadius
+                        ? styles.geoStatusBadgeTextInside
+                        : styles.geoStatusBadgeTextOutside,
                     ]}
                   >
-                    {distance !== null ? `${distance} m` : 'Belum terdeteksi'}{' '}
-                    {isWithinRadius !== null
-                      ? isWithinRadius
-                        ? '(Dalam Radius)'
-                        : '(Di Luar Radius)'
-                      : ''}
+                    {isWithinRadius ? 'Dalam Radius' : 'Di Luar Radius'}
                   </Text>
                 </View>
-
-                {ongoingAssistant ? (
-                  <View style={styles.modalInfoRow}>
-                    <Text style={styles.modalInfoLabel}>Asisten Jaga:</Text>
-                    <Text style={styles.modalInfoValue}>
-                      {ongoingAssistant.name}
-                    </Text>
-                  </View>
-                ) : null}
               </View>
+            </View>
 
-              {/* Tombol Presensi praktikan */}
-              {!isAssistant &&
-              activity.ongoing?.session.status === 'OPEN' &&
-              onNavigateToPresensi ? (
-                <TouchableOpacity
-                  style={styles.modalPresensiBtn}
-                  onPress={() => {
-                    setShowDetailModal(false);
-                    onNavigateToPresensi(activity.ongoing!.session.id);
-                  }}
-                >
-                  <Ionicons name="qr-code-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
-                  <Text style={styles.modalPresensiBtnText}>
-                    Buka Halaman Presensi
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
+            {ongoingAssistant ? (
+              <View style={styles.detailRow}>
+                <View style={styles.detailLabelCol}>
+                  <Ionicons name="person-outline" size={14} color="#64102A" style={{ marginRight: 6 }} />
+                  <Text style={styles.detailLabel}>Asisten Jaga</Text>
+                </View>
+                <Text style={styles.detailValue}>{ongoingAssistant.name}</Text>
+              </View>
+            ) : null}
 
-              {/* Tombol Kelola untuk Asisten */}
-              {isAssistant && onManageLab ? (
-                <TouchableOpacity
-                  style={styles.modalManageBtn}
-                  onPress={() => {
-                    setShowDetailModal(false);
-                    onManageLab(lab);
-                  }}
-                >
-                  <Ionicons name="settings-outline" size={18} color="#64102A" style={{ marginRight: 8 }} />
-                  <Text style={styles.modalManageBtnText}>
-                    Kelola Laboratorium
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
-    </>
+            {lab.description ? (
+              <View style={[styles.detailRow, { alignItems: 'flex-start' }]}>
+                <View style={[styles.detailLabelCol, { marginTop: 2 }]}>
+                  <Ionicons name="information-circle-outline" size={14} color="#64102A" style={{ marginRight: 6 }} />
+                  <Text style={styles.detailLabel}>Keterangan</Text>
+                </View>
+                <Text style={[styles.detailValue, { flex: 1, textAlign: 'right' }]}>
+                  {lab.description}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
+          {/* Tombol Presensi praktikan jika sesi sedang terbuka */}
+          {!isAssistant &&
+          activity.ongoing?.session.status === 'OPEN' &&
+          onNavigateToPresensi ? (
+            <TouchableOpacity
+              style={styles.presensiActionBtn}
+              onPress={() => onNavigateToPresensi(activity.ongoing!.session.id)}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="qr-code-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+              <Text style={styles.presensiActionBtnText}>Buka Layar Presensi</Text>
+            </TouchableOpacity>
+          ) : null}
+
+          {/* Tombol Kelola untuk Asisten */}
+          {isAssistant && onManageLab ? (
+            <TouchableOpacity
+              style={styles.manageLabActionBtn}
+              onPress={() => onManageLab(lab)}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="settings-outline" size={18} color="#64102A" style={{ marginRight: 8 }} />
+              <Text style={styles.manageLabActionBtnText}>Kelola Laboratorium</Text>
+            </TouchableOpacity>
+          ) : null}
+        </ScrollView>
+      ) : null}
+
+      {/* ================= HANYA TOMBOL NAVIGASI ================= */}
+      <View style={styles.actionsRow}>
+        <TouchableOpacity
+          style={styles.navigasiButton}
+          onPress={handleOpenGoogleMapsRoute}
+          activeOpacity={0.8}
+        >
+          <Ionicons
+            name="navigate"
+            size={17}
+            color="#FFFFFF"
+            style={{ marginRight: 8 }}
+          />
+          <Text style={styles.navigasiButtonText}>Navigasi</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   sheetCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 24,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
     paddingHorizontal: 16,
     paddingTop: 8,
-    paddingBottom: 16,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: -3 },
+    shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.12,
     shadowRadius: 10,
-    elevation: 8,
-    borderWidth: 1,
+    elevation: 10,
+    borderTopWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderBottomWidth: 0,
     borderColor: '#F3E8E8',
   },
-  dragHandleContainer: {
+  sheetCardExpanded: {
+    maxHeight: 520,
+  },
+  dragHandleTouchArea: {
     alignItems: 'center',
-    paddingVertical: 6,
+    paddingVertical: 4,
+    marginBottom: 4,
   },
   dragHandle: {
-    width: 38,
+    width: 40,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: '#CBD5E1',
+  },
+  swipeHintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+  },
+  swipeHintText: {
+    fontSize: 10.5,
+    color: '#94A3B8',
+    fontWeight: '500',
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 4,
+    marginTop: 2,
   },
   iconContainer: {
     width: 44,
@@ -425,11 +484,11 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
     backgroundColor: '#F1E9E9',
-    marginVertical: 12,
+    marginVertical: 10,
   },
   activityContainer: {
-    gap: 8,
-    marginBottom: 14,
+    gap: 7,
+    marginBottom: 12,
   },
   activityRow: {
     flexDirection: 'row',
@@ -449,124 +508,122 @@ const styles = StyleSheet.create({
   activityValue: {
     color: '#475569',
   },
-  actionsRow: {
-    flexDirection: 'row',
-    gap: 12,
+  expandedScrollView: {
+    maxHeight: 250,
+    marginBottom: 10,
   },
-  detailButton: {
-    flex: 1,
+  detailCard: {
+    backgroundColor: '#FDFBFB',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#F1E5E5',
+    padding: 12,
+    gap: 8,
+    marginBottom: 8,
+  },
+  detailSectionTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#64102A',
+    marginBottom: 4,
+  },
+  detailRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  detailLabelCol: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  detailLabel: {
+    fontSize: 12,
+    color: '#64748B',
+  },
+  detailValue: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#1E293B',
+  },
+  distanceBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  geoStatusBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  geoStatusBadgeInside: {
+    backgroundColor: '#DCFCE7',
+  },
+  geoStatusBadgeOutside: {
+    backgroundColor: '#FEE2E2',
+  },
+  geoStatusBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  geoStatusBadgeTextInside: {
+    color: '#16A34A',
+  },
+  geoStatusBadgeTextOutside: {
+    color: '#DC2626',
+  },
+  presensiActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 11,
-    borderRadius: 14,
+    backgroundColor: '#791636',
+    paddingVertical: 10,
+    borderRadius: 12,
+    marginTop: 4,
+    marginBottom: 6,
+  },
+  presensiActionBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  manageLabActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
     borderWidth: 1.5,
     borderColor: '#791636',
     backgroundColor: '#FFFFFF',
+    paddingVertical: 10,
+    borderRadius: 12,
+    marginTop: 4,
+    marginBottom: 6,
   },
-  detailButtonText: {
-    fontSize: 13,
-    fontWeight: '700',
+  manageLabActionBtnText: {
     color: '#791636',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    marginTop: 2,
   },
   navigasiButton: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 11,
+    paddingVertical: 12,
     borderRadius: 14,
     backgroundColor: '#791636',
+    shadowColor: '#791636',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 3,
   },
   navigasiButtonText: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
     color: '#FFFFFF',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 360,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
-    elevation: 10,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-    paddingBottom: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1E9E9',
-  },
-  modalTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#1E293B',
-  },
-  modalInfoSection: {
-    gap: 10,
-    marginBottom: 16,
-  },
-  modalInfoRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  modalInfoLabel: {
-    fontSize: 13,
-    color: '#64748B',
-  },
-  modalInfoValue: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#1E293B',
-  },
-  modalPresensiBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#791636',
-    paddingVertical: 11,
-    borderRadius: 12,
-    marginTop: 8,
-  },
-  modalPresensiBtnText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  modalManageBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1.5,
-    borderColor: '#791636',
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 11,
-    borderRadius: 12,
-    marginTop: 8,
-  },
-  modalManageBtnText: {
-    color: '#791636',
-    fontSize: 13,
-    fontWeight: '700',
   },
 });

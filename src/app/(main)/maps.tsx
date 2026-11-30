@@ -676,7 +676,7 @@ const styles = StyleSheet.create({
   zoomControlsContainer: {
     position: 'absolute',
     right: 14,
-    bottom: 240,
+    bottom: 250,
     width: 40,
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
@@ -701,9 +701,9 @@ const styles = StyleSheet.create({
   },
   bottomSheetWrapper: {
     position: 'absolute',
-    left: 14,
-    right: 14,
-    bottom: 12,
+    left: 0,
+    right: 0,
+    bottom: 0,
     zIndex: 30,
   },
   filterModalOverlay: {
