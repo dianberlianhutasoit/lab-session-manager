@@ -1,6 +1,6 @@
 import { Feather } from '@expo/vector-icons';
 import * as Location from 'expo-location';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -25,6 +25,10 @@ interface AslabLabFormModalProps {
   onSubmit: (input: AslabLabFormInput) => Promise<void>;
 }
 
+function formatCourseLabel(course: CourseDoc) {
+  return course.name;
+}
+
 export function AslabLabFormModal(props: AslabLabFormModalProps) {
   const { visible, initialData, onClose } = props;
   const formKey = `${visible ? 'open' : 'closed'}-${initialData?.id ?? 'new'}`;
@@ -42,9 +46,47 @@ export function AslabLabFormModal(props: AslabLabFormModalProps) {
 function LabFormContent({ initialData, courses, onClose, onSubmit }: AslabLabFormModalProps) {
   const isEditing = Boolean(initialData);
 
-  const [courseId, setCourseId] = useState(
-    initialData?.courseId || courses[0]?.id || ''
+  const initialCourse = courses.find((c) => c.id === initialData?.courseId);
+  const [courseId, setCourseId] = useState(initialCourse?.id ?? '');
+  const [courseQuery, setCourseQuery] = useState(
+    initialCourse ? formatCourseLabel(initialCourse) : ''
   );
+  const [courseFocused, setCourseFocused] = useState(false);
+
+  const normalizedQuery = courseQuery.trim().toLowerCase();
+  const courseSuggestions = useMemo(() => {
+    if (!normalizedQuery || courseId) return [];
+    return courses
+      .map((course) => {
+        const code = course.code.toLowerCase();
+        const courseName = course.name.toLowerCase();
+        let score = -1;
+        if (code.startsWith(normalizedQuery) || courseName.startsWith(normalizedQuery)) score = 0;
+        else if (courseName.split(/\s+/).some((w) => w.startsWith(normalizedQuery))) score = 1;
+        else if (code.includes(normalizedQuery) || courseName.includes(normalizedQuery)) score = 2;
+        return { course, score };
+      })
+      .filter((item) => item.score >= 0)
+      .sort((a, b) => a.score - b.score || a.course.name.localeCompare(b.course.name))
+      .slice(0, 6)
+      .map((item) => item.course);
+  }, [courses, normalizedQuery, courseId]);
+
+  const handleCourseQueryChange = (text: string) => {
+    setCourseQuery(text);
+    if (courseId) setCourseId('');
+  };
+
+  const handleSelectCourse = (course: CourseDoc) => {
+    setCourseId(course.id);
+    setCourseQuery(formatCourseLabel(course));
+    setError(null);
+  };
+
+  const handleClearCourse = () => {
+    setCourseId('');
+    setCourseQuery('');
+  };
   const [name, setName] = useState(initialData?.name ?? '');
   const [building, setBuilding] = useState(
     initialData?.location?.name ?? initialData?.building ?? 'Gedung Fasilkom'
@@ -99,7 +141,7 @@ function LabFormContent({ initialData, courses, onClose, onSubmit }: AslabLabFor
 
   const handleSave = async () => {
     if (!courseId && courses.length > 0) {
-      setError('Pilih mata kuliah untuk laboratorium ini.');
+      setError('Pilih mata kuliah dari daftar rekomendasi.');
       return;
     }
     if (!name.trim()) {
@@ -187,6 +229,7 @@ function LabFormContent({ initialData, courses, onClose, onSubmit }: AslabLabFor
         style={styles.body}
         contentContainerStyle={styles.bodyContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
         {error ? (
           <View style={styles.errorBox}>
@@ -205,33 +248,63 @@ function LabFormContent({ initialData, courses, onClose, onSubmit }: AslabLabFor
               </Text>
             </View>
           ) : (
-            <ScrollView
-              horizontal
-              nestedScrollEnabled
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.coursePillRow}
-            >
-              {courses.map((course) => {
-                const selected = course.id === courseId;
-                return (
+            <>
+              <View
+                style={[
+                  styles.courseInputWrap,
+                  courseFocused && styles.courseInputWrapFocused,
+                  Boolean(courseId) && styles.courseInputWrapSelected,
+                ]}
+              >
+                <TextInput
+                  style={styles.courseInput}
+                  placeholder="Contoh: Pembelajaran Mesin"
+                  placeholderTextColor={LaboraColors.textMuted}
+                  value={courseQuery}
+                  onChangeText={handleCourseQueryChange}
+                  onFocus={() => setCourseFocused(true)}
+                  onBlur={() => setCourseFocused(false)}
+                  autoCorrect={false}
+                  autoCapitalize="none"
+                  returnKeyType="search"
+                />
+                {courseQuery ? (
                   <TouchableOpacity
-                    key={course.id}
-                    style={[styles.coursePill, selected && styles.coursePillActive]}
-                    onPress={() => setCourseId(course.id)}
+                    onPress={handleClearCourse}
+                    hitSlop={8}
+                    style={styles.courseClearBtn}
                   >
-                    <Text style={[styles.coursePillCode, selected && styles.coursePillTextActive]}>
-                      {course.code}
-                    </Text>
-                    <Text
-                      style={[styles.coursePillName, selected && styles.coursePillTextActive]}
-                      numberOfLines={1}
-                    >
-                      {course.name}
-                    </Text>
+                    <Feather name="x" size={14} color={LaboraColors.textSecondary} />
                   </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+                ) : null}
+              </View>
+
+              {normalizedQuery && !courseId && courseSuggestions.length === 0 ? (
+                <Text style={styles.courseFoundText}>Mata kuliah tidak ditemukan</Text>
+              ) : null}
+
+              {normalizedQuery && !courseId && courseSuggestions.length > 0 ? (
+                <View style={styles.suggestionBox}>
+                  {courseSuggestions.map((course, index) => (
+                      <TouchableOpacity
+                        key={course.id}
+                        style={[
+                          styles.suggestionItem,
+                          index < courseSuggestions.length - 1 && styles.suggestionDivider,
+                        ]}
+                        onPress={() => handleSelectCourse(course)}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={styles.suggestionName} numberOfLines={1}>
+                          {course.name}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                </View>
+              ) : null}
+
+              {courseId ? <Text style={styles.courseFoundText}>Mata kuliah ditemukan</Text> : null}
+            </>
           )}
         </View>
 
@@ -239,7 +312,7 @@ function LabFormContent({ initialData, courses, onClose, onSubmit }: AslabLabFor
           <Text style={styles.label}>Nama Laboratorium *</Text>
           <TextInput
             style={styles.input}
-            placeholder="Contoh: Lab Komputer 1"
+            placeholder="Contoh: A, B, C"
             placeholderTextColor={LaboraColors.textMuted}
             value={name}
             onChangeText={setName}
@@ -502,39 +575,68 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
   },
-  coursePillRow: {
-    gap: 8,
-    paddingVertical: 2,
-  },
-  coursePill: {
+  courseInputWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 12,
+    gap: 8,
     borderWidth: 1,
     borderColor: LaboraColors.inputBorder,
+    borderRadius: 12,
+    paddingHorizontal: 12,
     backgroundColor: LaboraColors.background,
-    maxWidth: 210,
   },
-  coursePillActive: {
-    backgroundColor: LaboraColors.primary,
+  courseInputWrapFocused: {
     borderColor: LaboraColors.primary,
   },
-  coursePillCode: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: LaboraColors.primary,
+  courseInputWrapSelected: {
+    backgroundColor: LaboraColors.surface,
   },
-  coursePillName: {
-    fontSize: 12.5,
+  courseInput: {
+    flex: 1,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: LaboraColors.textPrimary,
+  },
+  courseClearBtn: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: LaboraColors.surfaceMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  courseHint: {
+    fontSize: 11.5,
+    color: LaboraColors.textMuted,
+  },
+  courseFoundText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: LaboraColors.textSecondary,
+  },
+  suggestionBox: {
+    borderWidth: 1,
+    borderColor: LaboraColors.cardBorder,
+    borderRadius: 12,
+    backgroundColor: LaboraColors.surface,
+    overflow: 'hidden',
+  },
+  suggestionItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+  },
+  suggestionDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: LaboraColors.cardBorder,
+  },
+  suggestionName: {
+    flex: 1,
+    fontSize: 13,
     fontWeight: '500',
     color: LaboraColors.textPrimary,
-    flexShrink: 1,
-  },
-  coursePillTextActive: {
-    color: '#FFFFFF',
   },
   emptyCourseNote: {
     padding: 12,
