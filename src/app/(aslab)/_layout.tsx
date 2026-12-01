@@ -62,7 +62,7 @@ export default function AslabLayout() {
           tabBar={(props) => <AslabTabBar {...props} />}
         >
           <Tabs.Screen name="index" options={{ title: 'Beranda' }} />
-          <Tabs.Screen name="labs" options={{ title: 'Lab' }} />
+          <Tabs.Screen name="labs" options={{ title: 'Praktikum' }} />
           <Tabs.Screen name="members" options={{ title: 'Anggota' }} />
           <Tabs.Screen name="bulk" options={{ title: 'Import' }} />
           <Tabs.Screen name="profil" options={{ title: 'Profil' }} />

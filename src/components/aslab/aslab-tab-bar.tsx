@@ -11,7 +11,7 @@ type IconName = keyof typeof Ionicons.glyphMap;
 
 const TAB_ITEMS: { name: string; label: string; icon: IconName; iconActive: IconName }[] = [
   { name: 'index', label: 'Beranda', icon: 'home-outline', iconActive: 'home' },
-  { name: 'labs', label: 'Lab', icon: 'flask-outline', iconActive: 'flask' },
+  { name: 'labs', label: 'Praktikum', icon: 'flask-outline', iconActive: 'flask' },
   { name: 'members', label: 'Anggota', icon: 'people-outline', iconActive: 'people' },
   { name: 'bulk', label: 'Import', icon: 'cloud-upload-outline', iconActive: 'cloud-upload' },
   { name: 'profil', label: 'Profil', icon: 'person-outline', iconActive: 'person' },
