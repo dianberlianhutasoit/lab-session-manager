@@ -400,7 +400,6 @@ export default function AsistenHomeScreen() {
               activeOpacity={0.85}
             >
               <Text style={styles.kelolaSesiBtnText}>Kelola Sesi</Text>
-              <Ionicons name="arrow-forward" size={18} color={COLOR_MAROON} />
             </TouchableOpacity>
           </View>
         )}
