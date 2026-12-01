@@ -16,7 +16,6 @@ import { useTheme } from '@/hooks/use-theme';
 import type {
   LabClass,
   SessionScheduleFormInput,
-  SessionStatus,
   User,
 } from '@/types';
 
@@ -79,7 +78,9 @@ function SessionFormContent({
     initialSession && sch?.sessionNumber !== undefined ? String(sch.sessionNumber) : '1'
   );
   const [topic, setTopic] = useState(initialSession ? sch?.topic ?? '' : '');
-  const [date, setDate] = useState(initialSession ? sch?.date ?? '2026-11-12' : '2026-11-12');
+  const [date, setDate] = useState(
+    () => sch?.date ?? new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  );
   const [startTime, setStartTime] = useState(
     initialSession ? sch?.startTime ?? '09:00' : '09:00'
   );
@@ -94,9 +95,7 @@ function SessionFormContent({
       ? initialSession.assistantId
       : defaultClass?.assistantId ?? assistants[0]?.id ?? 'user-asisten-001'
   );
-  const [status, setStatus] = useState<SessionStatus>(
-    initialSession ? initialSession.status : 'CLOSED'
-  );
+  const status = initialSession?.status ?? 'SCHEDULED';
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -369,23 +368,9 @@ function SessionFormContent({
 
         <View style={styles.fieldGroup}>
           <ThemedText type="smallBold">Status Sesi</ThemedText>
-          <View style={styles.pillsContainer}>
-            {(['CLOSED', 'OPEN'] as SessionStatus[]).map((st) => {
-              const isSelected = status === st;
-              return (
-                <Pressable
-                  key={st}
-                  onPress={() => setStatus(st)}
-                  style={[styles.optionPill, isSelected && styles.optionPillActive]}>
-                  <ThemedText
-                    type="small"
-                    style={[styles.optionPillText, isSelected && styles.optionPillTextActive]}>
-                    {st === 'OPEN' ? '🟢 OPEN (Dibuka)' : '🔴 CLOSED (Ditutup)'}
-                  </ThemedText>
-                </Pressable>
-              );
-            })}
-          </View>
+          <ThemedText type="small">
+            {status === 'OPEN' ? 'Terbuka' : status === 'CLOSED' ? 'Ditutup' : 'Terjadwal'}
+          </ThemedText>
         </View>
       </ScrollView>
 

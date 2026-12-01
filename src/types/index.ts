@@ -1,6 +1,6 @@
 export type Role = "praktikan" | "asisten" | "asprak" | "aslab";
 
-export type SessionStatus = "OPEN" | "CLOSED";
+export type SessionStatus = "SCHEDULED" | "OPEN" | "CLOSED";
 
 export type SprintSessionStatus = "SCHEDULED" | "OPEN" | "CLOSED";
 
@@ -415,7 +415,7 @@ export interface SessionScheduleFormInput {
 
 export type Sprint4Role = "aslab" | "asprak" | "praktikan";
 
-export type Sprint4SessionStatus = "SCHEDULED" | "OPEN" | "CLOSED";
+export type Sprint4SessionStatus = SessionStatus;
 
 export type AttendanceCheckInStatus = "PRESENT" | "EXCUSED" | "ABSENT";
 

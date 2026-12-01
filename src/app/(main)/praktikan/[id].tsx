@@ -19,6 +19,8 @@ import { useSessionContext, type SessionWithDetails } from '@/context/session-co
 import { useAuth } from '@/context/auth-context';
 import { SessionQRModal } from '@/components/asisten/session-qr-modal';
 import { confirmSessionStatusChange } from '@/components/asisten/session-card';
+import { isAsprakAssignedToSession } from '@/features/asprak/asprak-dashboard-helpers';
+import { isAsprakRole } from '@/features/asprak/role-utils';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -73,6 +75,8 @@ export default function SessionDetailScreen() {
     users,
     classes,
     toggleSessionStatus,
+    actionError,
+    updatingSessionIds,
     getSessionAttendanceRecords,
     getSessionLeaveRequests,
   } = useSessionContext();
@@ -160,12 +164,17 @@ export default function SessionDetailScreen() {
   }
 
   const isOpen = session.status === 'OPEN';
+  const assigned = isAsprakAssignedToSession(session, profile?.id);
+  const hasRequiredData = Boolean(session.labId && session.startAt && (!isOpen || session.configSnapshot));
+  const isUpdating = updatingSessionIds.includes(session.id);
+  const canOpen = assigned && hasRequiredData && !isUpdating && session.status === 'SCHEDULED';
+  const canClose = assigned && hasRequiredData && !isUpdating && isOpen;
 
   // ==========================================
   // HANDLERS UNTUK ASISTEN PRAKTIKUM
   // ==========================================
   const handleOpenSession = () => {
-    if (isOpen) return;
+    if (!canOpen) return;
     if (!sessionWithDetails) return;
     confirmSessionStatusChange({
       session: sessionWithDetails,
@@ -176,7 +185,7 @@ export default function SessionDetailScreen() {
   };
 
   const handleCloseSession = () => {
-    if (!isOpen) return;
+    if (!canClose) return;
     if (!sessionWithDetails) return;
     confirmSessionStatusChange({
       session: sessionWithDetails,
@@ -202,7 +211,7 @@ export default function SessionDetailScreen() {
   // ==========================================
   // 1. TAMPILAN KHUSUS ASISTEN PRAKTIKUM
   // ==========================================
-  if (profile?.role === 'asisten') {
+  if (isAsprakRole(profile?.role)) {
     const formattedDate = formatDateIndo(schedule.date) || 'Senin, 28 Apr 2025';
     const startTime = formatTime(schedule.startTime) || '08.00';
     const endTime = formatTime(schedule.endTime) || '10.00';
@@ -367,10 +376,10 @@ export default function SessionDetailScreen() {
             <TouchableOpacity
               style={[
                 styles.openSessionBtn,
-                isOpen && styles.btnDisabledStyle,
+                !canOpen && styles.btnDisabledStyle,
               ]}
               onPress={handleOpenSession}
-              disabled={isOpen}
+              disabled={!canOpen}
               activeOpacity={0.8}
             >
               <Ionicons name="play" size={18} color="#FFFFFF" />
@@ -381,10 +390,10 @@ export default function SessionDetailScreen() {
             <TouchableOpacity
               style={[
                 styles.closeSessionBtn,
-                !isOpen && styles.btnDisabledStyle,
+                !canClose && styles.btnDisabledStyle,
               ]}
               onPress={handleCloseSession}
-              disabled={!isOpen}
+              disabled={!canClose}
               activeOpacity={0.8}
             >
               <Ionicons name="stop" size={16} color={isOpen ? COLOR_BUTTON : COLOR_TEXT_MUTED} />
@@ -393,6 +402,12 @@ export default function SessionDetailScreen() {
               </Text>
             </TouchableOpacity>
           </View>
+          <Text style={styles.actionHint}>
+            {!assigned ? 'Sesi ini tidak ditugaskan kepada akun Anda.'
+              : !hasRequiredData ? 'Data sesi lama belum lengkap. Minta Aslab membuat sesi uji baru.'
+              : isUpdating ? 'Memperbarui status sesi…'
+              : actionError ?? (isOpen ? 'Sesi aktif bisa ditutup.' : canOpen ? 'Sesi terjadwal siap dibuka.' : 'Sesi yang sudah ditutup tidak dapat dibuka ulang.')}
+          </Text>
 
           {/* ================= 4. MENU KARTU: MONITORING PRESENSI & QR CODE SESI ================= */}
           <View style={styles.navigationCardsContainer}>
@@ -949,6 +964,12 @@ const styles = StyleSheet.create({
   },
 
   /* ================= 3. DUA TOMBOL AKSI ================= */
+  actionHint: {
+    color: COLOR_TEXT_MUTED,
+    fontSize: s(13),
+    marginHorizontal: s(20),
+    marginBottom: s(12),
+  },
   actionButtonsRow: {
     flexDirection: 'row',
     alignItems: 'center',

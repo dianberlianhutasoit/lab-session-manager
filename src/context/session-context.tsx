@@ -98,6 +98,23 @@ import type {
 } from '@/types';
 import { distanceInMeters, findLabForRoom } from "@/utils/attendance-location";
 
+function getSessionScheduleTimes(input: SessionScheduleFormInput) {
+  const date = input.date.trim();
+  const parseWib = (time: string) => {
+    const localTime = `${date}T${time.trim()}`;
+    const value = Date.parse(`${localTime}:00+07:00`);
+    if (!Number.isFinite(value) ||
+      new Date(value + 7 * 60 * 60 * 1000).toISOString().slice(0, 16) !== localTime) {
+      throw new Error('Tanggal atau jam sesi tidak valid.');
+    }
+    return value;
+  };
+  const start = parseWib(input.startTime);
+  const end = parseWib(input.endTime);
+  if (end <= start) throw new Error('Jam selesai harus lebih besar dari jam mulai.');
+  return { startAt: new Date(start).toISOString(), endAt: new Date(end).toISOString() };
+}
+
 function queueCommittedPush(type: Parameters<typeof queuePushEvent>[0], sourceId: string) {
   void queuePushEvent(type, sourceId).catch((error) => {
     console.warn("[SessionContext] Gagal menjadwalkan push:", error);
@@ -558,11 +575,28 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   // SRS-07: Create Sesi & Jadwal Praktikum
   const createSessionSchedule = useCallback(
     async (input: SessionScheduleFormInput): Promise<SessionWithDetails> => {
+      if (profile?.role !== 'aslab') {
+        throw new Error('Hanya Aslab yang dapat membuat sesi praktikum.');
+      }
+      const room = input.room.trim().toLowerCase();
+      const matches = labs.filter((lab) =>
+        lab.aslabId === profile.id && lab.isActive !== false &&
+        [lab.id, lab.name, lab.code].some((value) => value?.trim().toLowerCase() === room)
+      );
+      if (matches.length !== 1) {
+        throw new Error('Pilih satu laboratorium aktif milik Aslab dari daftar lokasi.');
+      }
+      const [lab] = matches;
+      if (!resolveSessionConfigSnapshotOptional(lab)) {
+        throw new Error('Atur toleransi dan nominal denda laboratorium sebelum membuat sesi.');
+      }
+      const assistant = users.find((user) => user.id === input.assistantId && isAsprakRole(user.role));
+      if (!assistant) throw new Error('Pilih akun Asprak dari daftar.');
+      const sessionTimes = getSessionScheduleTimes(input);
       const timestamp = Date.now();
       const now = new Date().toISOString();
       const scheduleId = `schedule-${timestamp}`;
       const sessionId = `session-${timestamp}`;
-      const initialStatus = input.status ?? 'CLOSED';
 
       const newSchedule: Schedule = {
         id: scheduleId,
@@ -575,38 +609,41 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         date: input.date.trim(),
         startTime: input.startTime.trim(),
         endTime: input.endTime.trim(),
-        room: input.room.trim(),
+        room: lab.name,
       };
 
       const newSession: Session = {
         id: sessionId,
         classId: input.classId,
         scheduleId,
-        assistantId: input.assistantId,
-        status: initialStatus,
-        openedAt: initialStatus === 'OPEN' ? now : undefined,
-        lastUpdatedBy: input.assistantId,
+        labId: lab.id,
+        courseId: lab.courseId,
+        asprakId: assistant.id,
+        assistantId: assistant.id,
+        ...sessionTimes,
+        status: 'SCHEDULED',
+        lastUpdatedBy: profile.id,
         createdAt: now,
         updatedAt: now,
       };
-
-      setSchedules((prev) => [...prev, newSchedule]);
-      setSessions((prev) => [...prev, newSession]);
-      markRealtimeSync();
 
       if (isFirebaseConfigured) {
         await firestoreCreateSessionAndSchedule(newSchedule, newSession);
       }
 
+      setSchedules((prev) => prev.some(({ id }) => id === newSchedule.id) ? prev : [...prev, newSchedule]);
+      setSessions((prev) => prev.some(({ id }) => id === newSession.id) ? prev : [...prev, newSession]);
+      markRealtimeSync();
+
       return {
         ...newSession,
         schedule: newSchedule,
-        assistant: users.find((u) => u.id === newSession.assistantId),
-        lastUpdatedByUser: users.find((u) => u.id === newSession.assistantId),
+        assistant,
+        lastUpdatedByUser: users.find((u) => u.id === newSession.lastUpdatedBy),
         attendanceCount: 0,
       };
     },
-    [users, markRealtimeSync]
+    [labs, profile, users, markRealtimeSync]
   );
 
   // SRS-07: Update Sesi & Jadwal Praktikum
@@ -614,29 +651,38 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     async (sessionId: string, input: SessionScheduleFormInput): Promise<boolean> => {
       const existingSession = sessions.find((s) => s.id === sessionId);
       if (!existingSession) return false;
+      if (profile?.role !== 'aslab') {
+        throw new Error('Hanya Aslab yang dapat mengedit jadwal sesi praktikum.');
+      }
+      if (existingSession.status !== 'SCHEDULED') {
+        throw new Error('Hanya sesi berstatus Terjadwal yang dapat diedit.');
+      }
+      const lab = labs.find((item) => item.id === existingSession.labId);
+      if (!lab || lab.aslabId !== profile.id) {
+        throw new Error('Sesi harus terhubung ke laboratorium milik Aslab untuk dapat diedit.');
+      }
+      const room = input.room.trim().toLowerCase();
+      if (![lab.id, lab.name, lab.code].some((value) => value?.trim().toLowerCase() === room)) {
+        throw new Error('Laboratorium sesi yang sudah dibuat tidak dapat diganti.');
+      }
+      const assistant = users.find((user) => user.id === input.assistantId && isAsprakRole(user.role));
+      if (!assistant) throw new Error('Pilih akun Asprak dari daftar.');
 
       const scheduleId = existingSession.scheduleId;
       const now = new Date().toISOString();
-      const nextStatus = input.status ?? existingSession.status;
+      const classId = input.classId ?? existingSession.classId;
 
       const sessionUpdates: Partial<Session> = {
-        classId: input.classId,
-        assistantId: input.assistantId,
-        status: nextStatus,
-        openedAt:
-          nextStatus === 'OPEN' && existingSession.status !== 'OPEN'
-            ? now
-            : existingSession.openedAt,
-        closedAt:
-          nextStatus === 'CLOSED' && existingSession.status === 'OPEN'
-            ? now
-            : existingSession.closedAt,
-        lastUpdatedBy: input.assistantId,
+        ...(classId !== undefined ? { classId } : {}),
+        asprakId: assistant.id,
+        assistantId: assistant.id,
+        ...getSessionScheduleTimes(input),
+        lastUpdatedBy: profile.id,
         updatedAt: now,
       };
 
       const scheduleUpdates: Partial<Schedule> = {
-        classId: input.classId,
+        ...(classId !== undefined ? { classId } : {}),
         className: input.className?.trim(),
         sessionNumber: input.sessionNumber,
         topic: input.topic?.trim(),
@@ -645,8 +691,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         date: input.date.trim(),
         startTime: input.startTime.trim(),
         endTime: input.endTime.trim(),
-        room: input.room.trim(),
+        room: lab.name,
       };
+
+      if (isFirebaseConfigured) {
+        await firestoreUpdateSessionAndSchedule(sessionId, scheduleId, sessionUpdates, scheduleUpdates);
+      }
 
       setSessions((prev) =>
         prev.map((s) => (s.id === sessionId ? { ...s, ...sessionUpdates } : s))
@@ -657,20 +707,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       );
       markRealtimeSync();
 
-      if (isFirebaseConfigured) {
-        await firestoreUpdateSessionAndSchedule(
-          sessionId,
-          scheduleId,
-          sessionUpdates,
-          scheduleUpdates
-        );
-      }
-
       if (isFirebaseConfigured) queueCommittedPush("schedule_updated", sessionId);
 
       return true;
     },
-    [sessions, markRealtimeSync],
+    [sessions, profile, labs, users, markRealtimeSync],
   );
 
   // SRS-07: Delete Sesi & Jadwal Praktikum
