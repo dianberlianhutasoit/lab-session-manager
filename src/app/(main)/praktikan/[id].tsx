@@ -21,6 +21,7 @@ import { SessionQRModal } from '@/components/asisten/session-qr-modal';
 import { confirmSessionStatusChange } from '@/components/asisten/session-card';
 import { isAsprakAssignedToSession } from '@/features/asprak/asprak-dashboard-helpers';
 import { isAsprakRole } from '@/features/asprak/role-utils';
+import type { SessionStatus } from '@/types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -35,6 +36,12 @@ const COLOR_TEXT_DARK = '#1E293B';
 const COLOR_TEXT_MUTED = '#64748B';
 const COLOR_DIVIDER = '#F1F5F9';
 const COLOR_CARD_BORDER = '#F1E9E9';
+
+const SESSION_STATUS_LABEL: Record<SessionStatus, string> = {
+  SCHEDULED: 'Terjadwal',
+  OPEN: 'Aktif',
+  CLOSED: 'Selesai',
+};
 
 const MONTH_NAMES_INDO = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
@@ -336,7 +343,7 @@ export default function SessionDetailScreen() {
                       isOpen ? styles.statusPillTextOpen : styles.statusPillTextScheduled,
                     ]}
                   >
-                    {isOpen ? 'Aktif' : 'Terjadwal'}
+                    {SESSION_STATUS_LABEL[session.status]}
                   </Text>
                 </View>
               </View>
