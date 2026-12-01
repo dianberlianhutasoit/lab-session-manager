@@ -1,640 +1,789 @@
-import { Feather } from '@expo/vector-icons';
-import React, { useMemo, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import { StatusBar } from 'expo-status-bar';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
+  Dimensions,
+  FlatList,
+  Modal,
   Platform,
-  ScrollView,
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { LaboraTopBar } from '@/components/labora/LaboraTopBar';
-import { LaboraColors } from '@/constants/theme';
-import { useAuth } from '@/context/auth-context';
+import { AslabHeader } from '@/components/aslab/aslab-header';
+import { AslabSelectField, type SelectOption } from '@/components/aslab/aslab-select-field';
+import { useSessionContext } from '@/context/session-context';
 import { useAslab } from '@/features/aslab/aslab-context';
-import { TransferMemberModal } from '@/features/aslab/components/TransferMemberModal';
-import type { LabMemberDoc, User } from '@/types';
+import type { LabMemberDoc } from '@/types';
 
-type RoleFilter = 'ALL' | 'praktikan' | 'asprak';
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+const s = (val: number) => Math.round(val * SCALE);
+
+// Token warna mengikuti halaman aslab lain (gaya asprak)
+const COLOR_BG = '#FBF9F9';
+const COLOR_MAROON = '#64102A';
+const COLOR_TEXT_DARK = '#1E293B';
+const COLOR_TEXT_MUTED = '#64748B';
+const COLOR_BORDER = '#E2E8F0';
+const COLOR_CARD_BORDER = '#F1E9E9';
+
+type RoleTab = LabMemberDoc['role'];
+
+interface MemberRow {
+  id: string;
+  userId: string;
+  labId: string;
+  role: RoleTab;
+  name: string;
+  nim?: string;
+  email: string;
+  labName: string;
+}
+
+function notify(title: string, message: string) {
+  if (Platform.OS === 'web') window.alert(`${title}\n\n${message}`);
+  else Alert.alert(title, message);
+}
 
 export default function AslabMembersScreen() {
-  const insets = useSafeAreaInsets();
-  const { logout } = useAuth();
-  const { labs, labMembers, users, assignMember, removeMember, transferMember } = useAslab();
-  const activeLabs = useMemo(() => labs.filter((lab) => lab.isActive !== false), [labs]);
+  // Tampilan: sumber data yang sama dengan halaman Lab & Detail Lab (session-context)
+  const { labs, labMembers, users } = useSessionContext();
+  // Aksi pemindahan & daftar lab milik aslab (aturan Firestore: hanya pengelola lab)
+  const { labs: ownedLabs, transferMember } = useAslab();
 
-  const [selectedLabId, setSelectedLabId] = useState<string>('');
-  const [roleFilter, setRoleFilter] = useState<RoleFilter>('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [showAddPicker, setShowAddPicker] = useState(false);
+  const listRef = useRef<FlatList<MemberRow>>(null);
+  const [roleTab, setRoleTab] = useState<RoleTab>('praktikan');
+  const [query, setQuery] = useState('');
+  const [labFilter, setLabFilter] = useState<string>('all');
+  const [labFilterOpen, setLabFilterOpen] = useState(false);
 
-  const [transferTarget, setTransferTarget] = useState<LabMemberDoc | null>(null);
+  // Form pemindahan
+  const [moveUserId, setMoveUserId] = useState('');
+  const [moveFromLabId, setMoveFromLabId] = useState('');
+  const [moveToLabId, setMoveToLabId] = useState('');
+  const [moving, setMoving] = useState(false);
 
-  const effectiveLabId = useMemo(() => {
-    if (selectedLabId && activeLabs.some((l) => l.id === selectedLabId)) return selectedLabId;
-    return activeLabs[0]?.id ?? '';
-  }, [activeLabs, selectedLabId]);
-
-  const activeLab = useMemo(
-    () => activeLabs.find((l) => l.id === effectiveLabId) ?? null,
-    [activeLabs, effectiveLabId]
-  );
-
+  const labMap = useMemo(() => new Map(labs.map((l) => [l.id, l])), [labs]);
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
+  const ownedLabIds = useMemo(() => new Set(ownedLabs.map((l) => l.id)), [ownedLabs]);
 
-  const membersInActiveLab = useMemo(
-    () => labMembers.filter((m) => m.labId === effectiveLabId && m.isActive !== false),
-    [labMembers, effectiveLabId]
+  // Semua keanggotaan aktif (satu baris per anggota per lab)
+  const allRows = useMemo<MemberRow[]>(
+    () =>
+      labMembers
+        .filter((m) => m.isActive !== false)
+        .map((m) => {
+          const user = userMap.get(m.userId);
+          return {
+            id: m.id,
+            userId: m.userId,
+            labId: m.labId,
+            role: m.role,
+            name: user?.name ?? m.userId,
+            nim: user?.nim,
+            email: user?.email ?? '-',
+            labName: labMap.get(m.labId)?.name ?? 'Laboratorium',
+          };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [labMembers, userMap, labMap]
   );
 
-  const memberUserIds = useMemo(
-    () => new Set(membersInActiveLab.map((m) => m.userId)),
-    [membersInActiveLab]
+  const roleCounts = useMemo(
+    () => ({
+      praktikan: allRows.filter((r) => r.role === 'praktikan').length,
+      asprak: allRows.filter((r) => r.role === 'asprak').length,
+    }),
+    [allRows]
   );
 
-  const filteredMembers = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return membersInActiveLab.filter((member) => {
-      if (roleFilter !== 'ALL' && member.role !== roleFilter) return false;
+  const visibleRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return allRows.filter((r) => {
+      if (r.role !== roleTab) return false;
+      if (labFilter !== 'all' && r.labId !== labFilter) return false;
       if (!q) return true;
-      const u = userMap.get(member.userId);
-      return (
-        (u?.name ?? '').toLowerCase().includes(q) ||
-        (u?.email ?? '').toLowerCase().includes(q) ||
-        (u?.nim ?? '').toLowerCase().includes(q) ||
-        member.userId.toLowerCase().includes(q)
-      );
+      return [r.name, r.nim, r.email].some((f) => (f ?? '').toLowerCase().includes(q));
     });
-  }, [membersInActiveLab, roleFilter, searchQuery, userMap]);
+  }, [allRows, roleTab, labFilter, query]);
 
-  const candidateUsersToAdd = useMemo(() => {
-    return users.filter(
-      (u) =>
-        (u.role === 'praktikan' || u.role === 'asprak') &&
-        !memberUserIds.has(u.id)
-    );
-  }, [users, memberUserIds]);
+  // ================= OPSI FORM PEMINDAHAN =================
+  const memberOptions = useMemo<SelectOption[]>(() => {
+    const seen = new Map<string, SelectOption>();
+    for (const r of allRows) {
+      if (r.role !== roleTab || seen.has(r.userId)) continue;
+      seen.set(r.userId, {
+        value: r.userId,
+        label: r.nim ? `${r.name} (${r.nim})` : r.name,
+        subLabel: r.email,
+      });
+    }
+    return [...seen.values()];
+  }, [allRows, roleTab]);
 
-  const otherLabs = useMemo(
-    () => activeLabs.filter((l) => l.id !== effectiveLabId),
-    [activeLabs, effectiveLabId]
+  const memberLabIds = useMemo(
+    () => new Set(allRows.filter((r) => r.userId === moveUserId).map((r) => r.labId)),
+    [allRows, moveUserId]
   );
 
-  const handleAddSingle = async (user: User) => {
-    if (!effectiveLabId) return;
-    const memberRole: 'praktikan' | 'asprak' = user.role === 'asprak' ? 'asprak' : 'praktikan';
-    await assignMember(effectiveLabId, user.id, memberRole);
+  const fromLabOptions = useMemo<SelectOption[]>(
+    () =>
+      [...memberLabIds].map((labId) => ({
+        value: labId,
+        label: labMap.get(labId)?.name ?? labId,
+      })),
+    [memberLabIds, labMap]
+  );
+
+  // Lab tujuan: hanya lab milik aslab ini, selain lab yang sudah diikuti anggota
+  const toLabOptions = useMemo<SelectOption[]>(
+    () =>
+      ownedLabs
+        .filter((l) => l.isActive !== false && !memberLabIds.has(l.id))
+        .map((l) => ({ value: l.id, label: l.name })),
+    [ownedLabs, memberLabIds]
+  );
+
+  const fromLabOwned = moveFromLabId ? ownedLabIds.has(moveFromLabId) : true;
+  const canMove = Boolean(moveUserId && moveFromLabId && moveToLabId && fromLabOwned && !moving);
+
+  const selectMemberForMove = (row: MemberRow) => {
+    setMoveUserId(row.userId);
+    setMoveFromLabId(row.labId);
+    setMoveToLabId('');
+    // Gulir ke form pemindahan di atas daftar
+    requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: 0, animated: true }));
   };
 
-  const handleConfirmRemove = (member: LabMemberDoc) => {
-    const u = userMap.get(member.userId);
-    const run = () => void removeMember(member.labId, member.userId);
-    if (Platform.OS === 'web') {
-      if (window.confirm(`Keluarkan ${u?.name ?? member.userId} dari ${activeLab?.name}?`)) run();
-      return;
+  const handleChangeMember = (userId: string) => {
+    setMoveUserId(userId);
+    const firstLab = allRows.find((r) => r.userId === userId)?.labId ?? '';
+    setMoveFromLabId(firstLab);
+    setMoveToLabId('');
+  };
+
+  const handleMove = async () => {
+    if (!canMove) return;
+    const userName = userMap.get(moveUserId)?.name ?? moveUserId;
+    const toLabName = labMap.get(moveToLabId)?.name ?? moveToLabId;
+    setMoving(true);
+    try {
+      await transferMember({
+        fromLabId: moveFromLabId,
+        toLabId: moveToLabId,
+        userId: moveUserId,
+        role: roleTab,
+      });
+      notify(
+        'Pemindahan Berhasil',
+        `${userName} berhasil dipindahkan ke ${toLabName}. Jadwal praktikum tidak ikut berpindah.`
+      );
+      setMoveUserId('');
+      setMoveFromLabId('');
+      setMoveToLabId('');
+    } catch (err) {
+      notify('Gagal Memindahkan', err instanceof Error ? err.message : String(err));
+    } finally {
+      setMoving(false);
     }
-    Alert.alert(
-      'Keluarkan Anggota',
-      `Keluarkan ${u?.name ?? member.userId} dari ${activeLab?.name ?? 'lab ini'}?`,
-      [
-        { text: 'Batal', style: 'cancel' },
-        { text: 'Keluarkan', style: 'destructive', onPress: run },
-      ]
-    );
   };
 
-  const handleTransferConfirm = async (toLabId: string) => {
-    if (!transferTarget) return;
-    await transferMember({
-      fromLabId: transferTarget.labId,
-      toLabId,
-      userId: transferTarget.userId,
-      role: transferTarget.role,
-    });
-    const toLab = labs.find((l) => l.id === toLabId);
-    const u = userMap.get(transferTarget.userId);
-    const msg = `${u?.name ?? transferTarget.userId} berhasil dipindahkan ke ${toLab?.name ?? toLabId}. Jadwal praktikum tidak ikut berpindah.`;
-    if (Platform.OS === 'web') window.alert(msg);
-    else Alert.alert('Pemindahan Berhasil', msg);
+  const switchRole = (role: RoleTab) => {
+    setRoleTab(role);
+    setMoveUserId('');
+    setMoveFromLabId('');
+    setMoveToLabId('');
   };
+
+  const roleLabel = roleTab === 'praktikan' ? 'Praktikan' : 'Asprak';
+  const labFilterOptions = useMemo(
+    () => [{ id: 'all', name: 'Semua Laboratorium' }, ...labs.map((l) => ({ id: l.id, name: l.name }))],
+    [labs]
+  );
+
+  // ================= RENDER =================
+  const transferCard = (
+    <View style={styles.transferCard}>
+      <View style={styles.transferHeader}>
+        <View style={styles.transferIcon}>
+          <Ionicons name="swap-horizontal" size={22} color={COLOR_MAROON} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.transferTitle}>Pemindahan Anggota</Text>
+          <Text style={styles.transferSub}>Pindahkan anggota ke laboratorium lain.</Text>
+        </View>
+      </View>
+
+      <View style={styles.fieldList}>
+        <AslabSelectField
+          icon="person-outline"
+          label="Anggota"
+          value={moveUserId}
+          placeholder={`Pilih ${roleLabel.toLowerCase()}`}
+          options={memberOptions}
+          onChange={handleChangeMember}
+          searchable
+        />
+        <AslabSelectField
+          icon="flask-outline"
+          label="Lab Saat Ini"
+          value={moveFromLabId}
+          placeholder="Pilih lab asal"
+          options={fromLabOptions}
+          onChange={(v) => {
+            setMoveFromLabId(v);
+            setMoveToLabId('');
+          }}
+          disabled={!moveUserId}
+        />
+        <AslabSelectField
+          icon="flask-outline"
+          label="Lab Tujuan"
+          value={moveToLabId}
+          placeholder={toLabOptions.length > 0 ? 'Pilih lab tujuan' : 'Tidak ada lab tujuan'}
+          options={toLabOptions}
+          onChange={setMoveToLabId}
+          disabled={!moveUserId || toLabOptions.length === 0}
+        />
+      </View>
+
+      {!fromLabOwned ? (
+        <Text style={styles.transferNote}>
+          Lab asal bukan lab yang Anda kelola. Hanya aslab pengelola lab yang dapat memindahkan
+          anggotanya.
+        </Text>
+      ) : ownedLabs.length === 0 ? (
+        <Text style={styles.transferNote}>
+          Anda belum mengelola laboratorium, sehingga belum ada lab tujuan yang tersedia.
+        </Text>
+      ) : null}
+
+      <TouchableOpacity
+        style={[styles.moveBtn, !canMove && styles.moveBtnDisabled]}
+        onPress={() => void handleMove()}
+        disabled={!canMove}
+        activeOpacity={0.85}
+      >
+        {moving ? (
+          <ActivityIndicator color="#FFFFFF" />
+        ) : (
+          <>
+            <Ionicons name="swap-horizontal" size={20} color="#FFFFFF" />
+            <Text style={styles.moveBtnText}>Pindahkan Anggota</Text>
+          </>
+        )}
+      </TouchableOpacity>
+    </View>
+  );
+
+  const listHeader = (
+    <View style={styles.headerBlock}>
+      <View style={styles.segment}>
+        {(['praktikan', 'asprak'] as RoleTab[]).map((role) => {
+          const active = roleTab === role;
+          return (
+            <TouchableOpacity
+              key={role}
+              style={[styles.segmentItem, active && styles.segmentItemActive]}
+              onPress={() => switchRole(role)}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
+                {role === 'praktikan' ? 'Praktikan' : 'Asprak'} ({roleCounts[role]})
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {/* Kartu pemindahan berada di atas daftar anggota */}
+      {transferCard}
+
+      <View style={styles.searchRow}>
+        <View style={[styles.searchBox, { flex: 1 }]}>
+          <Ionicons name="search-outline" size={18} color={COLOR_TEXT_MUTED} />
+          <TextInput
+            style={styles.searchInput}
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Cari nama, NIM, atau email..."
+            placeholderTextColor="#94A3B8"
+            returnKeyType="search"
+          />
+          {query ? (
+            <TouchableOpacity onPress={() => setQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Ionicons name="close-circle" size={18} color="#94A3B8" />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+        <TouchableOpacity
+          style={[styles.filterBtn, labFilter !== 'all' && styles.filterBtnActive]}
+          onPress={() => setLabFilterOpen(true)}
+          activeOpacity={0.8}
+          accessibilityLabel="Filter laboratorium"
+        >
+          <Ionicons
+            name="filter-outline"
+            size={20}
+            color={labFilter !== 'all' ? '#FFFFFF' : COLOR_TEXT_DARK}
+          />
+        </TouchableOpacity>
+      </View>
+
+      {labFilter !== 'all' ? (
+        <View style={styles.activeFilterRow}>
+          <Ionicons name="flask-outline" size={14} color={COLOR_MAROON} />
+          <Text style={styles.activeFilterText} numberOfLines={1}>
+            {labMap.get(labFilter)?.name ?? 'Laboratorium'}
+          </Text>
+          <TouchableOpacity onPress={() => setLabFilter('all')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <Ionicons name="close" size={16} color={COLOR_MAROON} />
+          </TouchableOpacity>
+        </View>
+      ) : null}
+    </View>
+  );
 
   return (
-    <View style={[styles.root, { paddingTop: insets.top }]}>
-      <LaboraTopBar
-        title="Anggota Lab"
-        subtitle="Alokasi & pemindahan Praktikan serta Asprak"
-        roleBadge="Aslab"
-        onProfilePress={() => void logout()}
+    <View style={styles.screen}>
+      <StatusBar style="light" />
+      <AslabHeader variant="page" title="Pengelolaan Anggota" />
+
+      <FlatList
+        ref={listRef}
+        data={visibleRows}
+        keyExtractor={(row) => row.id}
+        ListHeaderComponent={listHeader}
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        ListEmptyComponent={
+          <View style={styles.emptyBox}>
+            <Ionicons name="people-outline" size={40} color="#CBD5E1" />
+            <Text style={styles.emptyTitle}>Tidak ada {roleLabel.toLowerCase()}</Text>
+            <Text style={styles.emptySub}>
+              {query || labFilter !== 'all'
+                ? 'Tidak ada anggota yang cocok dengan pencarian atau filter.'
+                : `Belum ada ${roleLabel.toLowerCase()} yang terdaftar di laboratorium.`}
+            </Text>
+          </View>
+        }
+        renderItem={({ item, index }) => {
+          const isFirst = index === 0;
+          const isLast = index === visibleRows.length - 1;
+          const isSelected = item.userId === moveUserId && item.labId === moveFromLabId;
+          return (
+            <TouchableOpacity
+              style={[
+                styles.memberRow,
+                isFirst && styles.memberRowFirst,
+                isLast && styles.memberRowLast,
+                !isLast && styles.memberRowDivider,
+                isSelected && styles.memberRowSelected,
+              ]}
+              onPress={() => selectMemberForMove(item)}
+              activeOpacity={0.75}
+            >
+              <View style={styles.avatar}>
+                <Ionicons name="person" size={18} color={COLOR_MAROON} />
+              </View>
+              <View style={styles.memberInfo}>
+                <Text style={styles.memberName} numberOfLines={1}>
+                  {item.name}
+                </Text>
+                <Text style={styles.memberNim} numberOfLines={1}>
+                  {item.nim ? `NIM ${item.nim}` : item.email}
+                </Text>
+                <View style={styles.memberLabRow}>
+                  <Ionicons name="flask-outline" size={13} color={COLOR_MAROON} />
+                  <Text style={styles.memberLab} numberOfLines={1}>
+                    {item.labName}
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.roleBadge}>
+                <Text style={styles.roleBadgeText}>{item.role === 'praktikan' ? 'Praktikan' : 'Asprak'}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={COLOR_TEXT_DARK} />
+            </TouchableOpacity>
+          );
+        }}
       />
 
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
+      {/* ================= MODAL FILTER LAB ================= */}
+      <Modal
+        visible={labFilterOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setLabFilterOpen(false)}
       >
-        {/* Pilih Lab */}
-        <View style={styles.sectionBlock}>
-          <Text style={styles.sectionLabel}>Pilih Laboratorium</Text>
-          {activeLabs.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptySub}>
-                Belum ada laboratorium. Buat lab terlebih dahulu di tab Lab & MK.
-              </Text>
-            </View>
-          ) : (
-            <ScrollView
-              horizontal
-              nestedScrollEnabled
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.labPillRow}
-            >
-              {activeLabs.map((lab) => {
-                const selected = lab.id === effectiveLabId;
-                const count = labMembers.filter(
-                  (m) => m.labId === lab.id && m.isActive !== false
-                ).length;
-                return (
-                  <TouchableOpacity
-                    key={lab.id}
-                    style={[styles.labPill, selected && styles.labPillActive]}
-                    onPress={() => setSelectedLabId(lab.id)}
-                  >
-                    <Text style={[styles.labPillName, selected && styles.labPillTextActive]}>
-                      {lab.name}
-                    </Text>
-                    <View style={[styles.countChip, selected && styles.countChipActive]}>
-                      <Text style={[styles.countChipText, selected && { color: '#FFFFFF' }]}>
-                        {count}
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          )}
-        </View>
-
-        {activeLab ? (
-          <>
-            {/* Search & Add Button */}
-            <View style={styles.toolbarRow}>
-              <View style={styles.searchBox}>
-                <Feather name="search" size={15} color={LaboraColors.textSecondary} />
-                <TextInput
-                  style={styles.searchInput}
-                  placeholder="Cari nama, email, NIM..."
-                  placeholderTextColor={LaboraColors.textMuted}
-                  value={searchQuery}
-                  onChangeText={setSearchQuery}
-                />
-              </View>
+        <Pressable style={styles.modalOverlay} onPress={() => setLabFilterOpen(false)}>
+          <Pressable style={styles.modalCard} onPress={() => {}}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Filter Laboratorium</Text>
               <TouchableOpacity
-                style={styles.addBtn}
-                onPress={() => setShowAddPicker((prev) => !prev)}
+                onPress={() => setLabFilterOpen(false)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                <Feather name={showAddPicker ? 'chevron-up' : 'user-plus'} size={15} color="#FFFFFF" />
-                <Text style={styles.addBtnText}>Alokasi</Text>
+                <Ionicons name="close" size={20} color={COLOR_TEXT_MUTED} />
               </TouchableOpacity>
             </View>
-
-            {/* Quick Single Member Assign Panel */}
-            {showAddPicker ? (
-              <View style={styles.pickerCard}>
-                <Text style={styles.pickerTitle}>
-                  Tambahkan Anggota ke {activeLab.name}
-                </Text>
-                {candidateUsersToAdd.length === 0 ? (
-                  <Text style={styles.emptySub}>
-                    Semua pengguna praktikan & asprak sudah dialokasikan ke lab ini.
-                  </Text>
-                ) : (
-                  <View style={{ gap: 8 }}>
-                    {candidateUsersToAdd.map((u) => (
-                      <View key={u.id} style={styles.candidateRow}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.memberName}>{u.name}</Text>
-                          <Text style={styles.memberMeta}>
-                            {u.role.toUpperCase()} · {u.email}
-                            {u.nim ? ` · ${u.nim}` : ''}
-                          </Text>
-                        </View>
-                        <TouchableOpacity
-                          style={styles.assignSmallBtn}
-                          onPress={() => void handleAddSingle(u)}
-                        >
-                          <Feather name="plus" size={14} color={LaboraColors.primary} />
-                          <Text style={styles.assignSmallText}>Tambah</Text>
-                        </TouchableOpacity>
-                      </View>
-                    ))}
-                  </View>
-                )}
-              </View>
-            ) : null}
-
-            {/* Role Filter Tabs */}
-            <View style={styles.roleTabBar}>
-              {(
-                [
-                  { key: 'ALL', label: `Semua (${membersInActiveLab.length})` },
-                  {
-                    key: 'praktikan',
-                    label: `Praktikan (${membersInActiveLab.filter((m) => m.role === 'praktikan').length})`,
-                  },
-                  {
-                    key: 'asprak',
-                    label: `Asprak (${membersInActiveLab.filter((m) => m.role === 'asprak').length})`,
-                  },
-                ] as { key: RoleFilter; label: string }[]
-              ).map((item) => {
-                const active = roleFilter === item.key;
+            <FlatList
+              data={labFilterOptions}
+              keyExtractor={(o) => o.id}
+              style={{ maxHeight: s(380) }}
+              renderItem={({ item }) => {
+                const active = labFilter === item.id;
                 return (
                   <TouchableOpacity
-                    key={item.key}
-                    style={[styles.roleTab, active && styles.roleTabActive]}
-                    onPress={() => setRoleFilter(item.key)}
+                    style={[styles.optionItem, active && styles.optionItemActive]}
+                    onPress={() => {
+                      setLabFilter(item.id);
+                      setLabFilterOpen(false);
+                    }}
                   >
-                    <Text style={[styles.roleTabText, active && styles.roleTabTextActive]}>
-                      {item.label}
-                    </Text>
+                    <Text style={[styles.optionText, active && styles.optionTextActive]}>{item.name}</Text>
+                    {active ? <Ionicons name="checkmark" size={18} color={COLOR_MAROON} /> : null}
                   </TouchableOpacity>
                 );
-              })}
-            </View>
-
-            {/* Member List */}
-            {filteredMembers.length === 0 ? (
-              <View style={styles.emptyCard}>
-                <Feather name="users" size={26} color={LaboraColors.textMuted} />
-                <Text style={styles.emptyTitle}>Belum ada anggota terdaftar</Text>
-                <Text style={styles.emptySub}>
-                  Gunakan tombol Alokasi di atas atau tab Bulk Insert untuk memasukkan praktikan /
-                  asprak ke {activeLab.name}.
-                </Text>
-              </View>
-            ) : (
-              <View style={{ gap: 10 }}>
-                {filteredMembers.map((member) => {
-                  const u = userMap.get(member.userId);
-                  const isAsprak = member.role === 'asprak';
-                  return (
-                    <View key={member.id} style={styles.memberCard}>
-                      <View
-                        style={[
-                          styles.avatar,
-                          {
-                            backgroundColor: isAsprak
-                              ? LaboraColors.roleAsprakBg
-                              : LaboraColors.rolePraktikanBg,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.avatarText,
-                            {
-                              color: isAsprak
-                                ? LaboraColors.roleAsprakText
-                                : LaboraColors.rolePraktikanText,
-                            },
-                          ]}
-                        >
-                          {(u?.name ?? 'U').trim().charAt(0).toUpperCase()}
-                        </Text>
-                      </View>
-
-                      <View style={{ flex: 1 }}>
-                        <View style={styles.nameLine}>
-                          <Text style={styles.memberName} numberOfLines={1}>
-                            {u?.name ?? member.userId}
-                          </Text>
-                          <View
-                            style={[
-                              styles.roleChip,
-                              {
-                                backgroundColor: isAsprak
-                                  ? LaboraColors.roleAsprakBg
-                                  : LaboraColors.rolePraktikanBg,
-                              },
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.roleChipText,
-                                {
-                                  color: isAsprak
-                                    ? LaboraColors.roleAsprakText
-                                    : LaboraColors.rolePraktikanText,
-                                },
-                              ]}
-                            >
-                              {isAsprak ? 'Asprak' : 'Praktikan'}
-                            </Text>
-                          </View>
-                        </View>
-                        <Text style={styles.memberMeta} numberOfLines={1}>
-                          {u?.email ?? '-'} {u?.nim ? `· NIM ${u.nim}` : ''}
-                        </Text>
-                      </View>
-
-                      <View style={styles.memberActions}>
-                        <TouchableOpacity
-                          style={styles.transferBtn}
-                          onPress={() => setTransferTarget(member)}
-                        >
-                          <Feather name="shuffle" size={13} color={LaboraColors.primary} />
-                          <Text style={styles.transferBtnText}>Pindah</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={styles.removeBtn}
-                          onPress={() => handleConfirmRemove(member)}
-                        >
-                          <Feather name="trash-2" size={13} color={LaboraColors.danger} />
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  );
-                })}
-              </View>
-            )}
-          </>
-        ) : null}
-      </ScrollView>
-
-      <TransferMemberModal
-        visible={Boolean(transferTarget)}
-        member={transferTarget}
-        user={transferTarget ? (userMap.get(transferTarget.userId) ?? null) : null}
-        sourceLab={activeLab}
-        targetLabs={otherLabs}
-        onClose={() => setTransferTarget(null)}
-        onConfirmTransfer={handleTransferConfirm}
-      />
+              }}
+            />
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
+  screen: {
     flex: 1,
-    backgroundColor: LaboraColors.background,
+    backgroundColor: COLOR_BG,
   },
-  scroll: {
-    flex: 1,
+  listContent: {
+    paddingHorizontal: s(16),
+    paddingBottom: s(24),
   },
-  scrollContent: {
-    padding: 16,
-    gap: 14,
-    paddingBottom: 32,
+  headerBlock: {
+    paddingTop: s(14),
+    paddingBottom: s(12),
+    gap: s(12),
   },
-  sectionBlock: {
-    gap: 8,
-  },
-  sectionLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
-  },
-  labPillRow: {
-    gap: 8,
-  },
-  labPill: {
+
+  /* Segment Praktikan / Asprak */
+  segment: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 14,
-    backgroundColor: LaboraColors.surface,
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(999),
     borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
+    borderColor: COLOR_BORDER,
+    padding: s(4),
   },
-  labPillActive: {
-    backgroundColor: LaboraColors.primary,
-    borderColor: LaboraColors.primary,
+  segmentItem: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: s(9),
+    borderRadius: s(999),
   },
-  labPillName: {
-    fontSize: 13.5,
+  segmentItemActive: {
+    backgroundColor: COLOR_MAROON,
+  },
+  segmentText: {
+    fontSize: s(13),
     fontWeight: '600',
-    color: LaboraColors.textPrimary,
+    color: COLOR_TEXT_DARK,
   },
-  labPillTextActive: {
+  segmentTextActive: {
     color: '#FFFFFF',
     fontWeight: '700',
   },
-  countChip: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 999,
-    backgroundColor: LaboraColors.surfaceMuted,
-  },
-  countChipActive: {
-    backgroundColor: 'rgba(255,255,255,0.2)',
-  },
-  countChipText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: LaboraColors.textSecondary,
-  },
-  toolbarRow: {
+
+  /* Pencarian & filter */
+  searchRow: {
     flexDirection: 'row',
-    gap: 10,
     alignItems: 'center',
+    gap: s(10),
   },
   searchBox: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: LaboraColors.surface,
-    borderRadius: 12,
+    gap: s(8),
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    paddingHorizontal: 12,
-    height: 44,
+    borderColor: COLOR_BORDER,
+    borderRadius: s(14),
+    paddingHorizontal: s(12),
+    paddingVertical: s(2),
   },
   searchInput: {
     flex: 1,
-    fontSize: 13.5,
-    color: LaboraColors.textPrimary,
+    fontSize: s(13),
+    color: COLOR_TEXT_DARK,
+    paddingVertical: s(9),
   },
-  addBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    height: 44,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    backgroundColor: LaboraColors.primary,
-  },
-  addBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  pickerCard: {
-    backgroundColor: LaboraColors.surface,
-    borderRadius: 16,
-    padding: 14,
+  filterBtn: {
+    width: s(46),
+    height: s(46),
+    borderRadius: s(14),
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: LaboraColors.primaryBorder,
-    gap: 10,
-  },
-  pickerTitle: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: LaboraColors.primary,
-  },
-  candidateRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    padding: 10,
-    borderRadius: 12,
-    backgroundColor: LaboraColors.background,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-  },
-  assignSmallBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 10,
-    backgroundColor: LaboraColors.primarySoft,
-    borderWidth: 1,
-    borderColor: LaboraColors.primaryBorder,
-  },
-  assignSmallText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: LaboraColors.primary,
-  },
-  roleTabBar: {
-    flexDirection: 'row',
-    backgroundColor: LaboraColors.surface,
-    borderRadius: 999,
-    padding: 4,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    gap: 4,
-  },
-  roleTab: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 999,
-    alignItems: 'center',
-  },
-  roleTabActive: {
-    backgroundColor: LaboraColors.primary,
-  },
-  roleTabText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: LaboraColors.textSecondary,
-  },
-  roleTabTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  memberCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    padding: 13,
-    borderRadius: 16,
-    backgroundColor: LaboraColors.surface,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-  },
-  avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    borderColor: COLOR_BORDER,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: {
-    fontSize: 15,
-    fontWeight: '700',
+  filterBtnActive: {
+    backgroundColor: COLOR_MAROON,
+    borderColor: COLOR_MAROON,
   },
-  nameLine: {
+  activeFilterRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    alignSelf: 'flex-start',
+    gap: s(6),
+    paddingHorizontal: s(10),
+    paddingVertical: s(5),
+    borderRadius: s(12),
+    backgroundColor: '#FDF2F4',
+    maxWidth: '100%',
   },
-  memberName: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
+  activeFilterText: {
+    fontSize: s(12),
+    fontWeight: '600',
+    color: COLOR_MAROON,
     flexShrink: 1,
   },
-  memberMeta: {
-    fontSize: 12,
-    color: LaboraColors.textSecondary,
-    marginTop: 2,
-  },
-  roleChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-  },
-  roleChipText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-  },
-  memberActions: {
+
+  /* Baris anggota (satu kartu bergaris pemisah) */
+  memberRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: s(12),
+    paddingVertical: s(12),
+    paddingHorizontal: s(14),
+    backgroundColor: '#FFFFFF',
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: COLOR_CARD_BORDER,
   },
-  transferBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 10,
-    backgroundColor: LaboraColors.primarySoft,
-    borderWidth: 1,
-    borderColor: LaboraColors.primaryBorder,
+  memberRowFirst: {
+    borderTopWidth: 1,
+    borderTopLeftRadius: s(16),
+    borderTopRightRadius: s(16),
   },
-  transferBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: LaboraColors.primary,
+  memberRowLast: {
+    borderBottomWidth: 1,
+    borderBottomLeftRadius: s(16),
+    borderBottomRightRadius: s(16),
   },
-  removeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: LaboraColors.dangerSoft,
+  memberRowDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  memberRowSelected: {
+    backgroundColor: '#FFF7F8',
+  },
+  avatar: {
+    alignSelf: 'flex-start',
+    width: s(40),
+    height: s(40),
+    borderRadius: s(20),
+    backgroundColor: '#FDF2F4',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  emptyCard: {
-    backgroundColor: LaboraColors.surface,
-    borderRadius: 18,
-    padding: 24,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
+  memberInfo: {
+    flex: 1,
+    gap: s(2),
+  },
+  memberName: {
+    fontSize: s(14),
+    fontWeight: '800',
+    color: COLOR_TEXT_DARK,
+  },
+  memberNim: {
+    fontSize: s(12),
+    color: COLOR_TEXT_MUTED,
+  },
+  memberLabRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: s(5),
+    marginTop: s(2),
+  },
+  memberLab: {
+    fontSize: s(12),
+    color: COLOR_TEXT_DARK,
+    flexShrink: 1,
+  },
+  roleBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: s(10),
+    paddingVertical: s(3),
+    borderRadius: s(10),
+    backgroundColor: '#FDE8EC',
+  },
+  roleBadgeText: {
+    fontSize: s(11),
+    fontWeight: '700',
+    color: COLOR_MAROON,
+  },
+
+  /* Kartu pemindahan anggota */
+  transferCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(18),
+    borderWidth: 1,
+    borderColor: COLOR_CARD_BORDER,
+    padding: s(14),
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  transferHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(10),
+  },
+  transferIcon: {
+    width: s(40),
+    height: s(40),
+    borderRadius: s(12),
+    backgroundColor: '#FDF2F4',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  transferTitle: {
+    fontSize: s(15),
+    fontWeight: '800',
+    color: COLOR_MAROON,
+  },
+  transferSub: {
+    fontSize: s(12),
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(1),
+  },
+  fieldList: {
+    marginTop: s(12),
+    gap: s(8),
+  },
+  transferNote: {
+    fontSize: s(11.5),
+    color: '#B45309',
+    marginTop: s(10),
+    lineHeight: s(16),
+  },
+  moveBtn: {
+    marginTop: s(14),
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: s(8),
+    backgroundColor: COLOR_MAROON,
+    borderRadius: s(14),
+    paddingVertical: s(14),
+    minHeight: s(50),
+  },
+  moveBtnDisabled: {
+    opacity: 0.5,
+  },
+  moveBtnText: {
+    fontSize: s(15),
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+
+  /* Empty state */
+  emptyBox: {
+    alignItems: 'center',
+    paddingVertical: s(32),
+    paddingHorizontal: s(24),
+    gap: s(6),
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(16),
+    borderWidth: 1,
+    borderColor: COLOR_CARD_BORDER,
   },
   emptyTitle: {
-    fontSize: 15,
+    fontSize: s(15),
     fontWeight: '700',
-    color: LaboraColors.textPrimary,
+    color: COLOR_TEXT_DARK,
   },
   emptySub: {
-    fontSize: 12.5,
-    color: LaboraColors.textSecondary,
+    fontSize: s(12.5),
+    color: COLOR_TEXT_MUTED,
     textAlign: 'center',
-    lineHeight: 18,
+  },
+
+  /* Modal pilihan */
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: s(24),
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: s(360),
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(20),
+    padding: s(18),
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: s(12),
+    marginBottom: s(10),
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  modalTitle: {
+    fontSize: s(15),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+  },
+  modalEmpty: {
+    fontSize: s(13),
+    color: COLOR_TEXT_MUTED,
+    textAlign: 'center',
+    paddingVertical: s(16),
+  },
+  optionItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: s(8),
+    paddingVertical: s(11),
+    paddingHorizontal: s(12),
+    borderRadius: s(12),
+    backgroundColor: '#F8FAFC',
+    marginBottom: s(6),
+  },
+  optionItemActive: {
+    backgroundColor: '#FFF5F6',
+  },
+  optionText: {
+    fontSize: s(13),
+    fontWeight: '500',
+    color: COLOR_TEXT_DARK,
+  },
+  optionTextActive: {
+    color: COLOR_MAROON,
+    fontWeight: '700',
+  },
+  optionSub: {
+    fontSize: s(11.5),
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(1),
   },
 });
