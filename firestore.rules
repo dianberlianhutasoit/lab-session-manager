@@ -511,6 +511,21 @@ service cloud.firestore {
         isValidOptionalTimestampOrIso(data, 'updatedAt');
     }
 
+    function isValidAslabSessionEdit() {
+      let data = request.resource.data;
+      let changed = data.diff(resource.data).affectedKeys();
+      let asprakId = data.get('asprakId', '');
+      return changed.hasOnly([
+          'classId', 'asprakId', 'assistantId', 'title', 'startAt', 'endAt',
+          'sessionNumber', 'configSnapshot', 'lastUpdatedBy', 'updatedAt'
+        ]) &&
+        (!changed.hasAny(['lastUpdatedBy']) || data.get('lastUpdatedBy', '') == request.auth.uid) &&
+        (!changed.hasAny(['asprakId', 'assistantId']) || (
+          asprakId != '' && asprakId == data.get('assistantId', '') &&
+          get(/databases/$(database)/documents/users/$(asprakId)).data.role in ['asprak', 'asisten']
+        ));
+    }
+
     function isValidAttendance(data, attendanceId) {
       return data.keys().hasAll(['sessionId']) &&
         data.keys().hasOnly([
@@ -720,9 +735,7 @@ service cloud.firestore {
           resource.data.labId is string && isAslabOwnerOfLab(resource.data.labId) &&
           request.resource.data.labId == resource.data.labId &&
           resource.data.status == 'SCHEDULED' && request.resource.data.status == 'SCHEDULED' &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'asprakId', 'title', 'startAt', 'endAt', 'sessionNumber', 'configSnapshot', 'updatedAt'
-          ])
+          isValidAslabSessionEdit()
         ) ||
         (
           isAssignedAsprakToSession(sessionId) &&

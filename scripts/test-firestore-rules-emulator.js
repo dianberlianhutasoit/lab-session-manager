@@ -153,7 +153,8 @@ async function main() {
   const statusLogB = `rules-status-log-b-${praktikanB.uid}`;
   const sessionStatusLogB = `rules-session-status-log-b-${praktikanB.uid}`;
 
-  await putDocument('labs', labA, { id: labA, name: 'Lab Uji A', aslabId: aslabA.uid });
+  const attendanceConfig = { gracePeriodMinutes: 10, lateFineAmount: 5000 };
+  await putDocument('labs', labA, { id: labA, name: 'Lab Uji A', aslabId: aslabA.uid, attendanceConfig });
   await putDocument('labs', labB, { id: labB, name: 'Lab Uji B', aslabId: aslabB.uid });
   await putDocument('sessions', sessionA, { id: sessionA, labId: labA, asprakId: asprakA.uid, status: 'OPEN' });
   await putDocument('sessions', sessionB, { id: sessionB, labId: labB, asprakId: asprakB.uid, status: 'OPEN' });
@@ -206,6 +207,100 @@ async function main() {
     id: legacyAttendanceA, sessionId: sessionA, userId: praktikanA.uid,
     recordedAt: new Date().toISOString(), method: 'LOCATION',
   });
+
+  const pilotSession = `rules-pilot-${asprakA.uid}`;
+  const pilotSchedule = `rules-schedule-${asprakA.uid}`;
+  const now = new Date().toISOString();
+  const write = (collection, id, values, mask) => ({
+    update: {
+      name: `projects/${PROJECT_ID}/databases/(default)/documents/${collection}/${id}`,
+      fields: toFields(values),
+    },
+    ...(mask ? { updateMask: { fieldPaths: mask } } : { currentDocument: { exists: false } }),
+  });
+  const commitSession = (user, writes) =>
+    request(`${FIRESTORE}:commit`, authorized(user, 'POST', { writes }));
+  createdDocuments.push(['sessions', pilotSession], ['schedules', pilotSchedule]);
+  await expectAccess('Aslab membuat jadwal dan sesi terjadwal untuk lab miliknya', 200, () =>
+    commitSession(aslabA, [
+      write('schedules', pilotSchedule, {
+        id: pilotSchedule, title: 'Sesi Uji', courseCode: 'UJI', date: '2026-12-01',
+        startTime: '09:00', endTime: '10:00', room: 'Lab Uji A',
+      }),
+      write('sessions', pilotSession, {
+        id: pilotSession, scheduleId: pilotSchedule, labId: labA, asprakId: asprakA.uid,
+        assistantId: asprakA.uid, status: 'SCHEDULED', startAt: '2026-12-01T02:00:00.000Z',
+        endAt: '2026-12-01T03:00:00.000Z', lastUpdatedBy: aslabA.uid,
+      }),
+    ]));
+  const editedSession = {
+    classId: 'kelas-uji-b', asprakId: asprakB.uid, assistantId: asprakB.uid,
+    startAt: '2026-12-02T03:00:00.000Z', endAt: '2026-12-02T04:30:00.000Z',
+    lastUpdatedBy: aslabA.uid, updatedAt: now,
+  };
+  const editedSchedule = {
+    classId: editedSession.classId, title: 'Sesi Uji Direvisi', date: '2026-12-02',
+    startTime: '10:00', endTime: '11:30',
+  };
+  const editSession = (user, fields = {}) => {
+    const update = { ...editedSession, ...fields };
+    return commitSession(user, [
+      write('sessions', pilotSession, update, Object.keys(update)),
+      write('schedules', pilotSchedule, editedSchedule, Object.keys(editedSchedule)),
+    ]);
+  };
+  await expectAccess('Aslab lain tidak dapat mengedit sesi lab yang bukan miliknya', 403, () =>
+    editSession(aslabB));
+  await expectAccess('Aslab tidak dapat menyisakan ID Asprak lama saat mengganti penugasan', 403, () =>
+    editSession(aslabA, { assistantId: asprakA.uid }));
+  await expectAccess('Aslab tidak dapat menugaskan Praktikan sebagai Asprak sesi', 403, () =>
+    editSession(aslabA, { asprakId: praktikanA.uid, assistantId: praktikanA.uid }));
+  await expectAccess('Aslab tidak dapat mengganti lab sesi lewat edit jadwal', 403, () =>
+    editSession(aslabA, { labId: labB }));
+  await expectAccess('Aslab tidak dapat mencatat ID pengguna lain sebagai pengedit sesi', 403, () =>
+    editSession(aslabA, { lastUpdatedBy: asprakA.uid }));
+  await expectAccess('Batch edit yang ditolak tidak mengubah jadwal', 200, async () => {
+    const result = await request(documentUrl('schedules', pilotSchedule), authorized(aslabA));
+    assert.equal(result.body.fields?.title?.stringValue, 'Sesi Uji');
+    return result;
+  });
+  await expectAccess('Aslab memperbarui waktu, kelas, dan penugasan sesi sekaligus', 200, () =>
+    editSession(aslabA));
+  await expectAccess('Sesi dan jadwal menyimpan waktu serta Asprak yang baru', 200, async () => {
+    const session = await request(documentUrl('sessions', pilotSession), authorized(aslabA));
+    const schedule = await request(documentUrl('schedules', pilotSchedule), authorized(aslabA));
+    for (const [field, value] of Object.entries(editedSession)) {
+      assert.equal(session.body.fields?.[field]?.stringValue, value, field);
+    }
+    for (const [field, value] of Object.entries(editedSchedule)) {
+      assert.equal(schedule.body.fields?.[field]?.stringValue, value, field);
+    }
+    assert.equal(session.body.fields?.status?.stringValue, 'SCHEDULED');
+    return schedule;
+  });
+  const sessionTransition = (user, before, after, fields) => {
+    const logId = `${pilotSession}-${after}`;
+    const update = { ...fields, status: after, lastUpdatedBy: user.uid, updatedAt: now };
+    return commitSession(user, [
+      write('sessions', pilotSession, update, Object.keys(update)),
+      write('session_status_logs', logId, {
+        id: logId, sessionId: pilotSession, previousStatus: before,
+        newStatus: after, changedBy: user.uid, changedAt: now,
+      }),
+    ]);
+  };
+  createdDocuments.push(
+    ['session_status_logs', `${pilotSession}-OPEN`],
+    ['session_status_logs', `${pilotSession}-CLOSED`],
+  );
+  await expectAccess('Asprak sebelumnya tidak bisa membuka sesi setelah penugasan diganti', 403, () =>
+    sessionTransition(asprakA, 'SCHEDULED', 'OPEN', { openedAt: now, configSnapshot: attendanceConfig }));
+  await expectAccess('Asprak yang baru ditugaskan dapat membuka sesi dan membuat log', 200, () =>
+    sessionTransition(asprakB, 'SCHEDULED', 'OPEN', { openedAt: now, configSnapshot: attendanceConfig }));
+  await expectAccess('Aslab tidak dapat mengubah jadwal sesi yang sudah dibuka', 403, () =>
+    editSession(aslabA, { startAt: '2026-12-02T03:30:00.000Z' }));
+  await expectAccess('Asprak yang baru ditugaskan dapat menutup sesi dan membuat log', 200, () =>
+    sessionTransition(asprakB, 'OPEN', 'CLOSED', { closedAt: now }));
 
   await expectAccess('praktikan dapat membaca profil sendiri', 200, () => request(documentUrl('users', praktikanA.uid), authorized(praktikanA)));
   await expectAccess('praktikan tidak dapat membaca profil praktikan lain', 403, () => request(documentUrl('users', praktikanB.uid), authorized(praktikanA)));
