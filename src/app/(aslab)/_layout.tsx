@@ -70,6 +70,7 @@ export default function AslabLayout() {
           <Tabs.Screen name="keuangan" options={{ title: 'Keuangan' }} />
           <Tabs.Screen name="jadwal" options={{ title: 'Jadwal' }} />
           <Tabs.Screen name="lab/[id]" options={{ title: 'Detail Laboratorium' }} />
+          <Tabs.Screen name="praktikum/[id]" options={{ title: 'Detail Praktikum' }} />
         </Tabs>
       </AslabNotificationsProvider>
     </AslabProvider>

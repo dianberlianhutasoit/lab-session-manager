@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { router, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useMemo, useState } from 'react';
 import {
@@ -276,7 +277,13 @@ function PraktikumCard({ row }: { row: PraktikumRow }) {
   ];
 
   return (
-    <View style={styles.card}>
+    <TouchableOpacity
+      style={styles.card}
+      activeOpacity={0.85}
+      onPress={() =>
+        router.push(`/(aslab)/praktikum/${encodeURIComponent(row.course.id)}` as Href)
+      }
+    >
       <View style={styles.cardBody}>
         <View style={styles.cardTop}>
           <View style={styles.courseIcon}>
@@ -301,6 +308,7 @@ function PraktikumCard({ row }: { row: PraktikumRow }) {
               {status.label}
             </Text>
           </View>
+          <Ionicons name="chevron-forward" size={18} color={COLOR_TEXT_DARK} />
         </View>
 
         <View style={styles.statsRow}>
@@ -322,7 +330,7 @@ function PraktikumCard({ row }: { row: PraktikumRow }) {
           ))}
         </View>
       </View>
-    </View>
+    </TouchableOpacity>
   );
 }
 
@@ -335,11 +343,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: s(16),
     paddingTop: s(14),
     paddingBottom: s(24),
-    gap: s(12),
+    // Jarak antar card praktikum
+    gap: s(8),
   },
   listHeader: {
     gap: s(12),
-    marginBottom: s(2),
+    marginBottom: s(4),
   },
   searchBox: {
     flexDirection: 'row',

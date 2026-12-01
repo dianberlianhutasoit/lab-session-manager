@@ -21,6 +21,14 @@ const TAB_ITEMS: { name: string; label: string; icon: IconName; iconActive: Icon
 const HIDDEN_ON_ROUTES = new Set(['notifikasi', 'keuangan', 'lab/[id]', 'jadwal']);
 
 /**
+ * Sub-halaman yang navbar-nya tetap tampil, dengan tab induk tetap ditandai aktif
+ * (pola drill-down: pengguna tetap tahu sedang di bagian mana).
+ */
+const PARENT_TAB_OF_ROUTE: Record<string, string> = {
+  'praktikum/[id]': 'labs',
+};
+
+/**
  * Navbar Aslab — gaya identik dengan navbar Asisten Praktikum
  * (5 tab datar, tanpa tombol melayang).
  */
@@ -37,7 +45,10 @@ export function AslabTabBar({ state, emitter, navigateToTab }: BottomTabBarProps
       {TAB_ITEMS.map((item) => {
         const route = state.routes.find((r) => r.name === item.name);
         if (!route) return null;
-        const isActive = activeRouteName === item.name;
+        const isCurrentRoute = activeRouteName === item.name;
+        const isActive =
+          isCurrentRoute ||
+          (activeRouteName !== undefined && PARENT_TAB_OF_ROUTE[activeRouteName] === item.name);
 
         const onPress = () => {
           const event = emitter.emit({
@@ -45,7 +56,8 @@ export function AslabTabBar({ state, emitter, navigateToTab }: BottomTabBarProps
             target: route.key,
             canPreventDefault: true,
           });
-          if (!isActive && !event.defaultPrevented) {
+          // Dari sub-halaman, menekan tab induk kembali ke halaman utamanya
+          if (!isCurrentRoute && !event.defaultPrevented) {
             navigateToTab(route.key);
           }
         };

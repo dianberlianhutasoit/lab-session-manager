@@ -21,6 +21,10 @@ interface AslabLabFormModalProps {
   visible: boolean;
   initialData?: LabDoc | null;
   courses: CourseDoc[];
+  /** Praktikum terpilih saat menambah kelas baru dari halaman Detail Praktikum. */
+  defaultCourseId?: string;
+  /** Judul form saat menambah data baru (default: "Tambah Laboratorium Baru"). */
+  createTitle?: string;
   onClose: () => void;
   onSubmit: (input: AslabLabFormInput) => Promise<void>;
 }
@@ -43,10 +47,21 @@ export function AslabLabFormModal(props: AslabLabFormModalProps) {
   );
 }
 
-function LabFormContent({ initialData, courses, onClose, onSubmit }: AslabLabFormModalProps) {
+function LabFormContent({
+  initialData,
+  courses,
+  defaultCourseId,
+  createTitle,
+  onClose,
+  onSubmit,
+}: AslabLabFormModalProps) {
   const isEditing = Boolean(initialData);
 
-  const initialCourse = courses.find((c) => c.id === initialData?.courseId);
+  const initialCourse = courses.find(
+    (c) => c.id === (initialData ? initialData.courseId : defaultCourseId)
+  );
+  // Kelas baru mewarisi aturan keterlambatan dari praktikumnya
+  const courseConfig = initialData ? undefined : initialCourse?.attendanceConfig;
   const [courseId, setCourseId] = useState(initialCourse?.id ?? '');
   const [courseQuery, setCourseQuery] = useState(
     initialCourse ? formatCourseLabel(initialCourse) : ''
@@ -104,10 +119,12 @@ function LabFormContent({ initialData, courses, onClose, onSubmit }: AslabLabFor
     String(initialData?.radiusMeters ?? initialData?.radius ?? 30)
   );
   const [gracePeriodMinutes, setGracePeriodMinutes] = useState(
-    String(initialData?.attendanceConfig?.gracePeriodMinutes ?? 15)
+    String(
+      initialData?.attendanceConfig?.gracePeriodMinutes ?? courseConfig?.gracePeriodMinutes ?? 15
+    )
   );
   const [lateFineAmount, setLateFineAmount] = useState(
-    String(initialData?.attendanceConfig?.lateFineAmount ?? 10000)
+    String(initialData?.attendanceConfig?.lateFineAmount ?? courseConfig?.lateFineAmount ?? 10000)
   );
   const [capacity, setCapacity] = useState(
     initialData?.capacity !== undefined ? String(initialData.capacity) : '35'
@@ -214,7 +231,7 @@ function LabFormContent({ initialData, courses, onClose, onSubmit }: AslabLabFor
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>
-            {isEditing ? 'Konfigurasi Laboratorium' : 'Tambah Laboratorium Baru'}
+            {isEditing ? 'Konfigurasi Laboratorium' : createTitle ?? 'Tambah Laboratorium Baru'}
           </Text>
           <Text style={styles.subtitle}>
             Atur koordinat geofence, toleransi keterlambatan, dan nominal denda.
@@ -467,7 +484,7 @@ function LabFormContent({ initialData, courses, onClose, onSubmit }: AslabLabFor
           {busy ? (
             <ActivityIndicator size="small" color="#FFFFFF" />
           ) : (
-            <Text style={styles.saveText}>{isEditing ? 'Simpan Perubahan' : 'Simpan Lab'}</Text>
+            <Text style={styles.saveText}>{isEditing ? 'Simpan Perubahan' : 'Simpan'}</Text>
           )}
         </TouchableOpacity>
       </View>
