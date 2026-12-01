@@ -31,6 +31,15 @@ import {
 } from './aslab-firestore';
 import type { AslabLabFormInput, CourseFormInput, TransferMemberPayload } from './types';
 
+function parseCourseAttendanceConfig(value: unknown): CourseDoc['attendanceConfig'] {
+  if (!value || typeof value !== 'object') return undefined;
+  const cfg = value as Record<string, unknown>;
+  if (typeof cfg.gracePeriodMinutes !== 'number' || typeof cfg.lateFineAmount !== 'number') {
+    return undefined;
+  }
+  return { gracePeriodMinutes: cfg.gracePeriodMinutes, lateFineAmount: cfg.lateFineAmount };
+}
+
 interface AslabContextValue {
   courses: CourseDoc[];
   labs: LabDoc[];
@@ -96,6 +105,8 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
           id,
           code: typeof data.code === 'string' ? data.code : 'MK',
           name: typeof data.name === 'string' ? data.name : 'Mata Kuliah',
+          totalMeetings: typeof data.totalMeetings === 'number' ? data.totalMeetings : undefined,
+          attendanceConfig: parseCourseAttendanceConfig(data.attendanceConfig),
           createdAt: typeof data.createdAt === 'string' ? data.createdAt : undefined,
           updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
         }),
@@ -272,7 +283,16 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       setCourses((prev) =>
         prev.map((c) =>
           c.id === courseId
-            ? { ...c, code: input.code.trim().toUpperCase(), name: input.name.trim() }
+            ? {
+                ...c,
+                code: input.code?.trim() ? input.code.trim().toUpperCase() : c.code,
+                name: input.name.trim(),
+                totalMeetings: input.totalMeetings,
+                attendanceConfig: {
+                  gracePeriodMinutes: input.gracePeriodMinutes,
+                  lateFineAmount: input.lateFineAmount,
+                },
+              }
             : c
         )
       );

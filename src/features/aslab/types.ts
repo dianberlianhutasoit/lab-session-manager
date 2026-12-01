@@ -9,8 +9,12 @@ export type BulkTemplateFormat = 'csv' | 'xlsx';
 export type BulkRowDecision = 'accepted' | 'denied';
 
 export interface CourseFormInput {
-  code: string;
   name: string;
+  /** Opsional: bila kosong, kode dibuat otomatis dari inisial nama */
+  code?: string;
+  totalMeetings: number;
+  gracePeriodMinutes: number;
+  lateFineAmount: number;
 }
 
 export interface AslabLabFormInput {

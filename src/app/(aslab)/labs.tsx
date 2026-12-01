@@ -36,10 +36,10 @@ type SortKey = 'newest' | 'name';
 type PraktikumStatus = 'complete' | 'needAsprak' | 'incomplete';
 type IconName = keyof typeof Ionicons.glyphMap;
 
-const FILTERS: { key: FilterKey; label: string; icon?: IconName }[] = [
+const FILTERS: { key: FilterKey; label: string }[] = [
   { key: 'all', label: 'Semua' },
-  { key: 'active', label: 'Aktif', icon: 'play-outline' },
-  { key: 'action', label: 'Butuh Tindakan', icon: 'warning-outline' },
+  { key: 'active', label: 'Aktif' },
+  { key: 'action', label: 'Butuh Tindakan' },
 ];
 
 const SORT_LABEL: Record<SortKey, string> = {
@@ -127,16 +127,21 @@ export default function AslabPraktikumScreen() {
         classCount: classes.length,
         praktikanCount: praktikan.size,
         asprakCount: asprak.size,
+        // Utamakan aturan milik praktikum; data lama tanpa aturan memakai rentang dari kelas.
         graceLabel: formatRange(
-          classes.map((l) => l.attendanceConfig?.gracePeriodMinutes).filter(
-            (v): v is number => typeof v === 'number'
-          ),
+          course.attendanceConfig
+            ? [course.attendanceConfig.gracePeriodMinutes]
+            : classes
+                .map((l) => l.attendanceConfig?.gracePeriodMinutes)
+                .filter((v): v is number => typeof v === 'number'),
           (v) => `${v} mnt`
         ),
         fineLabel: formatRange(
-          classes.map((l) => l.attendanceConfig?.lateFineAmount).filter(
-            (v): v is number => typeof v === 'number'
-          ),
+          course.attendanceConfig
+            ? [course.attendanceConfig.lateFineAmount]
+            : classes
+                .map((l) => l.attendanceConfig?.lateFineAmount)
+                .filter((v): v is number => typeof v === 'number'),
           formatRupiah
         ),
         isActive: classes.some((l) => l.isActive !== false),
@@ -195,9 +200,6 @@ export default function AslabPraktikumScreen() {
               onPress={() => setFilter(f.key)}
               activeOpacity={0.8}
             >
-              {f.icon ? (
-                <Ionicons name={f.icon} size={15} color={active ? '#FFFFFF' : COLOR_MAROON} />
-              ) : null}
               <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>
                 {f.label}
               </Text>
@@ -217,7 +219,6 @@ export default function AslabPraktikumScreen() {
 
       <View style={styles.sectionRow}>
         <View style={styles.sectionTitleRow}>
-          <Ionicons name="flask-outline" size={18} color={COLOR_MAROON} />
           <Text style={styles.sectionTitle}>Daftar Praktikum ({filteredRows.length})</Text>
         </View>
         <TouchableOpacity style={styles.sortBtn} onPress={toggleSort} hitSlop={8}>
@@ -276,7 +277,6 @@ function PraktikumCard({ row }: { row: PraktikumRow }) {
 
   return (
     <View style={styles.card}>
-      <View style={styles.cardAccent} />
       <View style={styles.cardBody}>
         <View style={styles.cardTop}>
           <View style={styles.courseIcon}>
@@ -289,7 +289,10 @@ function PraktikumCard({ row }: { row: PraktikumRow }) {
             <View style={styles.metaRow}>
               <Ionicons name="calendar-outline" size={13} color={COLOR_TEXT_MUTED} />
               <Text style={styles.metaText} numberOfLines={1}>
-                {row.isActive ? 'Aktif' : 'Belum aktif'} • {row.course.code}
+                {row.isActive ? 'Aktif' : 'Belum aktif'} •{' '}
+                {row.course.totalMeetings
+                  ? `${row.course.totalMeetings} pertemuan`
+                  : row.course.code}
               </Text>
             </View>
           </View>
@@ -441,10 +444,6 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.04,
     shadowRadius: 6,
     elevation: 1,
-  },
-  cardAccent: {
-    width: s(4),
-    backgroundColor: COLOR_MAROON,
   },
   cardBody: {
     flex: 1,
