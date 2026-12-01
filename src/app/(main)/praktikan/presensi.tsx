@@ -8,7 +8,6 @@ import {
   Alert,
   Animated,
   Easing,
-  Image,
   Modal,
   ScrollView,
   StyleSheet,
@@ -23,6 +22,7 @@ import { formatDistance, getLabLocationForRoom } from "@/constants/lab-location"
 import { useAuth } from "@/context/auth-context";
 import { useSessionContext } from "@/context/session-context";
 import { distanceInMeters, findLabForRoom } from "@/utils/attendance-location";
+import { BatikBackground } from "@/components/common/batik-background";
 
 // Safe wrapper untuk expo-camera agar aplikasi tidak crash jika native module belum dikompilasi
 let CameraViewComponent: any = null;
@@ -487,11 +487,7 @@ export default function ScanPresensiScreen() {
           { paddingTop: Math.max(safeAreaInsets.top, 20) + 10 },
         ]}
       >
-        <Image
-          source={require("@/assets/images/bg_batik.png")}
-          style={StyleSheet.absoluteFill}
-          resizeMode="cover"
-        />
+        <BatikBackground />
 
         <View style={styles.headerContent}>
           <TouchableOpacity

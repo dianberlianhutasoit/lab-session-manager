@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import { Redirect, Stack, useRouter, type Href } from 'expo-router';
 import {
   Dimensions,
-  Image,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -16,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import type { Schedule, Session } from '@/types';
 import { useSessionContext } from '@/context/session-context';
 import { useAuth } from '@/context/auth-context';
+import { BatikBackground } from '@/components/common/batik-background';
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -232,11 +232,7 @@ export default function PraktikanHomeScreen() {
             { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(10) },
           ]}
         >
-          <Image
-            source={require("@/assets/images/bg_batik.png")}
-            style={StyleSheet.absoluteFill}
-            resizeMode="cover"
-          />
+          <BatikBackground />
           <View style={styles.headerContentRow}>
             <View style={styles.headerTextGroup}>
               <Text style={styles.greetingTitle}>Halo, {displayName}!</Text>

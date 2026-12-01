@@ -15,6 +15,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@/context/auth-context';
+import { BatikBackground } from '@/components/common/batik-background';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -140,11 +141,7 @@ export default function PraktikanProfilScreen() {
           { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(14) },
         ]}
       >
-        <Image
-          source={require('@/assets/images/bg_batik.png')}
-          style={StyleSheet.absoluteFill}
-          resizeMode="cover"
-        />
+        <BatikBackground />
 
         <View style={styles.headerTitleContainer}>
           <Text style={styles.headerTitle}>Profil</Text>
