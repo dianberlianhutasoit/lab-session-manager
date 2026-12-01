@@ -244,10 +244,10 @@ service cloud.firestore {
       );
     }
 
-    function isAslabOwnerOfLab(labId) {
+    // Setiap aslab berhak mengelola SEMUA lab (tidak dibatasi aslabId pembuat lab).
+    function canAslabManageLab(labId) {
       return isAslab() &&
-        exists(/databases/$(database)/documents/labs/$(labId)) &&
-        get(/databases/$(database)/documents/labs/$(labId)).data.aslabId == request.auth.uid;
+        exists(/databases/$(database)/documents/labs/$(labId));
     }
 
     function isAssignedAsprakToSession(sessionId) {
@@ -645,7 +645,7 @@ service cloud.firestore {
       allow create: if isAslab() &&
         request.resource.data.aslabId == request.auth.uid &&
         isValidLab(request.resource.data, labId);
-      allow update: if isAslabOwnerOfLab(labId) &&
+      allow update: if canAslabManageLab(labId) &&
         request.resource.data.aslabId == resource.data.aslabId &&
         isValidLab(request.resource.data, labId);
       allow delete: if false;
@@ -653,10 +653,10 @@ service cloud.firestore {
 
     match /labMembers/{memberId} {
       allow read: if isAuthenticated();
-      allow create: if isAslabOwnerOfLab(request.resource.data.labId) &&
+      allow create: if canAslabManageLab(request.resource.data.labId) &&
         get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.role == request.resource.data.role &&
         isValidLabMember(request.resource.data, memberId);
-      allow update: if isAslabOwnerOfLab(resource.data.labId) &&
+      allow update: if canAslabManageLab(resource.data.labId) &&
         request.resource.data.labId == resource.data.labId &&
         request.resource.data.userId == resource.data.userId &&
         request.resource.data.role == resource.data.role &&
@@ -682,11 +682,11 @@ service cloud.firestore {
     match /sessions/{sessionId} {
       allow read: if isAuthenticated();
       allow create: if isAslab() && isValidSession(request.resource.data, sessionId) &&
-        (!('labId' in request.resource.data) || isAslabOwnerOfLab(request.resource.data.labId));
+        (!('labId' in request.resource.data) || canAslabManageLab(request.resource.data.labId));
       allow update: if isValidSession(request.resource.data, sessionId) && (
         (
           isAslab() &&
-          resource.data.labId is string && isAslabOwnerOfLab(resource.data.labId) &&
+          resource.data.labId is string && canAslabManageLab(resource.data.labId) &&
           request.resource.data.labId == resource.data.labId &&
           resource.data.status == 'SCHEDULED' && request.resource.data.status == 'SCHEDULED' &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -707,7 +707,7 @@ service cloud.firestore {
               request.resource.data.configSnapshot == resource.data.configSnapshot))
         )
       );
-      allow delete: if isAslab() && resource.data.labId is string && isAslabOwnerOfLab(resource.data.labId);
+      allow delete: if isAslab() && resource.data.labId is string && canAslabManageLab(resource.data.labId);
     }
 
     match /status_logs/{logId} {
@@ -788,7 +788,7 @@ service cloud.firestore {
       allow read: if isAuthenticated() && (
         resource.data.studentId == request.auth.uid ||
         isAssignedAsprakToSession(resource.data.sessionId) ||
-        isAslabOwnerOfLab(resource.data.labId)
+        canAslabManageLab(resource.data.labId)
       );
       allow create: if isPractitionerInOpenSessionLab(
           request.resource.data.sessionId,
@@ -818,7 +818,7 @@ service cloud.firestore {
     match /payments/{paymentId} {
       allow read: if isAuthenticated() && (
         resource.data.studentId == request.auth.uid ||
-        isAslabOwnerOfLab(get(/databases/$(database)/documents/fines/$(resource.data.fineId)).data.labId)
+        canAslabManageLab(get(/databases/$(database)/documents/fines/$(resource.data.fineId)).data.labId)
       );
       // Writes are strictly restricted to server-side Firebase Admin SDK (Midtrans webhook/charge)
       allow create, update, delete: if false;
