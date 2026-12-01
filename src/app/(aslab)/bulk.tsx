@@ -86,7 +86,7 @@ function StepBadge({ n }: { n: number }) {
 export default function AslabBulkInsertScreen() {
   const { courses, labs, users, bulkCreateLabs, bulkAssignMembers } = useAslab();
   // Alokasi anggota hanya ke lab milik aslab (aturan Firestore labMembers)
-  const ownedActiveLabs = useMemo(() => labs.filter((lab) => lab.isActive !== false), [labs]);
+  const activeLabs = useMemo(() => labs.filter((lab) => lab.isActive !== false), [labs]);
 
   const [importType, setImportType] = useState<BulkImportType>('labs');
   const [targetCourseId, setTargetCourseId] = useState('');
@@ -108,20 +108,20 @@ export default function AslabBulkInsertScreen() {
   const effectiveCourseId =
     targetCourseId && courses.some((c) => c.id === targetCourseId) ? targetCourseId : courses[0]?.id ?? '';
   const effectiveLabId =
-    targetLabId && ownedActiveLabs.some((l) => l.id === targetLabId)
+    targetLabId && activeLabs.some((l) => l.id === targetLabId)
       ? targetLabId
-      : ownedActiveLabs[0]?.id ?? '';
+      : activeLabs[0]?.id ?? '';
 
   const targetCourse = courses.find((c) => c.id === effectiveCourseId);
-  const targetLab = ownedActiveLabs.find((l) => l.id === effectiveLabId);
+  const targetLab = activeLabs.find((l) => l.id === effectiveLabId);
 
   const courseOptions = useMemo<SelectOption[]>(
     () => courses.map((c) => ({ value: c.id, label: `${c.code} · ${c.name}` })),
     [courses]
   );
   const labOptions = useMemo<SelectOption[]>(
-    () => ownedActiveLabs.map((l) => ({ value: l.id, label: l.name })),
-    [ownedActiveLabs]
+    () => activeLabs.map((l) => ({ value: l.id, label: l.name })),
+    [activeLabs]
   );
 
   const hasFile = Boolean(fileName);
@@ -408,13 +408,13 @@ export default function AslabBulkInsertScreen() {
                 icon="flask-outline"
                 label="Lab Tujuan"
                 value={effectiveLabId}
-                placeholder={ownedActiveLabs.length ? 'Pilih laboratorium' : 'Belum ada lab dikelola'}
+                placeholder={activeLabs.length ? 'Pilih laboratorium' : 'Belum ada lab aktif'}
                 options={labOptions}
                 onChange={(v) => {
                   setTargetLabId(v);
                   resetReview();
                 }}
-                disabled={ownedActiveLabs.length === 0}
+                disabled={activeLabs.length === 0}
                 labelWidth={s(104)}
               />
             )}

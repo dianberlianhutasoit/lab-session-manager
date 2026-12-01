@@ -55,8 +55,8 @@ function notify(title: string, message: string) {
 export default function AslabMembersScreen() {
   // Tampilan: sumber data yang sama dengan halaman Lab & Detail Lab (session-context)
   const { labs, labMembers, users } = useSessionContext();
-  // Aksi pemindahan & daftar lab milik aslab (aturan Firestore: hanya pengelola lab)
-  const { labs: ownedLabs, transferMember } = useAslab();
+  // Aksi pemindahan & daftar lab tujuan (semua aslab boleh mengelola semua lab)
+  const { labs: aslabLabs, transferMember } = useAslab();
 
   const listRef = useRef<FlatList<MemberRow>>(null);
   const [roleTab, setRoleTab] = useState<RoleTab>('praktikan');
@@ -72,7 +72,6 @@ export default function AslabMembersScreen() {
 
   const labMap = useMemo(() => new Map(labs.map((l) => [l.id, l])), [labs]);
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
-  const ownedLabIds = useMemo(() => new Set(ownedLabs.map((l) => l.id)), [ownedLabs]);
 
   // Semua keanggotaan aktif (satu baris per anggota per lab)
   const allRows = useMemo<MemberRow[]>(
@@ -142,17 +141,16 @@ export default function AslabMembersScreen() {
     [memberLabIds, labMap]
   );
 
-  // Lab tujuan: hanya lab milik aslab ini, selain lab yang sudah diikuti anggota
+  // Lab tujuan: semua lab aktif, selain lab yang sudah diikuti anggota
   const toLabOptions = useMemo<SelectOption[]>(
     () =>
-      ownedLabs
+      aslabLabs
         .filter((l) => l.isActive !== false && !memberLabIds.has(l.id))
         .map((l) => ({ value: l.id, label: l.name })),
-    [ownedLabs, memberLabIds]
+    [aslabLabs, memberLabIds]
   );
 
-  const fromLabOwned = moveFromLabId ? ownedLabIds.has(moveFromLabId) : true;
-  const canMove = Boolean(moveUserId && moveFromLabId && moveToLabId && fromLabOwned && !moving);
+  const canMove = Boolean(moveUserId && moveFromLabId && moveToLabId && !moving);
 
   const selectMemberForMove = (row: MemberRow) => {
     setMoveUserId(row.userId);
@@ -254,14 +252,9 @@ export default function AslabMembersScreen() {
         />
       </View>
 
-      {!fromLabOwned ? (
+      {aslabLabs.length === 0 ? (
         <Text style={styles.transferNote}>
-          Lab asal bukan lab yang Anda kelola. Hanya aslab pengelola lab yang dapat memindahkan
-          anggotanya.
-        </Text>
-      ) : ownedLabs.length === 0 ? (
-        <Text style={styles.transferNote}>
-          Anda belum mengelola laboratorium, sehingga belum ada lab tujuan yang tersedia.
+          Belum ada laboratorium terdaftar, sehingga belum ada lab tujuan yang tersedia.
         </Text>
       ) : null}
 

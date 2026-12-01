@@ -51,14 +51,15 @@ export default function AslabLabDetailScreen() {
   const { id, room } = useLocalSearchParams<{ id: string; room?: string }>();
   // Data lab, anggota & sesi: sumber yang sama dengan beranda/jadwal (session-context)
   const { labs, labMembers, users, getSessionsWithDetails } = useSessionContext();
-  // Data milik aslab: untuk mata kuliah dan hak edit (hanya pemilik lab)
-  const { labs: ownedLabs, courses, updateLab } = useAslab();
+  // Data aslab: mata kuliah & dokumen lab lengkap untuk form edit (semua aslab boleh mengedit)
+  const { labs: aslabLabs, courses, updateLab } = useAslab();
 
   const [activeTab, setActiveTab] = useState<DetailTab>('asprak');
   const [editOpen, setEditOpen] = useState(false);
 
   const lab = useMemo(() => labs.find((l) => l.id === id), [labs, id]);
-  const ownedLab = useMemo(() => ownedLabs.find((l) => l.id === id), [ownedLabs, id]);
+  // Dokumen lab versi aslab (berisi konfigurasi lengkap). Tidak ada hanya bila lab belum tersinkron.
+  const editableLab = useMemo(() => aslabLabs.find((l) => l.id === id), [aslabLabs, id]);
   const course = useMemo(
     () => (lab?.courseId ? courses.find((c) => c.id === lab.courseId) : undefined),
     [courses, lab]
@@ -96,8 +97,8 @@ export default function AslabLabDetailScreen() {
   };
 
   const handleSubmitEdit = async (input: AslabLabFormInput) => {
-    if (!ownedLab) return;
-    await updateLab(ownedLab.id, input);
+    if (!editableLab) return;
+    await updateLab(editableLab.id, input);
   };
 
   if (!lab) {
@@ -293,15 +294,15 @@ export default function AslabLabDetailScreen() {
 
       {/* ================= TOMBOL EDIT KONFIGURASI (TETAP DI BAWAH) ================= */}
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, s(12)) }]}>
-        {ownedLab ? null : (
+        {editableLab ? null : (
           <Text style={styles.footerNote}>
-            Hanya aslab pengelola lab ini yang dapat mengubah konfigurasi.
+            Data konfigurasi lab ini belum tersinkron. Coba lagi beberapa saat.
           </Text>
         )}
         <TouchableOpacity
-          style={[styles.editBtn, !ownedLab && styles.editBtnDisabled]}
+          style={[styles.editBtn, !editableLab && styles.editBtnDisabled]}
           onPress={() => setEditOpen(true)}
-          disabled={!ownedLab}
+          disabled={!editableLab}
           activeOpacity={0.85}
         >
           <Ionicons name="create-outline" size={20} color="#FFFFFF" />
@@ -309,10 +310,10 @@ export default function AslabLabDetailScreen() {
         </TouchableOpacity>
       </View>
 
-      {ownedLab ? (
+      {editableLab ? (
         <AslabLabFormModal
           visible={editOpen}
-          initialData={ownedLab}
+          initialData={editableLab}
           courses={courses}
           onClose={() => setEditOpen(false)}
           onSubmit={handleSubmitEdit}
