@@ -1,8 +1,10 @@
-import { Feather } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
+import { StatusBar } from 'expo-status-bar';
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Dimensions,
   Platform,
   ScrollView,
   StyleSheet,
@@ -10,11 +12,9 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { LaboraTopBar } from '@/components/labora/LaboraTopBar';
-import { LaboraColors } from '@/constants/theme';
-import { useAuth } from '@/context/auth-context';
+import { AslabHeader } from '@/components/aslab/aslab-header';
+import { AslabSelectField, type SelectOption } from '@/components/aslab/aslab-select-field';
 import { useAslab } from '@/features/aslab/aslab-context';
 import {
   downloadBulkTemplate,
@@ -32,55 +32,163 @@ import type {
   BulkTemplateFormat,
 } from '@/features/aslab/types';
 
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+const s = (val: number) => Math.round(val * SCALE);
+
+// Token warna mengikuti halaman aslab lain (gaya asprak)
+const COLOR_BG = '#FBF9F9';
+const COLOR_MAROON = '#64102A';
+const COLOR_TEXT_DARK = '#1E293B';
+const COLOR_TEXT_MUTED = '#64748B';
+const COLOR_BORDER = '#E2E8F0';
+const COLOR_CARD_BORDER = '#F1E9E9';
+const COLOR_GREEN = '#16A34A';
+const COLOR_RED = '#DC2626';
+
+type IconName = keyof typeof Ionicons.glyphMap;
+
+const IMPORT_TYPES: { key: BulkImportType; label: string; icon: IconName }[] = [
+  { key: 'labs', label: 'Import\nLaboratorium', icon: 'flask-outline' },
+  { key: 'praktikan', label: 'Import\nPraktikan', icon: 'people-outline' },
+  { key: 'asprak', label: 'Import\nAsprak', icon: 'school-outline' },
+];
+
+/** Baris tabel review yang seragam untuk mode lab & anggota. */
+interface ReviewRow {
+  rowId: string;
+  name: string;
+  col2: string;
+  col3: string;
+  valid: boolean;
+  denied: boolean;
+  errors: string[];
+}
+
 function notify(title: string, message: string) {
-  if (Platform.OS === 'web') {
-    window.alert(`${title}: ${message}`);
-  } else {
-    Alert.alert(title, message);
-  }
+  if (Platform.OS === 'web') window.alert(`${title}: ${message}`);
+  else Alert.alert(title, message);
+}
+
+/** Tolak baris tidak valid secara default; baris valid diterima. */
+function withDefaultDecision<T extends { errors: string[]; decision: 'accepted' | 'denied' }>(rows: T[]): T[] {
+  return rows.map((r) => ({ ...r, decision: r.errors.length === 0 ? 'accepted' : 'denied' }));
+}
+
+function StepBadge({ n }: { n: number }) {
+  return (
+    <View style={styles.stepBadge}>
+      <Text style={styles.stepBadgeText}>{n}</Text>
+    </View>
+  );
 }
 
 export default function AslabBulkInsertScreen() {
-  const insets = useSafeAreaInsets();
-  const { logout } = useAuth();
   const { courses, labs, users, bulkCreateLabs, bulkAssignMembers } = useAslab();
-  const activeLabs = useMemo(() => labs.filter((lab) => lab.isActive !== false), [labs]);
+  // Alokasi anggota hanya ke lab milik aslab (aturan Firestore labMembers)
+  const ownedActiveLabs = useMemo(() => labs.filter((lab) => lab.isActive !== false), [labs]);
 
-  // Separate target selection for each of the 3 bulk operations
-  const [bulk1CourseId, setBulk1CourseId] = useState<string>('');
-  const [bulk2LabId, setBulk2LabId] = useState<string>('');
-  const [bulk3LabId, setBulk3LabId] = useState<string>('');
-
+  const [importType, setImportType] = useState<BulkImportType>('labs');
+  const [targetCourseId, setTargetCourseId] = useState('');
+  const [targetLabId, setTargetLabId] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [committing, setCommitting] = useState(false);
 
-  // Review screen modal state
-  const [reviewVisible, setReviewVisible] = useState(false);
-  const [reviewType, setReviewType] = useState<BulkImportType>('labs');
-  const [reviewTargetId, setReviewTargetId] = useState<string>('');
-  const [reviewTargetLabel, setReviewTargetLabel] = useState<string>('');
-  const [reviewFileName, setReviewFileName] = useState<string>('');
-  const [reviewLabRows, setReviewLabRows] = useState<BulkLabRow[]>([]);
-  const [reviewMemberRows, setReviewMemberRows] = useState<BulkMemberRow[]>([]);
+  // Data hasil parsing file
+  const [fileName, setFileName] = useState('');
+  const [labRows, setLabRows] = useState<BulkLabRow[]>([]);
+  const [memberRows, setMemberRows] = useState<BulkMemberRow[]>([]);
+  const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
 
-  const effectiveBulk1CourseId = useMemo(
-    () => (bulk1CourseId && courses.some((c) => c.id === bulk1CourseId) ? bulk1CourseId : courses[0]?.id ?? ''),
-    [bulk1CourseId, courses]
+  const isLabMode = importType === 'labs';
+  const memberRole: 'praktikan' | 'asprak' = importType === 'asprak' ? 'asprak' : 'praktikan';
+  const spec = getTemplateSpec(importType);
+
+  const effectiveCourseId =
+    targetCourseId && courses.some((c) => c.id === targetCourseId) ? targetCourseId : courses[0]?.id ?? '';
+  const effectiveLabId =
+    targetLabId && ownedActiveLabs.some((l) => l.id === targetLabId)
+      ? targetLabId
+      : ownedActiveLabs[0]?.id ?? '';
+
+  const targetCourse = courses.find((c) => c.id === effectiveCourseId);
+  const targetLab = ownedActiveLabs.find((l) => l.id === effectiveLabId);
+
+  const courseOptions = useMemo<SelectOption[]>(
+    () => courses.map((c) => ({ value: c.id, label: `${c.code} · ${c.name}` })),
+    [courses]
   );
-  const effectiveBulk2LabId = useMemo(
-    () => (bulk2LabId && activeLabs.some((l) => l.id === bulk2LabId) ? bulk2LabId : activeLabs[0]?.id ?? ''),
-    [bulk2LabId, activeLabs]
-  );
-  const effectiveBulk3LabId = useMemo(
-    () => (bulk3LabId && activeLabs.some((l) => l.id === bulk3LabId) ? bulk3LabId : activeLabs[0]?.id ?? ''),
-    [bulk3LabId, activeLabs]
+  const labOptions = useMemo<SelectOption[]>(
+    () => ownedActiveLabs.map((l) => ({ value: l.id, label: l.name })),
+    [ownedActiveLabs]
   );
 
-  const handleDownloadTemplate = async (type: BulkImportType, format: BulkTemplateFormat) => {
-    const key = `dl-${type}-${format}`;
-    setBusyAction(key);
+  const hasFile = Boolean(fileName);
+
+  const reviewRows = useMemo<ReviewRow[]>(() => {
+    if (isLabMode) {
+      return labRows.map((r) => ({
+        rowId: r.rowId,
+        name: r.name || '-',
+        col2: targetCourse?.name ?? '-',
+        col3: r.building || '-',
+        valid: r.errors.length === 0,
+        denied: r.decision === 'denied',
+        errors: r.errors,
+      }));
+    }
+    return memberRows.map((r) => ({
+      rowId: r.rowId,
+      name: r.matchedUserName || r.name || '-',
+      col2: memberRole === 'praktikan' ? r.nim || '-' : r.email || '-',
+      col3: memberRole === 'praktikan' ? r.email || '-' : r.userId || '-',
+      valid: r.errors.length === 0,
+      denied: r.decision === 'denied',
+      errors: r.errors,
+    }));
+  }, [isLabMode, labRows, memberRows, targetCourse, memberRole]);
+
+  const summary = useMemo(() => {
+    const valid = reviewRows.filter((r) => r.valid).length;
+    const accepted = reviewRows.filter((r) => !r.denied).length;
+    const acceptedValid = reviewRows.filter((r) => !r.denied && r.valid).length;
+    return {
+      total: reviewRows.length,
+      valid,
+      invalid: reviewRows.length - valid,
+      accepted,
+      denied: reviewRows.length - accepted,
+      acceptedValid,
+      acceptedInvalid: accepted - acceptedValid,
+    };
+  }, [reviewRows]);
+
+  const columnHeaders = isLabMode
+    ? ['Nama Laboratorium', 'Mata Kuliah', 'Lokasi']
+    : memberRole === 'praktikan'
+      ? ['Nama', 'NIM', 'Email']
+      : ['Nama', 'Email', 'User ID'];
+
+  // ================= AKSI =================
+  const resetReview = () => {
+    setFileName('');
+    setLabRows([]);
+    setMemberRows([]);
+    setSelectedRowId(null);
+  };
+
+  const switchType = (type: BulkImportType) => {
+    if (type === importType) return;
+    setImportType(type);
+    resetReview();
+  };
+
+  const handleDownloadTemplate = async (format: BulkTemplateFormat) => {
+    setBusyAction(`dl-${format}`);
     try {
-      const { fileName } = await downloadBulkTemplate(type, format);
-      notify('Template Siap', `File ${fileName} berhasil dibuat.`);
+      const { fileName: name } = await downloadBulkTemplate(importType, format);
+      notify('Template Siap', `File ${name} berhasil dibuat.`);
     } catch (err) {
       notify('Gagal Mengunduh Template', err instanceof Error ? err.message : 'Terjadi kendala.');
     } finally {
@@ -88,584 +196,788 @@ export default function AslabBulkInsertScreen() {
     }
   };
 
-  const openReviewWithRecords = (
-    type: BulkImportType,
-    fileName: string,
-    records: Record<string, unknown>[]
-  ) => {
+  const loadRecords = (name: string, records: Record<string, unknown>[]) => {
     if (records.length === 0) {
       notify('File Kosong', 'Tidak ada baris data yang ditemukan pada file tersebut.');
       return;
     }
-
-    if (type === 'labs') {
-      const targetCourse = courses.find((c) => c.id === effectiveBulk1CourseId);
-      if (!targetCourse) {
-        notify('Mata Kuliah Belum Ada', 'Tambahkan minimal 1 mata kuliah di tab Lab & MK dulu.');
-        return;
-      }
-      setReviewType('labs');
-      setReviewTargetId(targetCourse.id);
-      setReviewTargetLabel(`${targetCourse.code} — ${targetCourse.name}`);
-      setReviewFileName(fileName);
-      setReviewLabRows(parseLabRowsFromRecords(records));
-      setReviewMemberRows([]);
-      setReviewVisible(true);
+    if (isLabMode && !targetCourse) {
+      notify('Mata Kuliah Belum Ada', 'Tambahkan minimal 1 mata kuliah terlebih dahulu.');
       return;
     }
-
-    const labId = type === 'praktikan' ? effectiveBulk2LabId : effectiveBulk3LabId;
-    const targetLab = labs.find((l) => l.id === labId);
-    if (!targetLab) {
-      notify('Lab Belum Ada', 'Tambahkan minimal 1 laboratorium di tab Lab & MK dulu.');
+    if (!isLabMode && !targetLab) {
+      notify('Lab Belum Ada', 'Anda belum mengelola laboratorium untuk dialokasikan anggota.');
       return;
     }
-
-    setReviewType(type);
-    setReviewTargetId(targetLab.id);
-    setReviewTargetLabel(`${targetLab.name} (${type === 'asprak' ? 'Asprak' : 'Praktikan'})`);
-    setReviewFileName(fileName);
-    setReviewLabRows([]);
-    setReviewMemberRows(parseMemberRowsFromRecords(records, type, users));
-    setReviewVisible(true);
+    setFileName(name);
+    setSelectedRowId(null);
+    if (isLabMode) {
+      setLabRows(withDefaultDecision(parseLabRowsFromRecords(records)));
+      setMemberRows([]);
+    } else {
+      setMemberRows(withDefaultDecision(parseMemberRowsFromRecords(records, memberRole, users)));
+      setLabRows([]);
+    }
   };
 
-  const handlePickFile = async (type: BulkImportType) => {
-    const key = `pick-${type}`;
-    setBusyAction(key);
+  const handlePickFile = async () => {
+    setBusyAction('pick');
     try {
       const parsed = await pickAndParseSpreadsheetFile();
-      if (!parsed) return;
-      openReviewWithRecords(type, parsed.fileName, parsed.records);
+      if (parsed) loadRecords(parsed.fileName, parsed.records);
     } catch (err) {
       notify(
         'Gagal Membaca File',
-        err instanceof Error
-          ? err.message
-          : 'Pastikan format file adalah .csv atau .xlsx yang valid.'
+        err instanceof Error ? err.message : 'Pastikan format file adalah .csv atau .xlsx yang valid.'
       );
     } finally {
       setBusyAction(null);
     }
   };
 
-  const handleLoadSampleToReview = (type: BulkImportType) => {
-    const spec = getTemplateSpec(type);
-    const records = parseSampleRecordsForPreview(type);
-    openReviewWithRecords(type, `${spec.baseFileName}.csv (Contoh)`, records);
+  const handleUseSample = () => {
+    loadRecords(`${spec.baseFileName}.xlsx (Contoh)`, parseSampleRecordsForPreview(importType));
   };
 
-  const handleCommitBulk = async () => {
-    if (reviewType === 'labs') {
-      const acceptedLabs = reviewLabRows.filter((r) => r.decision === 'accepted');
-      await bulkCreateLabs(
-        reviewTargetId,
-        acceptedLabs.map((r) => ({
-          name: r.name.trim(),
-          building: r.building.trim(),
-          address: r.address.trim() || r.building.trim(),
-          latitude: Number.parseFloat(r.latitude),
-          longitude: Number.parseFloat(r.longitude),
-          radiusMeters: Number.parseFloat(r.radiusMeters),
-          gracePeriodMinutes: Number.parseInt(r.gracePeriodMinutes, 10),
-          lateFineAmount: Number.parseInt(r.lateFineAmount, 10),
-        }))
+  /** Terima/Tolak: baris terpilih saja, atau semua baris (valid untuk Terima, tidak valid untuk Tolak). */
+  const applyDecision = (decision: 'accepted' | 'denied') => {
+    const shouldApply = (rowId: string, errorsCount: number) =>
+      selectedRowId
+        ? rowId === selectedRowId
+        : decision === 'accepted'
+          ? errorsCount === 0
+          : errorsCount > 0;
+    if (isLabMode) {
+      setLabRows((rows) =>
+        rows.map((r) => (shouldApply(r.rowId, r.errors.length) ? { ...r, decision } : r))
       );
+    } else {
+      setMemberRows((rows) =>
+        rows.map((r) => (shouldApply(r.rowId, r.errors.length) ? { ...r, decision } : r))
+      );
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    if (summary.acceptedInvalid > 0) {
       notify(
-        'Bulk Lab Berhasil',
-        `${acceptedLabs.length} laboratorium berhasil disimpan ke Firestore.`
+        'Data Belum Valid',
+        `Masih ada ${summary.acceptedInvalid} baris diterima yang belum valid. Perbaiki lewat Edit Baris atau Tolak baris tersebut.`
       );
       return;
     }
+    if (summary.acceptedValid === 0) {
+      notify('Tidak Ada Data', 'Minimal 1 baris valid harus diterima untuk diimport.');
+      return;
+    }
 
-    const acceptedMembers = reviewMemberRows.filter(
-      (r) => r.decision === 'accepted' && r.matchedUserId
-    );
-    const userIds = acceptedMembers
-      .map((r) => r.matchedUserId)
-      .filter((id): id is string => Boolean(id));
+    setCommitting(true);
+    try {
+      if (isLabMode && targetCourse) {
+        const accepted = labRows.filter((r) => r.decision === 'accepted' && r.errors.length === 0);
+        await bulkCreateLabs(
+          targetCourse.id,
+          accepted.map((r) => ({
+            name: r.name.trim(),
+            building: r.building.trim(),
+            address: r.address.trim() || r.building.trim(),
+            latitude: Number.parseFloat(r.latitude),
+            longitude: Number.parseFloat(r.longitude),
+            radiusMeters: Number.parseFloat(r.radiusMeters),
+            gracePeriodMinutes: Number.parseInt(r.gracePeriodMinutes, 10),
+            lateFineAmount: Number.parseInt(r.lateFineAmount, 10),
+          }))
+        );
+        notify('Import Berhasil', `${accepted.length} laboratorium berhasil disimpan.`);
+      } else if (targetLab) {
+        const userIds = memberRows
+          .filter((r) => r.decision === 'accepted' && r.errors.length === 0 && r.matchedUserId)
+          .map((r) => r.matchedUserId as string);
+        await bulkAssignMembers(targetLab.id, memberRole, userIds);
+        notify(
+          'Import Berhasil',
+          `${userIds.length} ${memberRole === 'asprak' ? 'asprak' : 'praktikan'} berhasil dialokasikan ke ${targetLab.name}.`
+        );
+      }
+      resetReview();
+    } catch (err) {
+      notify('Gagal Import', err instanceof Error ? err.message : 'Gagal menyimpan data ke Firestore.');
+    } finally {
+      setCommitting(false);
+    }
+  };
 
-    await bulkAssignMembers(reviewTargetId, reviewType, userIds);
+  const showHelp = () => {
     notify(
-      'Bulk Alokasi Berhasil',
-      `${userIds.length} ${reviewType === 'asprak' ? 'Asprak' : 'Praktikan'} berhasil dialokasikan.`
+      'Bantuan Bulk Insert',
+      `1. Pilih jenis data yang akan diimport.\n2. Unduh template, isi data sesuai kolom.\n3. Pilih file, periksa hasil review, lalu konfirmasi import.\n\nKolom template ${
+        isLabMode ? 'laboratorium' : memberRole
+      }:\n${spec.headers.join(', ')}`
     );
   };
 
+  // ================= RENDER =================
   return (
-    <View style={[styles.root, { paddingTop: insets.top }]}>
-      <LaboraTopBar
-        title="Bulk Insert"
-        subtitle="Import CSV / XLSX dengan Review Screen interaktif"
-        roleBadge="Aslab"
-        onProfilePress={() => void logout()}
+    <View style={styles.screen}>
+      <StatusBar style="light" />
+      <AslabHeader
+        variant="page"
+        title="Bulk Insert Center"
+        rightIcon="help-circle-outline"
+        onRightPress={showHelp}
       />
 
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* BULK 1: Pembuatan Lab sekaligus berdasarkan 1 Mata Kuliah */}
-        <View style={styles.bulkCard}>
-          <View style={styles.bulkHeader}>
-            <View style={styles.stepBadge}>
-              <Text style={styles.stepBadgeText}>BULK 1</Text>
-            </View>
+      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {/* ================= PILIH JENIS IMPORT ================= */}
+        <View style={styles.typeRow}>
+          {IMPORT_TYPES.map((t) => {
+            const active = importType === t.key;
+            return (
+              <TouchableOpacity
+                key={t.key}
+                style={[styles.typeCard, active && styles.typeCardActive]}
+                onPress={() => switchType(t.key)}
+                activeOpacity={0.85}
+              >
+                <Ionicons name={t.icon} size={26} color={COLOR_MAROON} />
+                <Text style={[styles.typeLabel, active && styles.typeLabelActive]}>{t.label}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {/* ================= 1. UNDUH TEMPLATE ================= */}
+        <View style={styles.card}>
+          <View style={styles.stepRow}>
+            <StepBadge n={1} />
             <View style={{ flex: 1 }}>
-              <Text style={styles.bulkTitle}>Pembuatan Lab per Mata Kuliah</Text>
-              <Text style={styles.bulkDesc}>
-                Buat banyak laboratorium sekaligus beserta koordinat GPS, radius, toleransi, dan
-                denda untuk satu mata kuliah.
-              </Text>
+              <Text style={styles.stepTitle}>Unduh & Siapkan Template</Text>
+              <Text style={styles.stepDesc}>Gunakan template sesuai jenis data yang dipilih.</Text>
             </View>
+            <TouchableOpacity
+              style={styles.downloadBtn}
+              onPress={() => void handleDownloadTemplate('xlsx')}
+              disabled={busyAction !== null}
+              activeOpacity={0.8}
+            >
+              {busyAction === 'dl-xlsx' ? (
+                <ActivityIndicator size="small" color={COLOR_MAROON} />
+              ) : (
+                <>
+                  <Ionicons name="download-outline" size={16} color={COLOR_MAROON} />
+                  <Text style={styles.downloadBtnText}>Unduh Template</Text>
+                </>
+              )}
+            </TouchableOpacity>
+          </View>
+          <TouchableOpacity
+            onPress={() => void handleDownloadTemplate('csv')}
+            disabled={busyAction !== null}
+            style={styles.csvLink}
+          >
+            <Text style={styles.csvLinkText}>
+              {busyAction === 'dl-csv' ? 'Membuat template CSV...' : 'Butuh format CSV? Unduh template .csv'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* ================= 2. PILIH FILE ================= */}
+        <View style={styles.card}>
+          <View style={styles.stepRow}>
+            <StepBadge n={2} />
+            <Text style={[styles.stepTitle, { flex: 1 }]}>Pilih File dan Proses</Text>
           </View>
 
-          <Text style={styles.selectorLabel}>Pilih Mata Kuliah Target</Text>
-          {courses.length === 0 ? (
-            <Text style={styles.warnText}>Belum ada mata kuliah. Tambahkan MK di tab Lab & MK.</Text>
+          <View style={styles.targetField}>
+            {isLabMode ? (
+              <AslabSelectField
+                icon="book-outline"
+                label="Mata Kuliah"
+                value={effectiveCourseId}
+                placeholder={courses.length ? 'Pilih mata kuliah' : 'Belum ada mata kuliah'}
+                options={courseOptions}
+                onChange={(v) => {
+                  setTargetCourseId(v);
+                  resetReview();
+                }}
+                disabled={courses.length === 0}
+                labelWidth={s(104)}
+              />
+            ) : (
+              <AslabSelectField
+                icon="flask-outline"
+                label="Lab Tujuan"
+                value={effectiveLabId}
+                placeholder={ownedActiveLabs.length ? 'Pilih laboratorium' : 'Belum ada lab dikelola'}
+                options={labOptions}
+                onChange={(v) => {
+                  setTargetLabId(v);
+                  resetReview();
+                }}
+                disabled={ownedActiveLabs.length === 0}
+                labelWidth={s(104)}
+              />
+            )}
+          </View>
+
+          <TouchableOpacity
+            style={styles.dropzone}
+            onPress={() => void handlePickFile()}
+            disabled={busyAction !== null}
+            activeOpacity={0.8}
+          >
+            {busyAction === 'pick' ? (
+              <ActivityIndicator color={COLOR_MAROON} />
+            ) : (
+              <>
+                <Ionicons name="cloud-upload-outline" size={24} color={COLOR_TEXT_MUTED} />
+                <Text style={styles.dropzoneText}>Pilih file Excel (.xlsx) atau CSV</Text>
+              </>
+            )}
+          </TouchableOpacity>
+
+          {hasFile ? (
+            <View style={styles.fileChip}>
+              <View style={styles.fileIcon}>
+                <Ionicons name="document-text-outline" size={20} color={COLOR_GREEN} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.fileName} numberOfLines={1}>
+                  {fileName}
+                </Text>
+                <Text style={styles.fileMeta}>{summary.total} baris data</Text>
+              </View>
+              <TouchableOpacity onPress={resetReview} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <Ionicons name="close" size={20} color={COLOR_TEXT_MUTED} />
+              </TouchableOpacity>
+            </View>
           ) : (
-            <ScrollView
-              horizontal
-              nestedScrollEnabled
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.pillRow}
-            >
-              {courses.map((c) => {
-                const active = c.id === effectiveBulk1CourseId;
+            <TouchableOpacity onPress={handleUseSample} style={styles.csvLink}>
+              <Text style={styles.csvLinkText}>Belum punya file? Gunakan data contoh</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* ================= 3. REVIEW DATA ================= */}
+        {hasFile ? (
+          <View style={styles.card}>
+            <View style={styles.reviewHeader}>
+              <StepBadge n={3} />
+              <Text style={styles.stepTitle}>Review Data ({summary.total} Baris)</Text>
+            </View>
+            <View style={styles.badgeRow}>
+              <View style={[styles.countBadge, styles.countBadgeValid]}>
+                <Ionicons name="checkmark-circle-outline" size={14} color={COLOR_GREEN} />
+                <Text style={[styles.countBadgeText, { color: COLOR_GREEN }]}>Valid: {summary.valid}</Text>
+              </View>
+              <View style={[styles.countBadge, styles.countBadgeInvalid]}>
+                <Ionicons name="close-circle-outline" size={14} color={COLOR_RED} />
+                <Text style={[styles.countBadgeText, { color: COLOR_RED }]}>
+                  Tidak Valid: {summary.invalid}
+                </Text>
+              </View>
+            </View>
+
+            {/* Tabel review */}
+            <View style={styles.table}>
+              <View style={[styles.tableRow, styles.tableHeaderRow]}>
+                <Text style={[styles.th, styles.colNo]}>No</Text>
+                <Text style={[styles.th, styles.colName]}>{columnHeaders[0]}</Text>
+                <Text style={[styles.th, styles.colMid]}>{columnHeaders[1]}</Text>
+                <Text style={[styles.th, styles.colSmall]}>{columnHeaders[2]}</Text>
+                <Text style={[styles.th, styles.colStatus]}>Status</Text>
+              </View>
+              {reviewRows.map((row, idx) => {
+                const selected = row.rowId === selectedRowId;
+                const rowStyle = row.denied
+                  ? styles.tableRowDenied
+                  : row.valid
+                    ? styles.tableRowValid
+                    : styles.tableRowInvalid;
+                const textStyle = row.denied ? styles.tdDenied : !row.valid ? styles.tdInvalid : null;
                 return (
                   <TouchableOpacity
-                    key={c.id}
-                    style={[styles.targetPill, active && styles.targetPillActive]}
-                    onPress={() => setBulk1CourseId(c.id)}
+                    key={row.rowId}
+                    style={[styles.tableRow, rowStyle, selected && styles.tableRowSelected]}
+                    onPress={() => setSelectedRowId(selected ? null : row.rowId)}
+                    activeOpacity={0.75}
                   >
-                    <Text style={[styles.targetPillText, active && styles.targetPillTextActive]}>
-                      {c.code} · {c.name}
+                    <Text style={[styles.td, styles.colNo, textStyle]}>{idx + 1}</Text>
+                    <Text style={[styles.td, styles.colName, styles.tdBold, textStyle]} numberOfLines={1}>
+                      {row.name}
                     </Text>
+                    <Text style={[styles.td, styles.colMid, textStyle]} numberOfLines={1}>
+                      {row.col2}
+                    </Text>
+                    <Text style={[styles.td, styles.colSmall, textStyle]} numberOfLines={1}>
+                      {row.col3}
+                    </Text>
+                    <View style={[styles.colStatus, styles.statusCell]}>
+                      <Ionicons
+                        name={
+                          row.denied
+                            ? 'remove-circle-outline'
+                            : row.valid
+                              ? 'checkmark-circle-outline'
+                              : 'close-circle-outline'
+                        }
+                        size={14}
+                        color={row.denied ? COLOR_TEXT_MUTED : row.valid ? COLOR_GREEN : COLOR_RED}
+                      />
+                      <Text
+                        style={[
+                          styles.statusText,
+                          { color: row.denied ? COLOR_TEXT_MUTED : row.valid ? COLOR_GREEN : COLOR_RED },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {row.denied ? 'Ditolak' : row.valid ? 'Valid' : 'Tidak Valid'}
+                      </Text>
+                    </View>
                   </TouchableOpacity>
                 );
               })}
-            </ScrollView>
-          )}
-
-          <Text style={styles.columnsHint}>
-            Kolom: {getTemplateSpec('labs').headers.join(', ')}
-          </Text>
-
-          <View style={styles.templateRow}>
-            <TouchableOpacity
-              style={styles.templateBtn}
-              onPress={() => void handleDownloadTemplate('labs', 'csv')}
-              disabled={busyAction !== null}
-            >
-              {busyAction === 'dl-labs-csv' ? (
-                <ActivityIndicator size="small" color={LaboraColors.primary} />
-              ) : (
-                <>
-                  <Feather name="download" size={14} color={LaboraColors.primary} />
-                  <Text style={styles.templateBtnText}>Template CSV</Text>
-                </>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.templateBtn}
-              onPress={() => void handleDownloadTemplate('labs', 'xlsx')}
-              disabled={busyAction !== null}
-            >
-              {busyAction === 'dl-labs-xlsx' ? (
-                <ActivityIndicator size="small" color={LaboraColors.primary} />
-              ) : (
-                <>
-                  <Feather name="file-text" size={14} color={LaboraColors.primary} />
-                  <Text style={styles.templateBtnText}>Template XLSX</Text>
-                </>
-              )}
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.uploadRow}>
-            <TouchableOpacity
-              style={styles.uploadBtn}
-              onPress={() => void handlePickFile('labs')}
-              disabled={busyAction !== null}
-            >
-              {busyAction === 'pick-labs' ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <>
-                  <Feather name="upload" size={15} color="#FFFFFF" />
-                  <Text style={styles.uploadBtnText}>Upload CSV / XLSX</Text>
-                </>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.sampleBtn}
-              onPress={() => handleLoadSampleToReview('labs')}
-            >
-              <Text style={styles.sampleBtnText}>Uji Contoh</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* BULK 2: Alokasi Praktikan ke Lab tertentu */}
-        <View style={styles.bulkCard}>
-          <View style={styles.bulkHeader}>
-            <View style={[styles.stepBadge, { backgroundColor: LaboraColors.rolePraktikanBg }]}>
-              <Text style={[styles.stepBadgeText, { color: LaboraColors.rolePraktikanText }]}>
-                BULK 2
-              </Text>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.bulkTitle}>Alokasi Praktikan ke Lab</Text>
-              <Text style={styles.bulkDesc}>
-                Masukkan banyak mahasiswa praktikan sekaligus ke satu laboratorium target melalui
-                pencocokan email, NIM, atau User ID.
-              </Text>
-            </View>
-          </View>
 
-          <Text style={styles.selectorLabel}>Pilih Lab Target</Text>
-          {activeLabs.length === 0 ? (
-            <Text style={styles.warnText}>Belum ada laboratorium. Tambahkan lab terlebih dahulu.</Text>
-          ) : (
-            <ScrollView
-              horizontal
-              nestedScrollEnabled
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.pillRow}
-            >
-              {activeLabs.map((l) => {
-                const active = l.id === effectiveBulk2LabId;
-                return (
-                  <TouchableOpacity
-                    key={l.id}
-                    style={[styles.targetPill, active && styles.targetPillActive]}
-                    onPress={() => setBulk2LabId(l.id)}
-                  >
-                    <Text style={[styles.targetPillText, active && styles.targetPillTextActive]}>
-                      {l.name}
-                    </Text>
-                  </TouchableOpacity>
+            {selectedRowId ? (
+              (() => {
+                const sel = reviewRows.find((r) => r.rowId === selectedRowId);
+                return sel && sel.errors.length > 0 ? (
+                  <Text style={styles.errorHint}>⚠️ {sel.errors.join(' ')}</Text>
+                ) : (
+                  <Text style={styles.selectHint}>Baris terpilih. Terima/Tolak hanya untuk baris ini.</Text>
                 );
-              })}
-            </ScrollView>
-          )}
-
-          <Text style={styles.columnsHint}>
-            Kolom: {getTemplateSpec('praktikan').headers.join(', ')}
-          </Text>
-
-          <View style={styles.templateRow}>
-            <TouchableOpacity
-              style={styles.templateBtn}
-              onPress={() => void handleDownloadTemplate('praktikan', 'csv')}
-              disabled={busyAction !== null}
-            >
-              {busyAction === 'dl-praktikan-csv' ? (
-                <ActivityIndicator size="small" color={LaboraColors.primary} />
-              ) : (
-                <>
-                  <Feather name="download" size={14} color={LaboraColors.primary} />
-                  <Text style={styles.templateBtnText}>Template CSV</Text>
-                </>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.templateBtn}
-              onPress={() => void handleDownloadTemplate('praktikan', 'xlsx')}
-              disabled={busyAction !== null}
-            >
-              {busyAction === 'dl-praktikan-xlsx' ? (
-                <ActivityIndicator size="small" color={LaboraColors.primary} />
-              ) : (
-                <>
-                  <Feather name="file-text" size={14} color={LaboraColors.primary} />
-                  <Text style={styles.templateBtnText}>Template XLSX</Text>
-                </>
-              )}
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.uploadRow}>
-            <TouchableOpacity
-              style={styles.uploadBtn}
-              onPress={() => void handlePickFile('praktikan')}
-              disabled={busyAction !== null}
-            >
-              {busyAction === 'pick-praktikan' ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <>
-                  <Feather name="upload" size={15} color="#FFFFFF" />
-                  <Text style={styles.uploadBtnText}>Upload CSV / XLSX</Text>
-                </>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.sampleBtn}
-              onPress={() => handleLoadSampleToReview('praktikan')}
-            >
-              <Text style={styles.sampleBtnText}>Uji Contoh</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* BULK 3: Alokasi Asprak ke Lab tertentu */}
-        <View style={styles.bulkCard}>
-          <View style={styles.bulkHeader}>
-            <View style={[styles.stepBadge, { backgroundColor: LaboraColors.infoSoft }]}>
-              <Text style={[styles.stepBadgeText, { color: LaboraColors.info }]}>BULK 3</Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.bulkTitle}>Alokasi Asprak ke Lab</Text>
-              <Text style={styles.bulkDesc}>
-                Tugaskan beberapa Asisten Praktikum sekaligus ke laboratorium pilihan dengan
-                validasi role otomatis sebelum disimpan.
+              })()
+            ) : (
+              <Text style={styles.selectHint}>
+                Ketuk baris untuk memilih. Tanpa pilihan, Terima/Tolak berlaku untuk semua baris valid/tidak valid.
               </Text>
+            )}
+
+            <View style={styles.actionRow}>
+              <TouchableOpacity
+                style={[styles.actionBtn, styles.acceptBtn]}
+                onPress={() => applyDecision('accepted')}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="checkmark" size={16} color={COLOR_GREEN} />
+                <Text style={[styles.actionText, { color: COLOR_GREEN }]}>Terima ({summary.accepted})</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.actionBtn, styles.rejectBtn]}
+                onPress={() => applyDecision('denied')}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="close" size={16} color={COLOR_RED} />
+                <Text style={[styles.actionText, { color: COLOR_RED }]}>Tolak ({summary.denied})</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.actionBtn, styles.editBtn]}
+                onPress={() => setEditorOpen(true)}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="create-outline" size={16} color={COLOR_TEXT_DARK} />
+                <Text style={styles.actionText}>Edit Baris</Text>
+              </TouchableOpacity>
             </View>
           </View>
-
-          <Text style={styles.selectorLabel}>Pilih Lab Target</Text>
-          {activeLabs.length === 0 ? (
-            <Text style={styles.warnText}>Belum ada laboratorium. Tambahkan lab terlebih dahulu.</Text>
-          ) : (
-            <ScrollView
-              horizontal
-              nestedScrollEnabled
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.pillRow}
-            >
-              {activeLabs.map((l) => {
-                const active = l.id === effectiveBulk3LabId;
-                return (
-                  <TouchableOpacity
-                    key={l.id}
-                    style={[styles.targetPill, active && styles.targetPillActive]}
-                    onPress={() => setBulk3LabId(l.id)}
-                  >
-                    <Text style={[styles.targetPillText, active && styles.targetPillTextActive]}>
-                      {l.name}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          )}
-
-          <Text style={styles.columnsHint}>
-            Kolom: {getTemplateSpec('asprak').headers.join(', ')}
-          </Text>
-
-          <View style={styles.templateRow}>
-            <TouchableOpacity
-              style={styles.templateBtn}
-              onPress={() => void handleDownloadTemplate('asprak', 'csv')}
-              disabled={busyAction !== null}
-            >
-              {busyAction === 'dl-asprak-csv' ? (
-                <ActivityIndicator size="small" color={LaboraColors.primary} />
-              ) : (
-                <>
-                  <Feather name="download" size={14} color={LaboraColors.primary} />
-                  <Text style={styles.templateBtnText}>Template CSV</Text>
-                </>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.templateBtn}
-              onPress={() => void handleDownloadTemplate('asprak', 'xlsx')}
-              disabled={busyAction !== null}
-            >
-              {busyAction === 'dl-asprak-xlsx' ? (
-                <ActivityIndicator size="small" color={LaboraColors.primary} />
-              ) : (
-                <>
-                  <Feather name="file-text" size={14} color={LaboraColors.primary} />
-                  <Text style={styles.templateBtnText}>Template XLSX</Text>
-                </>
-              )}
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.uploadRow}>
-            <TouchableOpacity
-              style={styles.uploadBtn}
-              onPress={() => void handlePickFile('asprak')}
-              disabled={busyAction !== null}
-            >
-              {busyAction === 'pick-asprak' ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <>
-                  <Feather name="upload" size={15} color="#FFFFFF" />
-                  <Text style={styles.uploadBtnText}>Upload CSV / XLSX</Text>
-                </>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.sampleBtn}
-              onPress={() => handleLoadSampleToReview('asprak')}
-            >
-              <Text style={styles.sampleBtnText}>Uji Contoh</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+        ) : null}
       </ScrollView>
 
+      {/* ================= KONFIRMASI IMPORT ================= */}
+      {hasFile ? (
+        <View style={styles.footer}>
+          <TouchableOpacity
+            style={[styles.confirmBtn, (committing || summary.acceptedValid === 0) && styles.confirmBtnDisabled]}
+            onPress={() => void handleConfirmImport()}
+            disabled={committing || summary.acceptedValid === 0}
+            activeOpacity={0.85}
+          >
+            {committing ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <>
+                <Ionicons name="checkmark" size={20} color="#FFFFFF" />
+                <Text style={styles.confirmBtnText}>
+                  Konfirmasi Import ({summary.acceptedValid} Data Valid)
+                </Text>
+              </>
+            )}
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      {/* Editor baris lengkap (komponen yang sudah ada) */}
       <BulkImportReviewModal
-        visible={reviewVisible}
-        type={reviewType}
-        targetLabel={reviewTargetLabel}
-        fileName={reviewFileName}
-        labRows={reviewLabRows}
-        memberRows={reviewMemberRows}
+        visible={editorOpen}
+        type={importType}
+        targetLabel={
+          isLabMode
+            ? `${targetCourse?.code ?? ''} — ${targetCourse?.name ?? ''}`
+            : `${targetLab?.name ?? ''} (${memberRole === 'asprak' ? 'Asprak' : 'Praktikan'})`
+        }
+        fileName={fileName}
+        labRows={labRows}
+        memberRows={memberRows}
         users={users}
-        onUpdateLabRows={setReviewLabRows}
-        onUpdateMemberRows={setReviewMemberRows}
-        onClose={() => setReviewVisible(false)}
-        onCommit={handleCommitBulk}
+        onUpdateLabRows={setLabRows}
+        onUpdateMemberRows={setMemberRows}
+        onClose={() => setEditorOpen(false)}
+        onCommit={handleConfirmImport}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
+  screen: {
     flex: 1,
-    backgroundColor: LaboraColors.background,
-  },
-  scroll: {
-    flex: 1,
+    backgroundColor: COLOR_BG,
   },
   scrollContent: {
-    padding: 16,
-    gap: 14,
-    paddingBottom: 32,
+    paddingHorizontal: s(16),
+    paddingTop: s(14),
+    paddingBottom: s(24),
+    gap: s(12),
   },
-  bulkCard: {
-    backgroundColor: LaboraColors.surface,
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    gap: 11,
-  },
-  bulkHeader: {
+
+  /* Pilih jenis import */
+  typeRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
+    gap: s(10),
+  },
+  typeCard: {
+    flex: 1,
+    alignItems: 'center',
+    gap: s(6),
+    paddingVertical: s(14),
+    paddingHorizontal: s(6),
+    borderRadius: s(16),
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: COLOR_CARD_BORDER,
+  },
+  typeCardActive: {
+    backgroundColor: '#FDF2F4',
+    borderColor: COLOR_MAROON,
+    borderWidth: 1.5,
+  },
+  typeLabel: {
+    fontSize: s(12),
+    fontWeight: '600',
+    color: COLOR_TEXT_DARK,
+    textAlign: 'center',
+  },
+  typeLabelActive: {
+    color: COLOR_MAROON,
+    fontWeight: '700',
+  },
+
+  /* Kartu langkah */
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(18),
+    borderWidth: 1,
+    borderColor: COLOR_CARD_BORDER,
+    padding: s(14),
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  stepRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(10),
   },
   stepBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 8,
-    backgroundColor: LaboraColors.primarySoft,
+    width: s(24),
+    height: s(24),
+    borderRadius: s(12),
+    backgroundColor: COLOR_MAROON,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   stepBadgeText: {
-    fontSize: 11,
+    fontSize: s(12),
     fontWeight: '800',
-    color: LaboraColors.primary,
+    color: '#FFFFFF',
   },
-  bulkTitle: {
-    fontSize: 15.5,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
+  stepTitle: {
+    fontSize: s(14),
+    fontWeight: '800',
+    color: COLOR_MAROON,
   },
-  bulkDesc: {
-    fontSize: 12.5,
-    color: LaboraColors.textSecondary,
-    marginTop: 2,
-    lineHeight: 17.5,
+  stepDesc: {
+    fontSize: s(11.5),
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(2),
   },
-  selectorLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
-  },
-  warnText: {
-    fontSize: 12,
-    color: LaboraColors.danger,
-  },
-  pillRow: {
-    gap: 8,
-  },
-  targetPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: LaboraColors.background,
+  downloadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(5),
+    paddingHorizontal: s(10),
+    paddingVertical: s(8),
+    borderRadius: s(12),
     borderWidth: 1,
-    borderColor: LaboraColors.inputBorder,
+    borderColor: '#F3D8DF',
+    backgroundColor: '#FFFFFF',
+    minWidth: s(120),
+    justifyContent: 'center',
   },
-  targetPillActive: {
-    backgroundColor: LaboraColors.primary,
-    borderColor: LaboraColors.primary,
+  downloadBtnText: {
+    fontSize: s(12),
+    fontWeight: '700',
+    color: COLOR_MAROON,
   },
-  targetPillText: {
-    fontSize: 12.5,
+  csvLink: {
+    marginTop: s(10),
+    alignSelf: 'flex-start',
+  },
+  csvLinkText: {
+    fontSize: s(11.5),
     fontWeight: '600',
-    color: LaboraColors.textPrimary,
+    color: COLOR_MAROON,
+    textDecorationLine: 'underline',
   },
-  targetPillTextActive: {
-    color: '#FFFFFF',
+
+  /* Pilih file */
+  targetField: {
+    marginTop: s(12),
+  },
+  dropzone: {
+    marginTop: s(12),
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: s(10),
+    paddingVertical: s(18),
+    borderRadius: s(14),
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FAFAFB',
+  },
+  dropzoneText: {
+    fontSize: s(13),
+    fontWeight: '500',
+    color: COLOR_TEXT_DARK,
+  },
+  fileChip: {
+    marginTop: s(10),
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(10),
+    padding: s(10),
+    borderRadius: s(12),
+    borderWidth: 1,
+    borderColor: COLOR_BORDER,
+  },
+  fileIcon: {
+    width: s(36),
+    height: s(36),
+    borderRadius: s(10),
+    backgroundColor: '#EAF8EC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fileName: {
+    fontSize: s(13),
+    fontWeight: '600',
+    color: COLOR_TEXT_DARK,
+  },
+  fileMeta: {
+    fontSize: s(11.5),
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(1),
+  },
+
+  /* Review */
+  reviewHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(10),
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    gap: s(8),
+    marginTop: s(10),
+  },
+  countBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(4),
+    paddingHorizontal: s(10),
+    paddingVertical: s(4),
+    borderRadius: s(12),
+    borderWidth: 1,
+  },
+  countBadgeValid: {
+    backgroundColor: '#F0FDF4',
+    borderColor: '#BBF7D0',
+  },
+  countBadgeInvalid: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  countBadgeText: {
+    fontSize: s(11.5),
     fontWeight: '700',
   },
-  columnsHint: {
-    fontSize: 11.5,
-    color: LaboraColors.textMuted,
+  table: {
+    marginTop: s(12),
+    borderRadius: s(12),
+    borderWidth: 1,
+    borderColor: COLOR_BORDER,
+    overflow: 'hidden',
   },
-  templateRow: {
+  tableRow: {
     flexDirection: 'row',
-    gap: 8,
+    alignItems: 'center',
+    paddingVertical: s(9),
+    paddingHorizontal: s(8),
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
   },
-  templateBtn: {
+  tableHeaderRow: {
+    backgroundColor: '#F8FAFC',
+    borderTopWidth: 0,
+  },
+  tableRowValid: {
+    backgroundColor: '#FFFFFF',
+  },
+  tableRowInvalid: {
+    backgroundColor: '#FEF2F2',
+  },
+  tableRowDenied: {
+    backgroundColor: '#F8FAFC',
+  },
+  tableRowSelected: {
+    borderLeftWidth: 3,
+    borderLeftColor: COLOR_MAROON,
+  },
+  th: {
+    fontSize: s(10.5),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+  },
+  td: {
+    fontSize: s(11),
+    color: COLOR_TEXT_DARK,
+  },
+  tdBold: {
+    fontWeight: '600',
+  },
+  tdInvalid: {
+    color: COLOR_RED,
+  },
+  tdDenied: {
+    color: '#94A3B8',
+    textDecorationLine: 'line-through',
+  },
+  colNo: {
+    width: s(24),
+  },
+  colName: {
+    flex: 1.5,
+    paddingRight: s(4),
+  },
+  colMid: {
+    flex: 1.2,
+    paddingRight: s(4),
+  },
+  colSmall: {
+    flex: 0.9,
+    paddingRight: s(4),
+  },
+  colStatus: {
+    width: s(78),
+  },
+  statusCell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(3),
+  },
+  statusText: {
+    fontSize: s(10.5),
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  selectHint: {
+    fontSize: s(11),
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(8),
+    lineHeight: s(15),
+  },
+  errorHint: {
+    fontSize: s(11),
+    color: COLOR_RED,
+    marginTop: s(8),
+    lineHeight: s(15),
+  },
+  actionRow: {
+    flexDirection: 'row',
+    gap: s(8),
+    marginTop: s(12),
+  },
+  actionBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 9,
-    borderRadius: 10,
-    backgroundColor: LaboraColors.primarySoft,
+    gap: s(4),
+    paddingVertical: s(10),
+    borderRadius: s(12),
     borderWidth: 1,
-    borderColor: LaboraColors.primaryBorder,
   },
-  templateBtnText: {
-    fontSize: 12.5,
+  acceptBtn: {
+    backgroundColor: '#F0FDF4',
+    borderColor: '#BBF7D0',
+  },
+  rejectBtn: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  editBtn: {
+    backgroundColor: '#FFFFFF',
+    borderColor: COLOR_BORDER,
+  },
+  actionText: {
+    fontSize: s(12),
     fontWeight: '700',
-    color: LaboraColors.primary,
+    color: COLOR_TEXT_DARK,
   },
-  uploadRow: {
-    flexDirection: 'row',
-    gap: 8,
+
+  /* Konfirmasi */
+  footer: {
+    paddingHorizontal: s(16),
+    paddingTop: s(6),
+    paddingBottom: s(12),
+    backgroundColor: COLOR_BG,
   },
-  uploadBtn: {
-    flex: 1,
+  confirmBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 11,
-    borderRadius: 12,
-    backgroundColor: LaboraColors.primary,
+    gap: s(8),
+    backgroundColor: COLOR_MAROON,
+    borderRadius: s(16),
+    paddingVertical: s(14),
+    minHeight: s(50),
+    shadowColor: COLOR_MAROON,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    elevation: 5,
   },
-  uploadBtnText: {
-    fontSize: 13,
+  confirmBtnDisabled: {
+    opacity: 0.5,
+  },
+  confirmBtnText: {
+    fontSize: s(14.5),
     fontWeight: '700',
     color: '#FFFFFF',
-  },
-  sampleBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: LaboraColors.inputBorder,
-    backgroundColor: LaboraColors.background,
-    justifyContent: 'center',
-  },
-  sampleBtnText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: LaboraColors.textSecondary,
   },
 });
