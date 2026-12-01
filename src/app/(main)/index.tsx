@@ -1,7 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import {
   Dimensions,
-  Image,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -18,6 +17,7 @@ import { useSessionContext, SessionWithDetails } from '@/context/session-context
 import { useAuth } from '@/context/auth-context';
 import { SessionDetailModal } from '@/components/asisten/session-detail-modal';
 import { confirmSessionStatusChange } from '@/components/asisten/session-card';
+import { BatikBackground } from '@/components/common/batik-background';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -193,11 +193,7 @@ export default function AsistenHomeScreen() {
             { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(10) },
           ]}
         >
-          <Image
-            source={require('@/assets/images/bg_batik.png')}
-            style={StyleSheet.absoluteFill}
-            resizeMode="cover"
-          />
+          <BatikBackground />
 
           <View style={styles.headerContentRow}>
             <View style={styles.headerTextGroup}>
