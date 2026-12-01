@@ -1,21 +1,40 @@
-import { Feather } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
+import { StatusBar } from 'expo-status-bar';
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Dimensions,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  type TextInputProps,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { LaboraColors } from '@/constants/theme';
+import { AslabHeader } from '@/components/aslab/aslab-header';
 import type { User } from '@/types';
 import { validateBulkLabRow, validateBulkMemberRow } from '../bulk-import-utils';
 import type { BulkImportType, BulkLabRow, BulkMemberRow } from '../types';
+
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+const s = (val: number) => Math.round(val * SCALE);
+
+// Token warna mengikuti halaman aslab lain (gaya asprak)
+const COLOR_BG = '#FBF9F9';
+const COLOR_MAROON = '#64102A';
+const COLOR_TEXT_DARK = '#1E293B';
+const COLOR_TEXT_MUTED = '#64748B';
+const COLOR_BORDER = '#E2E8F0';
+const COLOR_CARD_BORDER = '#F1E9E9';
+const COLOR_GREEN = '#16A34A';
+const COLOR_RED = '#DC2626';
 
 interface BulkImportReviewModalProps {
   visible: boolean;
@@ -29,6 +48,108 @@ interface BulkImportReviewModalProps {
   onUpdateMemberRows: (rows: BulkMemberRow[]) => void;
   onClose: () => void;
   onCommit: () => Promise<void>;
+}
+
+type Decision = 'accepted' | 'denied';
+
+/** Input berlabel kecil untuk mengedit sel baris import. */
+function FieldInput({
+  label,
+  flex = 1,
+  ...inputProps
+}: { label: string; flex?: number } & TextInputProps) {
+  return (
+    <View style={{ flex }}>
+      <Text style={styles.inputLabel}>{label}</Text>
+      <TextInput style={styles.input} placeholderTextColor="#94A3B8" {...inputProps} />
+    </View>
+  );
+}
+
+/** Kerangka kartu satu baris: nomor, status, tombol Terima/Tolak, dan daftar error. */
+function RowCard({
+  rowNumber,
+  decision,
+  errors,
+  validLabel,
+  onDecision,
+  children,
+}: {
+  rowNumber: number;
+  decision: Decision;
+  errors: string[];
+  validLabel: string;
+  onDecision: (decision: Decision) => void;
+  children: React.ReactNode;
+}) {
+  const isAccepted = decision === 'accepted';
+  const hasError = errors.length > 0;
+
+  return (
+    <View
+      style={[
+        styles.rowCard,
+        isAccepted && hasError && styles.rowCardError,
+        !isAccepted && styles.rowCardDenied,
+      ]}
+    >
+      <View style={styles.rowHeader}>
+        <View style={styles.rowTitleGroup}>
+          <Text style={styles.rowNumber}>Baris #{rowNumber}</Text>
+          <View style={[styles.statusPill, hasError ? styles.pillInvalid : styles.pillValid]}>
+            <Ionicons
+              name={hasError ? 'alert-circle' : 'checkmark-circle'}
+              size={12}
+              color={hasError ? COLOR_RED : COLOR_GREEN}
+            />
+            <Text
+              style={[styles.statusPillText, { color: hasError ? COLOR_RED : COLOR_GREEN }]}
+              numberOfLines={1}
+            >
+              {hasError ? 'Tidak Valid' : validLabel}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.segment}>
+          <TouchableOpacity
+            style={[styles.segmentBtn, isAccepted && styles.segmentAcceptActive]}
+            onPress={() => onDecision('accepted')}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="checkmark" size={14} color={isAccepted ? '#FFFFFF' : COLOR_GREEN} />
+            <Text style={[styles.segmentText, { color: isAccepted ? '#FFFFFF' : COLOR_GREEN }]}>
+              Terima
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.segmentBtn, !isAccepted && styles.segmentDenyActive]}
+            onPress={() => onDecision('denied')}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="close" size={14} color={!isAccepted ? '#FFFFFF' : COLOR_RED} />
+            <Text style={[styles.segmentText, { color: !isAccepted ? '#FFFFFF' : COLOR_RED }]}>
+              Tolak
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {hasError ? (
+        <View style={styles.rowErrors}>
+          {errors.map((err, i) => (
+            <View key={i} style={styles.rowErrorLine}>
+              <Ionicons name="information-circle-outline" size={14} color={COLOR_RED} />
+              <Text style={styles.rowErrorText}>{err}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      <View style={styles.rowDivider} />
+      {children}
+    </View>
+  );
 }
 
 export function BulkImportReviewModal({
@@ -73,10 +194,8 @@ export function BulkImportReviewModal({
     );
   };
 
-  const handleLabDecision = (rowId: string, decision: 'accepted' | 'denied') => {
-    onUpdateLabRows(
-      labRows.map((row) => (row.rowId === rowId ? { ...row, decision } : row))
-    );
+  const handleLabDecision = (rowId: string, decision: Decision) => {
+    onUpdateLabRows(labRows.map((row) => (row.rowId === rowId ? { ...row, decision } : row)));
   };
 
   const handleMemberFieldChange = (
@@ -93,7 +212,7 @@ export function BulkImportReviewModal({
     );
   };
 
-  const handleMemberDecision = (rowId: string, decision: 'accepted' | 'denied') => {
+  const handleMemberDecision = (rowId: string, decision: Decision) => {
     onUpdateMemberRows(
       memberRows.map((row) => (row.rowId === rowId ? { ...row, decision } : row))
     );
@@ -136,6 +255,7 @@ export function BulkImportReviewModal({
   };
 
   const handleAcceptAllValid = () => {
+    setCommitError(null);
     if (isLabMode) {
       onUpdateLabRows(
         labRows.map((r) => ({ ...r, decision: r.errors.length === 0 ? 'accepted' : 'denied' }))
@@ -153,12 +273,12 @@ export function BulkImportReviewModal({
   const handleCommit = async () => {
     if (summary.acceptedInvalid > 0) {
       setCommitError(
-        `Masih ada ${summary.acceptedInvalid} baris berstatus Accept yang belum valid. Perbaiki datanya atau ubah ke Deny.`
+        `Masih ada ${summary.acceptedInvalid} baris berstatus Terima yang belum valid. Perbaiki datanya atau ubah ke Tolak.`
       );
       return;
     }
     if (summary.acceptedValid === 0) {
-      setCommitError('Minimal 1 baris harus berstatus Accept dan valid untuk disimpan.');
+      setCommitError('Minimal 1 baris harus berstatus Terima dan valid untuk disimpan.');
       return;
     }
 
@@ -168,688 +288,577 @@ export function BulkImportReviewModal({
       await onCommit();
       onClose();
     } catch (err) {
-      setCommitError(err instanceof Error ? err.message : 'Gagal menyimpan data bulk ke Firestore.');
+      setCommitError(err instanceof Error ? err.message : 'Gagal menyimpan data import.');
     } finally {
       setCommitting(false);
     }
   };
 
+  const commitBlocked = committing || summary.acceptedValid === 0 || summary.acceptedInvalid > 0;
+
+  const stats = [
+    { label: 'Total', value: summary.total, color: COLOR_TEXT_DARK },
+    { label: 'Siap Simpan', value: summary.acceptedValid, color: COLOR_GREEN },
+    { label: 'Perlu Perbaikan', value: summary.acceptedInvalid, color: COLOR_RED },
+    { label: 'Ditolak', value: summary.denied, color: COLOR_TEXT_MUTED },
+  ];
+
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View
-        style={[
-          styles.root,
-          { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 12) },
-        ]}
-      >
-        {/* Top Bar */}
-        <View style={styles.header}>
-          <TouchableOpacity onPress={onClose} style={styles.backBtn}>
-            <Feather name="arrow-left" size={20} color={LaboraColors.primary} />
-          </TouchableOpacity>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.headerEyebrow}>REVIEW BULK IMPORT</Text>
-            <Text style={styles.headerTitle} numberOfLines={1}>
-              {fileName}
-            </Text>
-            <Text style={styles.headerSub} numberOfLines={1}>
-              Target: {targetLabel}
-            </Text>
-          </View>
-        </View>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      onRequestClose={onClose}
+      statusBarTranslucent
+    >
+      <StatusBar style="light" />
+      <View style={styles.screen}>
+        <AslabHeader
+          variant="page"
+          title="Review Import"
+          onBack={onClose}
+          rightIcon="add"
+          onRightPress={handleAddEmptyRow}
+        />
 
-        {/* Summary & Quick Actions */}
-        <View style={styles.summaryBar}>
-          <View style={styles.statChip}>
-            <Text style={styles.statValue}>{summary.total}</Text>
-            <Text style={styles.statLabel}>Total</Text>
-          </View>
-          <View style={[styles.statChip, { backgroundColor: LaboraColors.successSoft }]}>
-            <Text style={[styles.statValue, { color: LaboraColors.successDark }]}>
-              {summary.acceptedValid}
-            </Text>
-            <Text style={[styles.statLabel, { color: LaboraColors.successDark }]}>Siap Simpan</Text>
-          </View>
-          <View style={[styles.statChip, { backgroundColor: LaboraColors.dangerSoft }]}>
-            <Text style={[styles.statValue, { color: LaboraColors.danger }]}>
-              {summary.acceptedInvalid}
-            </Text>
-            <Text style={[styles.statLabel, { color: LaboraColors.danger }]}>Perlu Fix</Text>
-          </View>
-          <View style={[styles.statChip, { backgroundColor: LaboraColors.surfaceMuted }]}>
-            <Text style={[styles.statValue, { color: LaboraColors.textSecondary }]}>
-              {summary.denied}
-            </Text>
-            <Text style={styles.statLabel}>Denied</Text>
-          </View>
-        </View>
-
-        <View style={styles.quickActionRow}>
-          <TouchableOpacity style={styles.quickBtn} onPress={handleAcceptAllValid}>
-            <Feather name="check-square" size={14} color={LaboraColors.primary} />
-            <Text style={styles.quickBtnText}>Accept Valid & Deny Error</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.quickBtn} onPress={handleAddEmptyRow}>
-            <Feather name="plus" size={14} color={LaboraColors.primary} />
-            <Text style={styles.quickBtnText}>Tambah Baris</Text>
-          </TouchableOpacity>
-        </View>
-
-        {commitError ? (
-          <View style={styles.errorBanner}>
-            <Feather name="alert-triangle" size={15} color={LaboraColors.danger} />
-            <Text style={styles.errorBannerText}>{commitError}</Text>
-          </View>
-        ) : null}
-
-        {/* Interactive Scrollable Review List */}
-        <ScrollView
-          style={styles.scroll}
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-          {isLabMode
-            ? labRows.map((row) => {
-                const isAccepted = row.decision === 'accepted';
-                const hasError = row.errors.length > 0;
-                return (
-                  <View
-                    key={row.rowId}
-                    style={[
-                      styles.rowCard,
-                      !isAccepted && styles.rowCardDenied,
-                      isAccepted && hasError && styles.rowCardError,
-                    ]}
-                  >
-                    <View style={styles.rowHeader}>
-                      <View style={styles.rowBadgeGroup}>
-                        <Text style={styles.rowNumber}>Baris #{row.rowNumber}</Text>
-                        <View
-                          style={[
-                            styles.statusPill,
-                            hasError
-                              ? { backgroundColor: LaboraColors.dangerSoft }
-                              : { backgroundColor: LaboraColors.successSoft },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.statusPillText,
-                              { color: hasError ? LaboraColors.danger : LaboraColors.successDark },
-                            ]}
-                          >
-                            {hasError ? `${row.errors.length} Perlu Diisi/Fix` : 'Valid'}
-                          </Text>
-                        </View>
-                      </View>
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {/* Info file & target */}
+            <View style={styles.card}>
+              <View style={styles.fileRow}>
+                <View style={styles.fileIcon}>
+                  <Ionicons name="document-text" size={20} color={COLOR_GREEN} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.fileName} numberOfLines={1}>
+                    {fileName || 'Data import'}
+                  </Text>
+                  <Text style={styles.fileMeta} numberOfLines={1}>
+                    Target: {targetLabel}
+                  </Text>
+                </View>
+              </View>
 
-                      <View style={styles.decisionRow}>
-                        <TouchableOpacity
-                          style={[
-                            styles.decisionBtn,
-                            isAccepted && styles.acceptBtnActive,
-                          ]}
-                          onPress={() => handleLabDecision(row.rowId, 'accepted')}
-                        >
-                          <Feather
-                            name="check"
-                            size={13}
-                            color={isAccepted ? '#FFFFFF' : LaboraColors.successDark}
-                          />
-                          <Text
-                            style={[
-                              styles.decisionText,
-                              { color: isAccepted ? '#FFFFFF' : LaboraColors.successDark },
-                            ]}
-                          >
-                            Accept
-                          </Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={[
-                            styles.decisionBtn,
-                            !isAccepted && styles.denyBtnActive,
-                          ]}
-                          onPress={() => handleLabDecision(row.rowId, 'denied')}
-                        >
-                          <Feather
-                            name="x"
-                            size={13}
-                            color={!isAccepted ? '#FFFFFF' : LaboraColors.danger}
-                          />
-                          <Text
-                            style={[
-                              styles.decisionText,
-                              { color: !isAccepted ? '#FFFFFF' : LaboraColors.danger },
-                            ]}
-                          >
-                            Deny
-                          </Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-
-                    {hasError ? (
-                      <View style={styles.rowErrors}>
-                        {row.errors.map((err, i) => (
-                          <Text key={i} style={styles.rowErrorLine}>
-                            • {err}
-                          </Text>
-                        ))}
-                      </View>
-                    ) : null}
-
-                    <View style={styles.gridRow}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.miniLabel}>Nama Lab *</Text>
-                        <TextInput
-                          style={styles.miniInput}
-                          value={row.name}
-                          onChangeText={(v) => handleLabFieldChange(row.rowId, 'name', v)}
-                          placeholder="Lab Komputer 1"
-                          placeholderTextColor={LaboraColors.textMuted}
-                        />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.miniLabel}>Gedung *</Text>
-                        <TextInput
-                          style={styles.miniInput}
-                          value={row.building}
-                          onChangeText={(v) => handleLabFieldChange(row.rowId, 'building', v)}
-                          placeholder="Gedung Fasilkom"
-                          placeholderTextColor={LaboraColors.textMuted}
-                        />
-                      </View>
-                    </View>
-
-                    <View style={styles.gridRow}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.miniLabel}>Alamat / Ruang</Text>
-                        <TextInput
-                          style={styles.miniInput}
-                          value={row.address}
-                          onChangeText={(v) => handleLabFieldChange(row.rowId, 'address', v)}
-                          placeholder="Ruang 201"
-                          placeholderTextColor={LaboraColors.textMuted}
-                        />
-                      </View>
-                    </View>
-
-                    <View style={styles.gridRow}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.miniLabel}>Latitude *</Text>
-                        <TextInput
-                          style={styles.miniInput}
-                          keyboardType="numeric"
-                          value={row.latitude}
-                          onChangeText={(v) => handleLabFieldChange(row.rowId, 'latitude', v)}
-                        />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.miniLabel}>Longitude *</Text>
-                        <TextInput
-                          style={styles.miniInput}
-                          keyboardType="numeric"
-                          value={row.longitude}
-                          onChangeText={(v) => handleLabFieldChange(row.rowId, 'longitude', v)}
-                        />
-                      </View>
-                      <View style={{ flex: 0.8 }}>
-                        <Text style={styles.miniLabel}>Radius (m)</Text>
-                        <TextInput
-                          style={styles.miniInput}
-                          keyboardType="number-pad"
-                          value={row.radiusMeters}
-                          onChangeText={(v) => handleLabFieldChange(row.rowId, 'radiusMeters', v)}
-                        />
-                      </View>
-                    </View>
-
-                    <View style={styles.gridRow}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.miniLabel}>Toleransi (menit)</Text>
-                        <TextInput
-                          style={styles.miniInput}
-                          keyboardType="number-pad"
-                          value={row.gracePeriodMinutes}
-                          onChangeText={(v) =>
-                            handleLabFieldChange(row.rowId, 'gracePeriodMinutes', v)
-                          }
-                        />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.miniLabel}>Denda (Rp)</Text>
-                        <TextInput
-                          style={styles.miniInput}
-                          keyboardType="number-pad"
-                          value={row.lateFineAmount}
-                          onChangeText={(v) => handleLabFieldChange(row.rowId, 'lateFineAmount', v)}
-                        />
-                      </View>
-                    </View>
+              <View style={styles.statRow}>
+                {stats.map((stat, i) => (
+                  <View key={stat.label} style={[styles.statItem, i > 0 && styles.statItemDivider]}>
+                    <Text style={[styles.statValue, { color: stat.color }]}>{stat.value}</Text>
+                    <Text style={styles.statLabel} numberOfLines={1}>
+                      {stat.label}
+                    </Text>
                   </View>
-                );
-              })
-            : memberRows.map((row) => {
-                const isAccepted = row.decision === 'accepted';
-                const hasError = row.errors.length > 0;
-                return (
-                  <View
+                ))}
+              </View>
+            </View>
+
+            {/* Aksi cepat */}
+            <View style={styles.quickRow}>
+              <TouchableOpacity
+                style={[styles.quickBtn, styles.quickBtnPrimary]}
+                onPress={handleAcceptAllValid}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="checkmark-done" size={16} color={COLOR_MAROON} />
+                <Text style={[styles.quickBtnText, { color: COLOR_MAROON }]} numberOfLines={1}>
+                  Terima Valid & Tolak Error
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.quickBtn}
+                onPress={handleAddEmptyRow}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="add" size={16} color={COLOR_TEXT_DARK} />
+                <Text style={styles.quickBtnText}>Tambah Baris</Text>
+              </TouchableOpacity>
+            </View>
+
+            {commitError ? (
+              <View style={styles.errorBanner}>
+                <Ionicons name="warning-outline" size={16} color={COLOR_RED} />
+                <Text style={styles.errorBannerText}>{commitError}</Text>
+              </View>
+            ) : null}
+
+            {(isLabMode ? labRows.length : memberRows.length) === 0 ? (
+              <View style={[styles.card, styles.emptyCard]}>
+                <Ionicons name="file-tray-outline" size={28} color="#94A3B8" />
+                <Text style={styles.emptyText}>Belum ada baris. Ketuk + untuk menambah.</Text>
+              </View>
+            ) : null}
+
+            {/* Daftar baris yang bisa diedit */}
+            {isLabMode
+              ? labRows.map((row) => (
+                  <RowCard
                     key={row.rowId}
-                    style={[
-                      styles.rowCard,
-                      !isAccepted && styles.rowCardDenied,
-                      isAccepted && hasError && styles.rowCardError,
-                    ]}
+                    rowNumber={row.rowNumber}
+                    decision={row.decision}
+                    errors={row.errors}
+                    validLabel="Valid"
+                    onDecision={(d) => handleLabDecision(row.rowId, d)}
                   >
-                    <View style={styles.rowHeader}>
-                      <View style={styles.rowBadgeGroup}>
-                        <Text style={styles.rowNumber}>Baris #{row.rowNumber}</Text>
-                        <View
-                          style={[
-                            styles.statusPill,
-                            hasError
-                              ? { backgroundColor: LaboraColors.dangerSoft }
-                              : { backgroundColor: LaboraColors.successSoft },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.statusPillText,
-                              { color: hasError ? LaboraColors.danger : LaboraColors.successDark },
-                            ]}
-                          >
-                            {hasError ? 'Tidak Cocok' : `Cocok: ${row.matchedUserName}`}
-                          </Text>
-                        </View>
-                      </View>
-
-                      <View style={styles.decisionRow}>
-                        <TouchableOpacity
-                          style={[styles.decisionBtn, isAccepted && styles.acceptBtnActive]}
-                          onPress={() => handleMemberDecision(row.rowId, 'accepted')}
-                        >
-                          <Feather
-                            name="check"
-                            size={13}
-                            color={isAccepted ? '#FFFFFF' : LaboraColors.successDark}
-                          />
-                          <Text
-                            style={[
-                              styles.decisionText,
-                              { color: isAccepted ? '#FFFFFF' : LaboraColors.successDark },
-                            ]}
-                          >
-                            Accept
-                          </Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={[styles.decisionBtn, !isAccepted && styles.denyBtnActive]}
-                          onPress={() => handleMemberDecision(row.rowId, 'denied')}
-                        >
-                          <Feather
-                            name="x"
-                            size={13}
-                            color={!isAccepted ? '#FFFFFF' : LaboraColors.danger}
-                          />
-                          <Text
-                            style={[
-                              styles.decisionText,
-                              { color: !isAccepted ? '#FFFFFF' : LaboraColors.danger },
-                            ]}
-                          >
-                            Deny
-                          </Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-
-                    {hasError ? (
-                      <View style={styles.rowErrors}>
-                        {row.errors.map((err, i) => (
-                          <Text key={i} style={styles.rowErrorLine}>
-                            • {err}
-                          </Text>
-                        ))}
-                      </View>
-                    ) : null}
-
                     <View style={styles.gridRow}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.miniLabel}>Email Akun</Text>
-                        <TextInput
-                          style={styles.miniInput}
-                          value={row.email}
-                          onChangeText={(v) => handleMemberFieldChange(row.rowId, 'email', v)}
-                          placeholder="user@test.com"
-                          placeholderTextColor={LaboraColors.textMuted}
-                          autoCapitalize="none"
-                        />
-                      </View>
+                      <FieldInput
+                        label="Nama Lab *"
+                        value={row.name}
+                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'name', v)}
+                        placeholder="Lab Komputer 1"
+                      />
+                      <FieldInput
+                        label="Gedung *"
+                        value={row.building}
+                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'building', v)}
+                        placeholder="Gedung Fasilkom"
+                      />
+                    </View>
+                    <View style={styles.gridRow}>
+                      <FieldInput
+                        label="Alamat / Ruang"
+                        value={row.address}
+                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'address', v)}
+                        placeholder="Ruang 201"
+                      />
+                    </View>
+                    <View style={styles.gridRow}>
+                      <FieldInput
+                        label="Latitude *"
+                        keyboardType="numeric"
+                        value={row.latitude}
+                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'latitude', v)}
+                      />
+                      <FieldInput
+                        label="Longitude *"
+                        keyboardType="numeric"
+                        value={row.longitude}
+                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'longitude', v)}
+                      />
+                    </View>
+                    <View style={styles.gridRow}>
+                      <FieldInput
+                        label="Radius (m)"
+                        keyboardType="number-pad"
+                        value={row.radiusMeters}
+                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'radiusMeters', v)}
+                      />
+                      <FieldInput
+                        label="Toleransi (mnt)"
+                        keyboardType="number-pad"
+                        value={row.gracePeriodMinutes}
+                        onChangeText={(v) =>
+                          handleLabFieldChange(row.rowId, 'gracePeriodMinutes', v)
+                        }
+                      />
+                      <FieldInput
+                        label="Denda (Rp)"
+                        keyboardType="number-pad"
+                        value={row.lateFineAmount}
+                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'lateFineAmount', v)}
+                      />
+                    </View>
+                  </RowCard>
+                ))
+              : memberRows.map((row) => (
+                  <RowCard
+                    key={row.rowId}
+                    rowNumber={row.rowNumber}
+                    decision={row.decision}
+                    errors={row.errors}
+                    validLabel={row.matchedUserName ? `Cocok: ${row.matchedUserName}` : 'Valid'}
+                    onDecision={(d) => handleMemberDecision(row.rowId, d)}
+                  >
+                    <View style={styles.gridRow}>
+                      <FieldInput
+                        label="Email Akun"
+                        value={row.email}
+                        onChangeText={(v) => handleMemberFieldChange(row.rowId, 'email', v)}
+                        placeholder="user@test.com"
+                        autoCapitalize="none"
+                        keyboardType="email-address"
+                      />
                       {expectedRole === 'praktikan' ? (
-                        <View style={{ flex: 0.85 }}>
-                          <Text style={styles.miniLabel}>NIM</Text>
-                          <TextInput
-                            style={styles.miniInput}
-                            value={row.nim}
-                            onChangeText={(v) => handleMemberFieldChange(row.rowId, 'nim', v)}
-                            placeholder="2110511001"
-                            placeholderTextColor={LaboraColors.textMuted}
-                          />
-                        </View>
+                        <FieldInput
+                          label="NIM"
+                          flex={0.85}
+                          value={row.nim}
+                          onChangeText={(v) => handleMemberFieldChange(row.rowId, 'nim', v)}
+                          placeholder="2110511001"
+                          keyboardType="number-pad"
+                        />
                       ) : null}
                     </View>
-
                     <View style={styles.gridRow}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.miniLabel}>User ID (Opsional)</Text>
-                        <TextInput
-                          style={styles.miniInput}
-                          value={row.userId}
-                          onChangeText={(v) => handleMemberFieldChange(row.rowId, 'userId', v)}
-                          placeholder="user-mhs-1"
-                          placeholderTextColor={LaboraColors.textMuted}
-                          autoCapitalize="none"
-                        />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.miniLabel}>Nama Referensi</Text>
-                        <TextInput
-                          style={styles.miniInput}
-                          value={row.name}
-                          onChangeText={(v) => handleMemberFieldChange(row.rowId, 'name', v)}
-                          placeholder="Nama lengkap"
-                          placeholderTextColor={LaboraColors.textMuted}
-                        />
-                      </View>
+                      <FieldInput
+                        label="User ID (Opsional)"
+                        value={row.userId}
+                        onChangeText={(v) => handleMemberFieldChange(row.rowId, 'userId', v)}
+                        placeholder="user-mhs-1"
+                        autoCapitalize="none"
+                      />
+                      <FieldInput
+                        label="Nama Referensi"
+                        value={row.name}
+                        onChangeText={(v) => handleMemberFieldChange(row.rowId, 'name', v)}
+                        placeholder="Nama lengkap"
+                      />
                     </View>
-                  </View>
-                );
-              })}
-        </ScrollView>
+                  </RowCard>
+                ))}
+          </ScrollView>
 
-        {/* Sticky Commit Footer */}
-        <View style={styles.footer}>
-          <TouchableOpacity style={styles.cancelBtn} onPress={onClose} disabled={committing}>
-            <Text style={styles.cancelText}>Tutup</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[
-              styles.commitBtn,
-              (committing || summary.acceptedValid === 0 || summary.acceptedInvalid > 0) && {
-                opacity: 0.6,
-              },
-            ]}
-            onPress={() => void handleCommit()}
-            disabled={committing}
-          >
-            {committing ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <>
-                <Feather name="upload-cloud" size={16} color="#FFFFFF" />
-                <Text style={styles.commitText}>
-                  Simpan {summary.acceptedValid} Baris ke Firestore
-                </Text>
-              </>
-            )}
-          </TouchableOpacity>
-        </View>
+          {/* Footer simpan */}
+          <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, s(12)) }]}>
+            <TouchableOpacity
+              style={styles.closeBtn}
+              onPress={onClose}
+              disabled={committing}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.closeBtnText}>Tutup</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.confirmBtn, commitBlocked && styles.confirmBtnDisabled]}
+              onPress={() => void handleCommit()}
+              disabled={committing}
+              activeOpacity={0.85}
+            >
+              {committing ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <>
+                  <Ionicons name="checkmark" size={20} color="#FFFFFF" />
+                  <Text style={styles.confirmBtnText} numberOfLines={1}>
+                    Simpan {summary.acceptedValid} Data Valid
+                  </Text>
+                </>
+              )}
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
       </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
+  screen: {
     flex: 1,
-    backgroundColor: LaboraColors.background,
+    backgroundColor: COLOR_BG,
   },
-  header: {
+  scrollContent: {
+    paddingHorizontal: s(16),
+    paddingTop: s(14),
+    paddingBottom: s(24),
+    gap: s(12),
+  },
+
+  /* Kartu umum */
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(18),
+    borderWidth: 1,
+    borderColor: COLOR_CARD_BORDER,
+    padding: s(14),
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+
+  /* Info file */
+  fileRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: LaboraColors.cardBorder,
+    gap: s(10),
   },
-  backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: LaboraColors.surface,
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
+  fileIcon: {
+    width: s(40),
+    height: s(40),
+    borderRadius: s(12),
+    backgroundColor: '#EAF8EC',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerEyebrow: {
-    fontSize: 10.5,
+  fileName: {
+    fontSize: s(14),
     fontWeight: '700',
-    letterSpacing: 0.8,
-    color: LaboraColors.primaryLight,
+    color: COLOR_TEXT_DARK,
   },
-  headerTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
+  fileMeta: {
+    fontSize: s(11.5),
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(2),
   },
-  headerSub: {
-    fontSize: 12,
-    color: LaboraColors.textSecondary,
-  },
-  summaryBar: {
+  statRow: {
     flexDirection: 'row',
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingTop: 12,
+    marginTop: s(14),
+    paddingTop: s(12),
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
   },
-  statChip: {
+  statItem: {
     flex: 1,
-    backgroundColor: LaboraColors.surface,
-    borderRadius: 12,
-    paddingVertical: 8,
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
+    paddingHorizontal: s(2),
+  },
+  statItemDivider: {
+    borderLeftWidth: 1,
+    borderLeftColor: '#F1F5F9',
   },
   statValue: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
+    fontSize: s(18),
+    fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
   statLabel: {
-    fontSize: 10.5,
+    fontSize: s(10.5),
     fontWeight: '600',
-    color: LaboraColors.textSecondary,
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(2),
   },
-  quickActionRow: {
+
+  /* Aksi cepat */
+  quickRow: {
     flexDirection: 'row',
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 8,
+    gap: s(8),
   },
   quickBtn: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 9,
-    borderRadius: 10,
-    backgroundColor: LaboraColors.primarySoft,
+    gap: s(5),
+    paddingVertical: s(10),
+    paddingHorizontal: s(12),
+    borderRadius: s(12),
     borderWidth: 1,
-    borderColor: LaboraColors.primaryBorder,
+    borderColor: COLOR_BORDER,
+    backgroundColor: '#FFFFFF',
+  },
+  quickBtnPrimary: {
+    flex: 1,
+    backgroundColor: '#FDF2F4',
+    borderColor: '#F3D8DF',
   },
   quickBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: LaboraColors.primary,
+    fontSize: s(12),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+    flexShrink: 1,
   },
   errorBanner: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginHorizontal: 16,
-    marginBottom: 8,
-    padding: 10,
-    borderRadius: 10,
-    backgroundColor: LaboraColors.dangerSoft,
+    alignItems: 'flex-start',
+    gap: s(8),
+    padding: s(12),
+    borderRadius: s(14),
+    backgroundColor: '#FEF2F2',
     borderWidth: 1,
-    borderColor: LaboraColors.dangerBorder,
+    borderColor: '#FECACA',
   },
   errorBannerText: {
     flex: 1,
-    fontSize: 12,
-    color: LaboraColors.danger,
+    fontSize: s(12),
+    lineHeight: s(17),
     fontWeight: '600',
+    color: COLOR_RED,
   },
-  scroll: {
-    flex: 1,
+  emptyCard: {
+    alignItems: 'center',
+    gap: s(8),
+    paddingVertical: s(24),
   },
-  scrollContent: {
-    padding: 16,
-    gap: 12,
-    paddingBottom: 28,
+  emptyText: {
+    fontSize: s(12.5),
+    color: COLOR_TEXT_MUTED,
   },
+
+  /* Kartu baris */
   rowCard: {
-    backgroundColor: LaboraColors.surface,
-    borderRadius: 16,
-    padding: 14,
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(18),
     borderWidth: 1,
-    borderColor: LaboraColors.cardBorder,
-    gap: 10,
-  },
-  rowCardDenied: {
-    opacity: 0.55,
-    backgroundColor: LaboraColors.surfaceMuted,
+    borderColor: COLOR_CARD_BORDER,
+    padding: s(14),
+    gap: s(10),
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
   },
   rowCardError: {
-    borderColor: LaboraColors.dangerBorder,
+    borderColor: '#FECACA',
+    borderLeftWidth: 4,
+    borderLeftColor: COLOR_RED,
+  },
+  rowCardDenied: {
+    opacity: 0.6,
+    backgroundColor: '#F8FAFC',
   },
   rowHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 8,
+    gap: s(8),
   },
-  rowBadgeGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexShrink: 1,
+  rowTitleGroup: {
+    flex: 1,
+    gap: s(4),
   },
   rowNumber: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: LaboraColors.textPrimary,
+    fontSize: s(14),
+    fontWeight: '800',
+    color: COLOR_MAROON,
   },
   statusPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  statusPillText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  decisionRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  decisionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
+    alignSelf: 'flex-start',
+    gap: s(3),
+    paddingHorizontal: s(8),
+    paddingVertical: s(3),
+    borderRadius: s(10),
     borderWidth: 1,
-    borderColor: LaboraColors.inputBorder,
-    backgroundColor: LaboraColors.surface,
+    maxWidth: '100%',
   },
-  acceptBtnActive: {
-    backgroundColor: LaboraColors.successDark,
-    borderColor: LaboraColors.successDark,
+  pillValid: {
+    backgroundColor: '#F0FDF4',
+    borderColor: '#BBF7D0',
   },
-  denyBtnActive: {
-    backgroundColor: LaboraColors.danger,
-    borderColor: LaboraColors.danger,
+  pillInvalid: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
   },
-  decisionText: {
-    fontSize: 11.5,
+  statusPillText: {
+    fontSize: s(10.5),
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  segment: {
+    flexDirection: 'row',
+    padding: s(3),
+    borderRadius: s(12),
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: COLOR_BORDER,
+  },
+  segmentBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(3),
+    paddingHorizontal: s(10),
+    paddingVertical: s(6),
+    borderRadius: s(9),
+  },
+  segmentAcceptActive: {
+    backgroundColor: COLOR_GREEN,
+  },
+  segmentDenyActive: {
+    backgroundColor: COLOR_RED,
+  },
+  segmentText: {
+    fontSize: s(11.5),
     fontWeight: '700',
   },
   rowErrors: {
-    backgroundColor: LaboraColors.dangerSoft,
-    padding: 9,
-    borderRadius: 10,
-    gap: 2,
+    backgroundColor: '#FEF2F2',
+    padding: s(10),
+    borderRadius: s(12),
+    gap: s(4),
   },
   rowErrorLine: {
-    fontSize: 11.5,
-    color: LaboraColors.danger,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: s(5),
+  },
+  rowErrorText: {
+    flex: 1,
+    fontSize: s(11.5),
+    lineHeight: s(16),
+    color: COLOR_RED,
     fontWeight: '500',
+  },
+  rowDivider: {
+    height: 1,
+    backgroundColor: '#F1F5F9',
   },
   gridRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: s(8),
   },
-  miniLabel: {
-    fontSize: 11,
+  inputLabel: {
+    fontSize: s(11),
     fontWeight: '600',
-    color: LaboraColors.textSecondary,
-    marginBottom: 4,
+    color: COLOR_TEXT_MUTED,
+    marginBottom: s(4),
   },
-  miniInput: {
+  input: {
     borderWidth: 1,
-    borderColor: LaboraColors.inputBorder,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    fontSize: 13,
-    color: LaboraColors.textPrimary,
-    backgroundColor: LaboraColors.background,
+    borderColor: COLOR_BORDER,
+    borderRadius: s(12),
+    paddingHorizontal: s(10),
+    paddingVertical: s(8),
+    fontSize: s(12.5),
+    color: COLOR_TEXT_DARK,
+    backgroundColor: '#FFFFFF',
   },
+
+  /* Footer */
   footer: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 16,
-    paddingTop: 12,
+    gap: s(10),
+    paddingHorizontal: s(16),
+    paddingTop: s(10),
+    backgroundColor: COLOR_BG,
     borderTopWidth: 1,
-    borderTopColor: LaboraColors.cardBorder,
-    backgroundColor: LaboraColors.surface,
+    borderTopColor: COLOR_CARD_BORDER,
   },
-  cancelBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 12,
+  closeBtn: {
+    paddingHorizontal: s(18),
+    minHeight: s(50),
+    justifyContent: 'center',
+    borderRadius: s(16),
     borderWidth: 1,
-    borderColor: LaboraColors.inputBorder,
+    borderColor: COLOR_BORDER,
+    backgroundColor: '#FFFFFF',
   },
-  cancelText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: LaboraColors.textSecondary,
+  closeBtnText: {
+    fontSize: s(13.5),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
   },
-  commitBtn: {
+  confirmBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-    borderRadius: 12,
-    backgroundColor: LaboraColors.primary,
+    gap: s(8),
+    backgroundColor: COLOR_MAROON,
+    borderRadius: s(16),
+    minHeight: s(50),
+    paddingHorizontal: s(12),
+    shadowColor: COLOR_MAROON,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    elevation: 5,
   },
-  commitText: {
-    fontSize: 13.5,
+  confirmBtnDisabled: {
+    opacity: 0.5,
+  },
+  confirmBtnText: {
+    fontSize: s(14),
     fontWeight: '700',
     color: '#FFFFFF',
+    flexShrink: 1,
   },
 });
