@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { Dimensions, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Dimensions, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BatikBackground } from '@/components/common/batik-background';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -42,11 +43,7 @@ export function AslabHeader(props: AslabHeaderProps) {
         { paddingTop: Math.max(insets.top, s(20)) + s(10) },
       ]}
     >
-      <Image
-        source={require('@/assets/images/bg_batik.png')}
-        style={StyleSheet.absoluteFill}
-        resizeMode="cover"
-      />
+      <BatikBackground />
 
       {props.variant === 'greeting' ? (
         <View style={styles.headerContentRow}>
