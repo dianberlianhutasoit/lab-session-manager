@@ -316,11 +316,11 @@ export default function AslabHomeScreen() {
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>Jadwal Laboratorium</Text>
           <TouchableOpacity
-            onPress={() => router.navigate('/(aslab)/jadwal' as Href)}
+            onPress={() => router.navigate('/(aslab)/laboratorium' as Href)}
             activeOpacity={0.7}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           >
-            <Text style={styles.seeAllText}>Lihat Jadwal &gt;</Text>
+            <Text style={styles.seeAllText}>Laboratorium &gt;</Text>
           </TouchableOpacity>
         </View>
 
