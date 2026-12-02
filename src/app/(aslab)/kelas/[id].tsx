@@ -1,12 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Dimensions, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AslabHeader } from '@/components/aslab/aslab-header';
 import { formatDateIndo, toLocalDateStr } from '@/components/aslab/aslab-date-picker-modal';
 import { useAslab } from '@/features/aslab/aslab-context';
+import { AslabMemberSheet } from '@/features/aslab/components/AslabMemberSheet';
 import { getLabPlace, toRoomOption } from '@/features/aslab/lab-place';
 import { useNow } from '@/features/aslab/use-now';
 import {
@@ -16,7 +18,7 @@ import {
 } from '@/features/aslab/components/AslabSessionFormModal';
 import type { SprintSessionDoc } from '@/types';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
 const s = (val: number) => Math.round(val * SCALE);
 
@@ -57,7 +59,12 @@ export default function AslabKelasDetailScreen() {
   const { courses, labs, labMembers, users, sessions, createSession } = useAslab();
 
   const now = useNow();
+  const insets = useSafeAreaInsets();
   const [addSessionOpen, setAddSessionOpen] = useState(false);
+  const [memberSheetOpen, setMemberSheetOpen] = useState(false);
+  const [memberSheetTop, setMemberSheetTop] = useState(0);
+  // Judul kelas (ikon + "Kelas Praktikum" + nama): panel Kelola Anggota berhenti tepat di bawahnya
+  const heroRef = useRef<React.ComponentRef<typeof View>>(null);
   const [showAllPraktikan, setShowAllPraktikan] = useState(false);
   const [showAllSessions, setShowAllSessions] = useState(false);
 
@@ -153,6 +160,24 @@ export default function AslabKelasDetailScreen() {
     room: toRoomOption(lab),
   };
 
+  /** Ukur posisi judul kelas di layar, lalu buka panel tepat di bawahnya. */
+  const openMemberSheet = () => {
+    // Batas minimum: tetap di bawah header bila judul sudah tergulir ke luar layar
+    const minTop = insets.top + s(64);
+    const maxTop = SCREEN_HEIGHT * 0.45;
+    const node = heroRef.current;
+    if (!node) {
+      setMemberSheetTop(minTop);
+      setMemberSheetOpen(true);
+      return;
+    }
+    node.measureInWindow((_x, y, _w, h) => {
+      const bottomOfTitle = y + h + s(10);
+      setMemberSheetTop(Math.min(Math.max(bottomOfTitle, minTop), maxTop));
+      setMemberSheetOpen(true);
+    });
+  };
+
   const handleAddSession = async (values: SessionFormValues) => {
     const asprakId = labMembers.find(
       (m) => m.labId === lab.id && m.role === 'asprak' && m.isActive !== false
@@ -190,7 +215,7 @@ export default function AslabKelasDetailScreen() {
       >
         {/* ================= IDENTITAS KELAS ================= */}
         <View style={styles.card}>
-          <View style={styles.heroRow}>
+          <View ref={heroRef} style={styles.heroRow} collapsable={false}>
             <View style={styles.heroIcon}>
               <Ionicons name="layers-outline" size={28} color={COLOR_MAROON} />
             </View>
@@ -218,9 +243,7 @@ export default function AslabKelasDetailScreen() {
         <View style={styles.actionRow}>
           <TouchableOpacity
             style={styles.actionBtn}
-            onPress={() =>
-              router.push(`/(aslab)/kelas-anggota/${encodeURIComponent(lab.id)}` as Href)
-            }
+            onPress={openMemberSheet}
             activeOpacity={0.85}
           >
             <Ionicons name="people-outline" size={18} color="#FFFFFF" />
@@ -316,6 +339,13 @@ export default function AslabKelasDetailScreen() {
           )}
         </View>
       </ScrollView>
+
+      <AslabMemberSheet
+        visible={memberSheetOpen}
+        lab={lab}
+        topOffset={memberSheetTop}
+        onClose={() => setMemberSheetOpen(false)}
+      />
 
       <AslabSessionFormModal
         visible={addSessionOpen}
