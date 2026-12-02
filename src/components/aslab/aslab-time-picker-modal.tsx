@@ -1,7 +1,16 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useState } from 'react';
-import { Dimensions, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import Svg, { Circle, Line } from 'react-native-svg';
+import React, { useRef, useState } from 'react';
+import {
+  Dimensions,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -12,43 +21,15 @@ const COLOR_MAROON_SOFT = '#FDE8EC';
 const COLOR_TEXT_DARK = '#1E293B';
 const COLOR_TEXT_MUTED = '#64748B';
 
-// Geometri muka jam
-const DIAL_SIZE = s(244);
-const CENTER = DIAL_SIZE / 2;
-const ITEM_SIZE = s(34);
-const OUTER_RADIUS = DIAL_SIZE / 2 - ITEM_SIZE / 2 - s(4);
-const INNER_RADIUS = OUTER_RADIUS - s(40);
-
-type Mode = 'hour' | 'minute';
-
-interface DialItem {
-  value: number;
-  label: string;
-  x: number;
-  y: number;
-  inner: boolean;
-}
-
-/** Posisi angka ke-index (0 = atas, searah jarum jam) pada lingkaran berjari-jari radius. */
-function positionAt(index: number, radius: number) {
-  const angle = (index / 12) * 2 * Math.PI - Math.PI / 2;
-  return { x: CENTER + radius * Math.cos(angle), y: CENTER + radius * Math.sin(angle) };
-}
+// Roda digital: tinggi tiap angka & jumlah baris yang terlihat (ganjil agar ada baris tengah)
+const ITEM_HEIGHT = s(44);
+const VISIBLE_ROWS = 5;
+const WHEEL_HEIGHT = ITEM_HEIGHT * VISIBLE_ROWS;
+const WHEEL_PADDING = ITEM_HEIGHT * Math.floor(VISIBLE_ROWS / 2);
 
 const pad = (n: number) => String(n).padStart(2, '0');
-
-// Jam 24 jam: lingkar luar 00–11, lingkar dalam 12–23 (seperti jam Android)
-const HOUR_ITEMS: DialItem[] = Array.from({ length: 24 }, (_, h) => {
-  const inner = h >= 12;
-  const { x, y } = positionAt(h % 12, inner ? INNER_RADIUS : OUTER_RADIUS);
-  return { value: h, label: pad(h), x, y, inner };
-});
-
-// Menit kelipatan 5
-const MINUTE_ITEMS: DialItem[] = Array.from({ length: 12 }, (_, i) => {
-  const { x, y } = positionAt(i, OUTER_RADIUS);
-  return { value: i * 5, label: pad(i * 5), x, y, inner: false };
-});
+const HOURS = Array.from({ length: 24 }, (_, i) => i);
+const MINUTES = Array.from({ length: 60 }, (_, i) => i);
 
 interface AslabTimePickerModalProps {
   visible: boolean;
@@ -60,8 +41,8 @@ interface AslabTimePickerModalProps {
 }
 
 /**
- * Pemilih jam bergaya muka jam: ketuk jam (24 jam), lalu otomatis pindah ke menit.
- * Tampilan kartu & tombol mengikuti kalender "Pilih Tanggal".
+ * Pemilih jam digital: dua roda (jam 00–23 & menit 00–59) yang digeser ke atas/bawah.
+ * Angka di pita tengah adalah nilai terpilih. Tampilan kartu & tombol mengikuti kalender "Pilih Tanggal".
  */
 export function AslabTimePickerModal({
   visible,
@@ -88,19 +69,6 @@ function TimePickerContent({
   const match = /^(\d{2}):(\d{2})$/.exec(value);
   const [hour, setHour] = useState<number>(match ? Number(match[1]) : 8);
   const [minute, setMinute] = useState<number>(match ? Number(match[2]) : 0);
-  const [mode, setMode] = useState<Mode>('hour');
-
-  const items = mode === 'hour' ? HOUR_ITEMS : MINUTE_ITEMS;
-  const selected = items.find((item) => item.value === (mode === 'hour' ? hour : minute));
-
-  const handlePick = (item: DialItem) => {
-    if (mode === 'hour') {
-      setHour(item.value);
-      setMode('minute'); // lanjut pilih menit
-    } else {
-      setMinute(item.value);
-    }
-  };
 
   const handleConfirm = () => {
     onSelect(`${pad(hour)}:${pad(minute)}`);
@@ -120,71 +88,19 @@ function TimePickerContent({
           </TouchableOpacity>
         </View>
 
-        {/* Tampilan jam terpilih: ketuk jam/menit untuk berpindah mode */}
-        <View style={styles.readoutRow}>
-          <TouchableOpacity
-            style={[styles.readoutBox, mode === 'hour' && styles.readoutBoxActive]}
-            onPress={() => setMode('hour')}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.readoutText, mode === 'hour' && styles.readoutTextActive]}>
-              {pad(hour)}
-            </Text>
-          </TouchableOpacity>
-          <Text style={styles.readoutColon}>:</Text>
-          <TouchableOpacity
-            style={[styles.readoutBox, mode === 'minute' && styles.readoutBoxActive]}
-            onPress={() => setMode('minute')}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.readoutText, mode === 'minute' && styles.readoutTextActive]}>
-              {pad(minute)}
-            </Text>
-          </TouchableOpacity>
+        <View style={styles.columnLabels}>
+          <Text style={styles.columnLabel}>Jam</Text>
+          <View style={styles.colonSpacer} />
+          <Text style={styles.columnLabel}>Menit</Text>
         </View>
-        <Text style={styles.modeHint}>{mode === 'hour' ? 'Pilih jam' : 'Pilih menit'}</Text>
 
-        {/* Muka jam */}
-        <View style={styles.dial}>
-          <Svg width={DIAL_SIZE} height={DIAL_SIZE} style={StyleSheet.absoluteFill}>
-            {selected ? (
-              <Line
-                x1={CENTER}
-                y1={CENTER}
-                x2={selected.x}
-                y2={selected.y}
-                stroke={COLOR_MAROON}
-                strokeWidth={2}
-              />
-            ) : null}
-            <Circle cx={CENTER} cy={CENTER} r={s(4)} fill={COLOR_MAROON} />
-          </Svg>
+        <View style={styles.wheelArea}>
+          {/* Pita tengah penanda nilai terpilih */}
+          <View pointerEvents="none" style={styles.selectionBand} />
 
-          {items.map((item) => {
-            const isSelected = selected?.value === item.value;
-            return (
-              <TouchableOpacity
-                key={`${mode}-${item.value}`}
-                style={[
-                  styles.dialItem,
-                  { left: item.x - ITEM_SIZE / 2, top: item.y - ITEM_SIZE / 2 },
-                  isSelected && styles.dialItemSelected,
-                ]}
-                onPress={() => handlePick(item)}
-                activeOpacity={0.7}
-              >
-                <Text
-                  style={[
-                    styles.dialItemText,
-                    item.inner && styles.dialItemTextInner,
-                    isSelected && styles.dialItemTextSelected,
-                  ]}
-                >
-                  {item.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
+          <Wheel values={HOURS} selected={hour} onChange={setHour} />
+          <Text style={styles.colon}>:</Text>
+          <Wheel values={MINUTES} selected={minute} onChange={setMinute} />
         </View>
 
         <View style={styles.footerRow}>
@@ -200,6 +116,71 @@ function TimePickerContent({
   );
 }
 
+interface WheelProps {
+  values: number[];
+  selected: number;
+  onChange: (value: number) => void;
+}
+
+/** Satu kolom roda yang berhenti tepat di tiap angka (snap). */
+function Wheel({ values, selected, onChange }: WheelProps) {
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const initialIndex = Math.max(0, values.indexOf(selected));
+
+  const settle = (offsetY: number) => {
+    const index = Math.min(values.length - 1, Math.max(0, Math.round(offsetY / ITEM_HEIGHT)));
+    if (values[index] !== selected) onChange(values[index]);
+  };
+
+  const handleScrollEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    settle(event.nativeEvent.contentOffset.y);
+  };
+
+  // Ketuk angka untuk langsung menggulir ke angka tersebut
+  const scrollToIndex = (index: number) => {
+    scrollRef.current?.scrollTo({ y: index * ITEM_HEIGHT, animated: true });
+    onChange(values[index]);
+  };
+
+  return (
+    <View style={styles.wheel}>
+      <ScrollView
+        ref={scrollRef}
+        showsVerticalScrollIndicator={false}
+        snapToInterval={ITEM_HEIGHT}
+        decelerationRate="fast"
+        contentOffset={{ x: 0, y: initialIndex * ITEM_HEIGHT }}
+        // Cadangan untuk Android: pastikan roda langsung berada di nilai awal
+        onLayout={() =>
+          scrollRef.current?.scrollTo({ y: initialIndex * ITEM_HEIGHT, animated: false })
+        }
+        contentContainerStyle={{ paddingVertical: WHEEL_PADDING }}
+        onMomentumScrollEnd={handleScrollEnd}
+        onScrollEndDrag={(event) => {
+          // Bila jari dilepas tanpa momentum, onMomentumScrollEnd tidak terpanggil
+          const velocity = event.nativeEvent.velocity?.y ?? 0;
+          if (Math.abs(velocity) < 0.05) handleScrollEnd(event);
+        }}
+        nestedScrollEnabled
+      >
+        {values.map((v, index) => {
+          const isSelected = v === selected;
+          return (
+            <TouchableOpacity
+              key={v}
+              style={styles.wheelItem}
+              onPress={() => scrollToIndex(index)}
+              activeOpacity={0.6}
+            >
+              <Text style={[styles.wheelText, isSelected && styles.wheelTextSelected]}>{pad(v)}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
@@ -210,7 +191,7 @@ const styles = StyleSheet.create({
   },
   card: {
     width: '100%',
-    maxWidth: s(350),
+    maxWidth: s(320),
     backgroundColor: '#FFFFFF',
     borderRadius: s(20),
     padding: s(18),
@@ -227,7 +208,7 @@ const styles = StyleSheet.create({
     paddingBottom: s(14),
     borderBottomWidth: 1,
     borderBottomColor: '#F1F5F9',
-    marginBottom: s(12),
+    marginBottom: s(10),
   },
   titleWrap: {
     flexDirection: 'row',
@@ -240,72 +221,63 @@ const styles = StyleSheet.create({
     color: COLOR_TEXT_DARK,
   },
 
-  readoutRow: {
+  columnLabels: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'center',
-    gap: s(6),
+    marginBottom: s(4),
   },
-  readoutBox: {
-    paddingHorizontal: s(14),
-    paddingVertical: s(6),
-    borderRadius: s(12),
-    backgroundColor: '#F1F5F9',
-  },
-  readoutBoxActive: {
-    backgroundColor: COLOR_MAROON_SOFT,
-  },
-  readoutText: {
-    fontSize: s(30),
-    fontWeight: '700',
-    color: COLOR_TEXT_MUTED,
-  },
-  readoutTextActive: {
-    color: COLOR_MAROON,
-  },
-  readoutColon: {
-    fontSize: s(28),
-    fontWeight: '700',
-    color: COLOR_TEXT_DARK,
-  },
-  modeHint: {
+  columnLabel: {
+    width: s(84),
     textAlign: 'center',
     fontSize: s(12),
+    fontWeight: '600',
     color: COLOR_TEXT_MUTED,
-    marginTop: s(6),
-    marginBottom: s(10),
+  },
+  colonSpacer: {
+    width: s(24),
   },
 
-  dial: {
-    alignSelf: 'center',
-    width: DIAL_SIZE,
-    height: DIAL_SIZE,
-    borderRadius: DIAL_SIZE / 2,
-    backgroundColor: '#F8F4F5',
+  wheelArea: {
+    height: WHEEL_HEIGHT,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
     marginBottom: s(14),
   },
-  dialItem: {
+  selectionBand: {
     position: 'absolute',
-    width: ITEM_SIZE,
-    height: ITEM_SIZE,
-    borderRadius: ITEM_SIZE / 2,
+    left: 0,
+    right: 0,
+    top: WHEEL_PADDING,
+    height: ITEM_HEIGHT,
+    borderRadius: s(12),
+    backgroundColor: COLOR_MAROON_SOFT,
+  },
+  wheel: {
+    width: s(84),
+    height: WHEEL_HEIGHT,
+  },
+  wheelItem: {
+    height: ITEM_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dialItemSelected: {
-    backgroundColor: COLOR_MAROON,
+  wheelText: {
+    fontSize: s(20),
+    fontWeight: '500',
+    color: '#94A3B8',
   },
-  dialItemText: {
-    fontSize: s(13),
-    fontWeight: '600',
-    color: COLOR_TEXT_DARK,
+  wheelTextSelected: {
+    fontSize: s(26),
+    fontWeight: '700',
+    color: COLOR_MAROON,
   },
-  dialItemTextInner: {
-    fontSize: s(11.5),
-    color: COLOR_TEXT_MUTED,
-  },
-  dialItemTextSelected: {
-    color: '#FFFFFF',
+  colon: {
+    width: s(24),
+    textAlign: 'center',
+    fontSize: s(26),
+    fontWeight: '700',
+    color: COLOR_MAROON,
   },
 
   // Tombol bawah mengikuti kalender (rata kanan, kecil, dipisah garis tipis)
