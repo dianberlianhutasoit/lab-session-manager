@@ -9,10 +9,10 @@ import { useAslab } from '@/features/aslab/aslab-context';
 import { AslabCourseFormModal } from '@/features/aslab/components/AslabCourseFormModal';
 import {
   AslabSessionFormModal,
+  type ClassFormValues,
   type ClassOption,
-  type RoomOption,
-  type SessionFormValues,
 } from '@/features/aslab/components/AslabSessionFormModal';
+import { buildRoomOptions, formatLabPlace, toRoomOption } from '@/features/aslab/lab-place';
 import type { CourseFormInput } from '@/features/aslab/types';
 import type { LabDoc, SprintSessionDoc } from '@/types';
 
@@ -92,7 +92,7 @@ function pickCourseIcon(name: string): IconName {
 
 export default function AslabPraktikumDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { courses, labs, labMembers, sessions, createLab, createSession, updateCourse } = useAslab();
+  const { courses, labs, labMembers, sessions, createLab, updateCourse } = useAslab();
 
   const [addClassOpen, setAddClassOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -119,7 +119,7 @@ export default function AslabPraktikumDetailScreen() {
 
         return {
           lab,
-          room: lab.location?.name || lab.building || '-',
+          room: formatLabPlace(lab),
           scheduleLabel: getScheduleLabel(sessions.filter((sess) => sess.labId === lab.id)),
           praktikanCount,
           asprakCount,
@@ -137,38 +137,18 @@ export default function AslabPraktikumDetailScreen() {
     };
   }, [classRows, labMembers]);
 
-  // Daftar lab (ruangan) yang pernah dipakai kelas mana pun, unik per nama ruangan.
-  const roomOptions = useMemo<RoomOption[]>(() => {
-    const map = new Map<string, RoomOption>();
-    for (const lab of labs) {
-      const name = (lab.location?.name || lab.building || '').trim();
-      const latitude = lab.location?.latitude ?? lab.latitude;
-      const longitude = lab.location?.longitude ?? lab.longitude;
-      if (!name || !Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
-      const key = name.toLowerCase();
-      if (map.has(key)) continue;
-      map.set(key, {
-        key,
-        name,
-        address: lab.location?.address || name,
-        latitude,
-        longitude,
-        radiusMeters: lab.radiusMeters ?? lab.radius ?? 30,
-      });
-    }
-    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [labs]);
+  // Daftar lab terdaftar (unik per nama lab) untuk rekomendasi kolom Lab.
+  const roomOptions = useMemo(() => buildRoomOptions(labs), [labs]);
 
-  // Kelas yang sudah ada pada praktikum ini; label tanpa awalan nama praktikum.
+  // Kelas yang sudah ada pada praktikum ini (untuk mencegah nama kelas ganda).
   const classOptions = useMemo<ClassOption[]>(() => {
     const prefix = course ? `${course.name} - ` : '';
     return classRows.map((row) => {
       const label =
         prefix && row.lab.name.startsWith(prefix) ? row.lab.name.slice(prefix.length) : row.lab.name;
-      const room = roomOptions.find((r) => r.key === row.room.trim().toLowerCase()) ?? null;
-      return { labId: row.lab.id, label, room };
+      return { labId: row.lab.id, label, room: toRoomOption(row.lab) };
     });
-  }, [classRows, roomOptions, course]);
+  }, [classRows, course]);
 
   const goBack = () => {
     if (router.canGoBack()) router.back();
@@ -221,46 +201,21 @@ export default function AslabPraktikumDetailScreen() {
   ];
 
   /**
-   * Tambah Kelas = menjadwalkan satu pertemuan.
-   * Kelas baru dibuat otomatis (dokumen labs) bila belum ada, memakai lab terpilih
-   * dan aturan keterlambatan praktikum; lalu dibuat satu sesi berstatus SCHEDULED.
+   * Tambah Kelas = membuat dokumen `labs` untuk kelas baru:
+   * gedung (building), lab (location.address) beserta titik geofence lab terpilih,
+   * dan aturan keterlambatan praktikum. Jadwal pertemuan dibuat lewat Tambah Sesi.
    */
-  const handleAddClass = async (values: SessionFormValues) => {
-    let labId = values.existingLabId;
-    if (!labId) {
-      const room = values.room;
-      if (!room) throw new Error('Pilih lab untuk kelas ini.');
-      const created = await createLab({
-        courseId: course.id,
-        name: `${course.name} - ${values.className}`,
-        building: room.name,
-        address: room.address || room.name,
-        latitude: room.latitude,
-        longitude: room.longitude,
-        radiusMeters: room.radiusMeters,
-        gracePeriodMinutes: grace ?? 15,
-        lateFineAmount: fine ?? 10000,
-      });
-      labId = created.id;
-    }
-
-    // Asprak kelas (bila sudah ada) langsung ditugaskan ke pertemuan ini
-    const asprakId = labMembers.find(
-      (m) => m.labId === labId && m.role === 'asprak' && m.isActive !== false
-    )?.userId;
-
-    const [year, month, day] = values.date.split('-').map(Number);
-    const [startH, startM] = values.startTime.split(':').map(Number);
-    const [endH, endM] = values.endTime.split(':').map(Number);
-
-    await createSession({
-      labId,
+  const handleAddClass = async (values: ClassFormValues) => {
+    await createLab({
       courseId: course.id,
-      asprakId,
-      title: `Pertemuan ${values.sessionNumber}`,
-      sessionNumber: values.sessionNumber,
-      startAt: new Date(year, month - 1, day, startH, startM).toISOString(),
-      endAt: new Date(year, month - 1, day, endH, endM).toISOString(),
+      name: `${course.name} - ${values.className}`,
+      building: values.building,
+      address: values.room.name,
+      latitude: values.room.latitude,
+      longitude: values.room.longitude,
+      radiusMeters: values.room.radiusMeters,
+      gracePeriodMinutes: grace ?? 15,
+      lateFineAmount: fine ?? 10000,
     });
   };
 
@@ -431,7 +386,7 @@ export default function AslabPraktikumDetailScreen() {
           sessionNumber: sess.sessionNumber,
         }))}
         onClose={() => setAddClassOpen(false)}
-        onSubmit={handleAddClass}
+        onSubmitClass={handleAddClass}
       />
 
       <AslabCourseFormModal

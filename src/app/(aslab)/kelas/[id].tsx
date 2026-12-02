@@ -7,6 +7,7 @@ import { Dimensions, ScrollView, StyleSheet, Text, TouchableOpacity, View } from
 import { AslabHeader } from '@/components/aslab/aslab-header';
 import { formatDateIndo, toLocalDateStr } from '@/components/aslab/aslab-date-picker-modal';
 import { useAslab } from '@/features/aslab/aslab-context';
+import { getLabPlace, toRoomOption } from '@/features/aslab/lab-place';
 import { useNow } from '@/features/aslab/use-now';
 import {
   AslabSessionFormModal,
@@ -117,9 +118,8 @@ export default function AslabKelasDetailScreen() {
     );
   }
 
-  const roomName = lab.location?.name || lab.building || '-';
-  const latitude = lab.location?.latitude ?? lab.latitude;
-  const longitude = lab.location?.longitude ?? lab.longitude;
+  const { building, labName } = getLabPlace(lab);
+  const roomName = labName || '-';
 
   // Label kelas tanpa awalan nama praktikum, mis. "Basis Data - A1" -> "A1"
   const prefix = course ? `${course.name} - ` : '';
@@ -140,7 +140,8 @@ export default function AslabKelasDetailScreen() {
 
   // Informasi kelas: list per baris tanpa ikon, dipisah garis tipis
   const infoRows: { label: string; value: string }[] = [
-    { label: 'Laboratorium', value: roomName },
+    { label: 'Gedung', value: building || '-' },
+    { label: 'Lab', value: roomName },
     { label: 'Jadwal', value: scheduleLabel },
     { label: 'Jumlah Praktikan', value: praktikanLabel },
     { label: 'Jumlah Asprak', value: `${members.asprak.length} orang` },
@@ -149,17 +150,7 @@ export default function AslabKelasDetailScreen() {
   const lockedClass: ClassOption = {
     labId: lab.id,
     label: classLabel,
-    room:
-      Number.isFinite(latitude) && Number.isFinite(longitude)
-        ? {
-            key: roomName.toLowerCase(),
-            name: roomName,
-            address: lab.location?.address || roomName,
-            latitude,
-            longitude,
-            radiusMeters: lab.radiusMeters ?? lab.radius ?? 30,
-          }
-        : null,
+    room: toRoomOption(lab),
   };
 
   const handleAddSession = async (values: SessionFormValues) => {
@@ -325,7 +316,7 @@ export default function AslabKelasDetailScreen() {
           sessionNumber: sess.sessionNumber,
         }))}
         onClose={() => setAddSessionOpen(false)}
-        onSubmit={handleAddSession}
+        onSubmitSession={handleAddSession}
       />
     </View>
   );
