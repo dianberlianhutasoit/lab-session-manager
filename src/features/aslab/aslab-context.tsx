@@ -28,6 +28,7 @@ import {
   transferLabMemberInFirestore,
   updateCourseInFirestore,
   updateLabInFirestore,
+  updateUserRoleInFirestore,
 } from './aslab-firestore';
 import type { AslabLabFormInput, CourseFormInput, TransferMemberPayload } from './types';
 
@@ -69,6 +70,7 @@ interface AslabContextValue {
   ) => Promise<LabMemberDoc[]>;
   removeMember: (labId: string, userId: string) => Promise<void>;
   transferMember: (payload: TransferMemberPayload) => Promise<LabMemberDoc>;
+  updateUserRole: (userId: string, nextRole: LabMemberDoc['role']) => Promise<void>;
 }
 
 const AslabContext = createContext<AslabContextValue | undefined>(undefined);
@@ -417,6 +419,23 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     return moved;
   }, []);
 
+  const updateUserRole = useCallback(async (userId: string, nextRole: LabMemberDoc['role']) => {
+    await updateUserRoleInFirestore(userId, nextRole);
+    if (Platform.OS === 'web') {
+      const now = new Date().toISOString();
+      setUsers((prev) =>
+        prev.map((u) => (u.id === userId ? { ...u, role: nextRole } : u))
+      );
+      setLabMembers((prev) =>
+        prev.map((m) =>
+          m.userId === userId && m.isActive !== false && m.role !== nextRole
+            ? { ...m, isActive: false, removedAt: now }
+            : m
+        )
+      );
+    }
+  }, []);
+
   // Setiap aslab berhak mengelola SEMUA lab, jadi data tidak difilter per aslabId.
   const value = useMemo<AslabContextValue>(
     () => ({
@@ -441,6 +460,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       bulkAssignMembers,
       removeMember,
       transferMember,
+      updateUserRole,
     }),
     [
       courses,
@@ -464,6 +484,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       bulkAssignMembers,
       removeMember,
       transferMember,
+      updateUserRole,
     ]
   );
 

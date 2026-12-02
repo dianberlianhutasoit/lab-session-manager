@@ -23,6 +23,8 @@ import {
   parseMemberRowsFromRecords,
   parseSampleRecordsForPreview,
   pickAndParseSpreadsheetFile,
+  validateBulkLabRows,
+  validateBulkMemberRows,
 } from '@/features/aslab/bulk-import-utils';
 import { BulkImportReviewModal } from '@/features/aslab/components/BulkImportReviewModal';
 import type {
@@ -84,7 +86,7 @@ function StepBadge({ n }: { n: number }) {
 }
 
 export default function AslabBulkInsertScreen() {
-  const { courses, labs, users, bulkCreateLabs, bulkAssignMembers } = useAslab();
+  const { courses, labs, labMembers, users, bulkCreateLabs, bulkAssignMembers } = useAslab();
   // Alokasi anggota hanya ke lab milik aslab (aturan Firestore labMembers)
   const activeLabs = useMemo(() => labs.filter((lab) => lab.isActive !== false), [labs]);
 
@@ -114,6 +116,26 @@ export default function AslabBulkInsertScreen() {
 
   const targetCourse = courses.find((c) => c.id === effectiveCourseId);
   const targetLab = activeLabs.find((l) => l.id === effectiveLabId);
+  const activeLabMemberUserIds = useMemo(
+    () =>
+      labMembers
+        .filter((m) => m.labId === effectiveLabId && m.isActive !== false)
+        .map((m) => m.userId),
+    [labMembers, effectiveLabId]
+  );
+
+  const validatedLabRows = useMemo(
+    () => (labRows.length > 0 ? validateBulkLabRows(labRows, labs, effectiveCourseId) : labRows),
+    [labRows, labs, effectiveCourseId]
+  );
+
+  const validatedMemberRows = useMemo(
+    () =>
+      memberRows.length > 0
+        ? validateBulkMemberRows(memberRows, memberRole, users, activeLabMemberUserIds)
+        : memberRows,
+    [memberRows, memberRole, users, activeLabMemberUserIds]
+  );
 
   const courseOptions = useMemo<SelectOption[]>(
     () => courses.map((c) => ({ value: c.id, label: `${c.code} · ${c.name}` })),
@@ -128,7 +150,7 @@ export default function AslabBulkInsertScreen() {
 
   const reviewRows = useMemo<ReviewRow[]>(() => {
     if (isLabMode) {
-      return labRows.map((r) => ({
+      return validatedLabRows.map((r) => ({
         rowId: r.rowId,
         name: r.name || '-',
         col2: targetCourse?.name ?? '-',
@@ -138,7 +160,7 @@ export default function AslabBulkInsertScreen() {
         errors: r.errors,
       }));
     }
-    return memberRows.map((r) => ({
+    return validatedMemberRows.map((r) => ({
       rowId: r.rowId,
       name: r.matchedUserName || r.name || '-',
       col2: memberRole === 'praktikan' ? r.nim || '-' : r.email || '-',
@@ -147,7 +169,7 @@ export default function AslabBulkInsertScreen() {
       denied: r.decision === 'denied',
       errors: r.errors,
     }));
-  }, [isLabMode, labRows, memberRows, targetCourse, memberRole]);
+  }, [isLabMode, validatedLabRows, validatedMemberRows, targetCourse, memberRole]);
 
   const summary = useMemo(() => {
     const valid = reviewRows.filter((r) => r.valid).length;
@@ -212,10 +234,14 @@ export default function AslabBulkInsertScreen() {
     setFileName(name);
     setSelectedRowId(null);
     if (isLabMode) {
-      setLabRows(withDefaultDecision(parseLabRowsFromRecords(records)));
+      setLabRows(withDefaultDecision(parseLabRowsFromRecords(records, labs, effectiveCourseId)));
       setMemberRows([]);
     } else {
-      setMemberRows(withDefaultDecision(parseMemberRowsFromRecords(records, memberRole, users)));
+      setMemberRows(
+        withDefaultDecision(
+          parseMemberRowsFromRecords(records, memberRole, users, activeLabMemberUserIds)
+        )
+      );
       setLabRows([]);
     }
   };
@@ -248,12 +274,14 @@ export default function AslabBulkInsertScreen() {
           ? errorsCount === 0
           : errorsCount > 0;
     if (isLabMode) {
-      setLabRows((rows) =>
-        rows.map((r) => (shouldApply(r.rowId, r.errors.length) ? { ...r, decision } : r))
+      setLabRows(
+        validatedLabRows.map((r) => (shouldApply(r.rowId, r.errors.length) ? { ...r, decision } : r))
       );
     } else {
-      setMemberRows((rows) =>
-        rows.map((r) => (shouldApply(r.rowId, r.errors.length) ? { ...r, decision } : r))
+      setMemberRows(
+        validatedMemberRows.map((r) =>
+          shouldApply(r.rowId, r.errors.length) ? { ...r, decision } : r
+        )
       );
     }
   };
@@ -274,7 +302,9 @@ export default function AslabBulkInsertScreen() {
     setCommitting(true);
     try {
       if (isLabMode && targetCourse) {
-        const accepted = labRows.filter((r) => r.decision === 'accepted' && r.errors.length === 0);
+        const accepted = validatedLabRows.filter(
+          (r) => r.decision === 'accepted' && r.errors.length === 0
+        );
         await bulkCreateLabs(
           targetCourse.id,
           accepted.map((r) => ({
@@ -290,7 +320,7 @@ export default function AslabBulkInsertScreen() {
         );
         notify('Import Berhasil', `${accepted.length} laboratorium berhasil disimpan.`);
       } else if (targetLab) {
-        const userIds = memberRows
+        const userIds = validatedMemberRows
           .filter((r) => r.decision === 'accepted' && r.errors.length === 0 && r.matchedUserId)
           .map((r) => r.matchedUserId as string);
         await bulkAssignMembers(targetLab.id, memberRole, userIds);
@@ -617,9 +647,12 @@ export default function AslabBulkInsertScreen() {
             : `${targetLab?.name ?? ''} (${memberRole === 'asprak' ? 'Asprak' : 'Praktikan'})`
         }
         fileName={fileName}
-        labRows={labRows}
-        memberRows={memberRows}
+        labRows={validatedLabRows}
+        memberRows={validatedMemberRows}
         users={users}
+        existingLabs={labs}
+        targetCourseId={effectiveCourseId}
+        existingActiveMemberUserIds={activeLabMemberUserIds}
         onUpdateLabRows={setLabRows}
         onUpdateMemberRows={setMemberRows}
         onClose={() => setEditorOpen(false)}
