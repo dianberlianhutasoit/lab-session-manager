@@ -17,6 +17,7 @@ import {
   formatDateIndo,
   toLocalDateStr,
 } from '@/components/aslab/aslab-date-picker-modal';
+import { AslabTimePickerModal } from '@/components/aslab/aslab-time-picker-modal';
 import { LaboraColors } from '@/constants/theme';
 
 /** Ruangan lab yang sudah pernah dipakai kelas (nama + titik geofence). */
@@ -71,12 +72,6 @@ export function AslabSessionFormModal(props: AslabSessionFormModalProps) {
   );
 }
 
-/** Mengetik "1300" otomatis menjadi "13:00". */
-function formatTimeInput(text: string): string {
-  const digits = text.replace(/[^0-9]/g, '').slice(0, 4);
-  return digits.length <= 2 ? digits : `${digits.slice(0, 2)}:${digits.slice(2)}`;
-}
-
 function isValidTime(value: string): boolean {
   const match = /^(\d{2}):(\d{2})$/.exec(value);
   if (!match) return false;
@@ -109,6 +104,7 @@ function SessionFormContent({
   const [labFocused, setLabFocused] = useState(false);
   const [date, setDate] = useState(() => toLocalDateStr(new Date()));
   const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [timePickerTarget, setTimePickerTarget] = useState<'start' | 'end' | null>(null);
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
 
@@ -193,7 +189,7 @@ function SessionFormContent({
       return;
     }
     if (!isValidTime(startTime) || !isValidTime(endTime)) {
-      setError('Jam belum valid. Gunakan format JJ:MM, mis. 13:00.');
+      setError('Pilih jam mulai dan jam selesai.');
       return;
     }
     if (endTime <= startTime) {
@@ -375,32 +371,26 @@ function SessionFormContent({
           </TouchableOpacity>
         </View>
 
-        {/* Jam */}
+        {/* Jam: dipilih lewat tampilan muka jam */}
         <View style={styles.row}>
-          <View style={[styles.fieldGroup, { flex: 1 }]}>
-            <Text style={styles.label}>Jam Mulai *</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="13:00"
-              placeholderTextColor={LaboraColors.textMuted}
-              keyboardType="number-pad"
-              value={startTime}
-              onChangeText={(t) => setStartTime(formatTimeInput(t))}
-              maxLength={5}
-            />
-          </View>
-          <View style={[styles.fieldGroup, { flex: 1 }]}>
-            <Text style={styles.label}>Jam Selesai *</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="15:00"
-              placeholderTextColor={LaboraColors.textMuted}
-              keyboardType="number-pad"
-              value={endTime}
-              onChangeText={(t) => setEndTime(formatTimeInput(t))}
-              maxLength={5}
-            />
-          </View>
+          {(['start', 'end'] as const).map((target) => {
+            const time = target === 'start' ? startTime : endTime;
+            return (
+              <View key={target} style={[styles.fieldGroup, { flex: 1 }]}>
+                <Text style={styles.label}>{target === 'start' ? 'Jam Mulai *' : 'Jam Selesai *'}</Text>
+                <TouchableOpacity
+                  style={styles.dateField}
+                  onPress={() => setTimePickerTarget(target)}
+                  activeOpacity={0.7}
+                >
+                  <Feather name="clock" size={16} color={LaboraColors.primary} />
+                  <Text style={[styles.dateFieldText, !time && styles.dateFieldPlaceholder]}>
+                    {time ? time.replace(':', '.') : 'Pilih jam'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            );
+          })}
         </View>
       </ScrollView>
 
@@ -429,6 +419,18 @@ function SessionFormContent({
           setError(null);
         }}
         onClose={() => setDatePickerOpen(false)}
+      />
+
+      <AslabTimePickerModal
+        visible={timePickerTarget !== null}
+        title={timePickerTarget === 'end' ? 'Pilih Jam Selesai' : 'Pilih Jam Mulai'}
+        value={timePickerTarget === 'end' ? endTime : startTime}
+        onSelect={(picked) => {
+          if (timePickerTarget === 'end') setEndTime(picked);
+          else setStartTime(picked);
+          setError(null);
+        }}
+        onClose={() => setTimePickerTarget(null)}
       />
     </View>
   );
@@ -555,6 +557,9 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 14,
     color: LaboraColors.textPrimary,
+  },
+  dateFieldPlaceholder: {
+    color: LaboraColors.textMuted,
   },
   suffixInput: {
     flex: 1,
