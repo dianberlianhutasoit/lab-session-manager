@@ -3,10 +3,21 @@ export type PaymentStatus = 'pending' | 'success' | 'failed';
 export function mapMidtransStatus(
   transactionStatus: string,
   fraudStatus?: string,
+  statusCode?: string,
 ): PaymentStatus {
-  if (transactionStatus === 'settlement') return 'success';
+  const normalizedFraudStatus = fraudStatus?.toLowerCase();
+  if (transactionStatus === 'settlement') {
+    return statusCode === '200' &&
+      (normalizedFraudStatus === undefined || normalizedFraudStatus === 'accept')
+      ? 'success'
+      : 'pending';
+  }
   if (transactionStatus === 'capture') {
-    return fraudStatus === 'challenge' ? 'pending' : 'success';
+    if (normalizedFraudStatus === 'deny') return 'failed';
+    if (normalizedFraudStatus === 'challenge') return 'pending';
+    return normalizedFraudStatus === 'accept' && statusCode === '200'
+      ? 'success'
+      : 'pending';
   }
   if (transactionStatus === 'pending') return 'pending';
   if (['deny', 'cancel', 'expire', 'failure'].includes(transactionStatus)) {
@@ -26,11 +37,10 @@ export function resolvePaymentStatus(
 }
 
 export function matchesPaymentAmount(grossAmount: string, expectedAmount: number): boolean {
-  const receivedAmount = Number(grossAmount);
-  return Number.isFinite(receivedAmount) &&
+  return /^\d+(?:\.0+)?$/.test(grossAmount) &&
     Number.isSafeInteger(expectedAmount) &&
     expectedAmount > 0 &&
-    Math.abs(receivedAmount - expectedAmount) < 0.01;
+    Number(grossAmount) === expectedAmount;
 }
 
 export function paymentNotificationId(orderId: string, status: 'success' | 'failed'): string {

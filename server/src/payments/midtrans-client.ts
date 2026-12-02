@@ -3,6 +3,33 @@ import { Buffer } from 'node:buffer';
 
 const MIDTRANS_SANDBOX_SNAP_URL =
   'https://app.sandbox.midtrans.com/snap/v1/transactions';
+const MIDTRANS_SANDBOX_STATUS_URL = 'https://api.sandbox.midtrans.com/v2';
+
+export async function getMidtransTransactionStatus(orderId: string, serverKey: string) {
+  const authorization = Buffer.from(`${serverKey}:`).toString('base64');
+  const response = await fetch(`${MIDTRANS_SANDBOX_STATUS_URL}/${encodeURIComponent(orderId)}/status`, {
+    headers: { Accept: 'application/json', Authorization: `Basic ${authorization}` },
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) throw new Error(`Midtrans Status API HTTP ${response.status}`);
+
+  const data = await response.json();
+  if (
+    data?.order_id !== orderId ||
+    typeof data.transaction_status !== 'string' ||
+    typeof data.status_code !== 'string' ||
+    typeof data.gross_amount !== 'string' ||
+    (data.fraud_status !== undefined && typeof data.fraud_status !== 'string')
+  ) {
+    throw new Error('Midtrans Status API mengembalikan data transaksi tidak valid.');
+  }
+  return {
+    transactionStatus: data.transaction_status as string,
+    grossAmount: data.gross_amount as string,
+    statusCode: data.status_code as string,
+    fraudStatus: data.fraud_status as string | undefined,
+  };
+}
 
 export interface CreateSnapTransactionInput {
   orderId: string;
@@ -70,16 +97,16 @@ export async function createSnapTransaction(
 }
 
 /**
- * Verifikasi signature Midtrans: SHA512(order_id + status_code + gross_amount + ServerKey)
+ * Verifikasi signature Midtrans: SHA512(order_id + status_code + gross_amount + SignatureSecretKey)
  */
 export function verifyMidtransSignature(params: {
   orderId: string;
   statusCode: string;
   grossAmount: string;
-  serverKey: string;
+  signatureSecretKey: string;
   signatureKey: string;
 }): boolean {
-  const raw = `${params.orderId}${params.statusCode}${params.grossAmount}${params.serverKey}`;
+  const raw = `${params.orderId}${params.statusCode}${params.grossAmount}${params.signatureSecretKey}`;
   const expected = crypto.createHash('sha512').update(raw).digest('hex');
 
   const expectedBuf = Buffer.from(expected, 'utf8');

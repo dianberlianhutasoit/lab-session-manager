@@ -2,14 +2,24 @@ import 'dotenv/config';
 import cors from 'cors';
 import express from 'express';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
 
 import { paymentRouter } from './payments/payment-routes.js';
+import { attendanceRouter } from './attendance/attendance-routes.js';
+import { pushRouter } from './notifications/push-routes.js';
+import { startPushWorker } from './notifications/push-queue.js';
+
+const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
+const clientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim();
+const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n');
+const explicitCredentialParts = [clientEmail, privateKey].filter(Boolean).length;
+if (explicitCredentialParts === 1 || (explicitCredentialParts > 0 && !projectId)) {
+  throw new Error(
+    'FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, dan FIREBASE_PRIVATE_KEY harus diisi bersama.',
+  );
+}
 
 if (getApps().length === 0) {
-  const projectId = process.env.FIREBASE_PROJECT_ID;
-  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-  const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n');
-
   if (projectId && clientEmail && privateKey) {
     initializeApp({
       credential: cert({ projectId, clientEmail, privateKey }),
@@ -30,8 +40,24 @@ app.get('/health', (_req, res) => {
 });
 
 app.use('/api/payment', paymentRouter);
+app.use('/api/attendance', attendanceRouter);
+app.use('/api/push', pushRouter);
 
-const port = Number(process.env.PORT || 4000);
-app.listen(port, () => {
-  console.log(`[PaymentServer] Berjalan di http://localhost:${port}`);
+const pushSetting = process.env.PUSH_NOTIFICATIONS_ENABLED?.trim().toLowerCase() || 'false';
+if (!['true', 'false'].includes(pushSetting)) {
+  throw new Error('PUSH_NOTIFICATIONS_ENABLED harus bernilai true atau false.');
+}
+const stopPushWorker = pushSetting === 'true' ? startPushWorker(getFirestore()) : () => {};
+
+const portText = process.env.PORT?.trim() || '4000';
+const port = Number(portText);
+if (!Number.isInteger(port) || port < 0 || port > 65535) {
+  throw new Error('PORT harus berupa bilangan bulat antara 0 dan 65535.');
+}
+const host = process.env.HOST?.trim() || '0.0.0.0';
+export const server = app.listen(port, host, () => {
+  const address = server.address();
+  const activePort = typeof address === 'object' && address ? address.port : port;
+  console.log(`[LaboraServer] Berjalan pada port ${activePort}`);
 });
+server.once('close', stopPushWorker);

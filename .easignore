@@ -25,3 +25,19 @@ example
 !.env
 !google-services.json
 *-firebase-adminsdk-*.json
+
+# Exclude sensitive environment files
+**/.env
+**/.env.*
+**/.env*.local
+
+# Firebase Admin credentials
+**/*firebase-adminsdk*.json
+**/firebase-admin.json
+
+# Exclude backend payment server
+/server/
+
+# Include only required mobile configuration
+!/.env
+!/google-services.json

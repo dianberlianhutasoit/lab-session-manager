@@ -359,6 +359,23 @@ assert(
     rulesContent.includes("allow create, update, delete: if false"),
   'firestore.rules ties staff access to assigned sessions and denies client payment writes'
 );
+const userRuleStart = rulesContent.indexOf('match /users/{userId}');
+const userRuleEnd = rulesContent.indexOf('// 2. DEV A OWNED COLLECTIONS', userRuleStart);
+const userRuleBlock = rulesContent.slice(userRuleStart, userRuleEnd);
+assert(
+  userRuleBlock.includes('isOwner(userId)') && userRuleBlock.includes('isStaff()') &&
+    !userRuleBlock.includes('allow read: if isAuthenticated();'),
+  'user profile reads are limited to the owner and staff'
+);
+const attendanceRuleStart = rulesContent.indexOf('match /attendances/{attendanceId}');
+const legacyAttendanceRuleStart = rulesContent.indexOf('match /attendance/{attendanceId}', attendanceRuleStart);
+const fineRuleStart = rulesContent.indexOf('match /fines/{fineId}', legacyAttendanceRuleStart);
+const attendanceRuleBlocks = rulesContent.slice(attendanceRuleStart, fineRuleStart);
+assert(
+  attendanceRuleBlocks.includes('allow create: if false;') &&
+    !attendanceRuleBlocks.includes("request.resource.data.status == 'PRESENT'"),
+  'client cannot create attendance records directly'
+);
 
 // ----------------------------------------------------
 // 8. Sprint 4 Dev B: Lateness Calculation & Deterministic Fine Rules
@@ -882,15 +899,14 @@ assert(
 const exploreSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', '(main)', 'explore.tsx'), 'utf-8');
 const contextSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'context', 'session-context.tsx'), 'utf-8');
 assert(
-  exploreSource.includes('unsubAtt?.()') &&
-    exploreSource.includes('unsubLeaves?.()') &&
-    exploreSource.includes('unsubSprint4Att?.()') &&
-    exploreSource.includes('unsubSprint4Fines?.()') &&
+  contextSource.includes('...watch<Attendance>(COLLECTIONS.ATTENDANCE, setAttendance)') &&
+    contextSource.includes('unsubscribe.forEach((remove) => remove?.())') &&
     contextSource.includes('unsubAttendances?.()') &&
     contextSource.includes('unsubFines?.()') &&
-    exploreSource.includes('ActivityIndicator') &&
-    exploreSource.includes('activeErrorMessage'),
-  'Realtime onSnapshot listeners clean up on unmount and UI handles loading/error states'
+    contextSource.includes("profile?.role === 'praktikan'") &&
+    contextSource.includes('practitionerFilter') &&
+    exploreSource.includes('refreshing || loading'),
+  'Realtime attendance/fine listeners are scoped and cleaned up; schedule UI reflects loading state'
 );
 
 // ----------------------------------------------------

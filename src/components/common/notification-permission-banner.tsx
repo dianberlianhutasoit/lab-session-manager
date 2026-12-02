@@ -1,11 +1,10 @@
-import { doc, updateDoc } from '@react-native-firebase/firestore';
 import React, { useEffect, useState } from 'react';
 import { Platform, StyleSheet, TouchableOpacity, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
-import { firestore } from '@/services/firebase';
+import { savePushDevice } from '@/features/notifications/push-device';
 import {
   checkNotificationPermissionAsync,
   registerForPushNotificationsAsync,
@@ -47,9 +46,7 @@ export function NotificationPermissionBanner() {
       if (token) {
         setHasPermission(true);
         if (profile?.id) {
-          await updateDoc(doc(firestore, 'users', profile.id), {
-            expoPushToken: token,
-          });
+          await savePushDevice(profile.id, token);
         }
       }
     } catch (error) {

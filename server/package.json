@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
-    "test": "npm run build && node test/payment-helpers.test.js",
+    "test": "npm run build && node test/payment-helpers.test.js && node test/attendance-helpers.test.js",
+    "test:integration": "npm run build && node test/integration-emulator.test.js",
     "start": "node dist/index.js"
   },
   "dependencies": {

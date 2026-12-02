@@ -73,12 +73,16 @@ export function subscribeToCollection<T>(
   collectionName: string,
   onData: (items: T[]) => void,
   onError?: (err: Error) => void,
+  filter?: { field: string; value: string },
 ): Unsubscribe | null {
   if (!db) return null;
 
   const colRef = collection(db, collectionName);
+  const source = filter
+    ? query(colRef, where(filter.field, "==", filter.value))
+    : colRef;
   return onSnapshot(
-    colRef,
+    source,
     (snapshot) => {
       const items: T[] = [];
       snapshot.forEach((docSnap) => {

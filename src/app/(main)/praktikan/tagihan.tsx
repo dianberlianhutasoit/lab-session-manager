@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Alert,
@@ -17,6 +17,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSessionContext } from '@/context/session-context';
 import { useAuth } from '@/context/auth-context';
 import type { FineItem } from '@/types';
+import { chargeFinePayment, openMidtransSnap } from '@/features/payment/payment-api';
+import type { PaymentDoc } from '@/features/payment/types';
+import { subscribeToCollection } from '@/services/firestore-service';
 import { BatikBackground } from '@/components/common/batik-background';
 import { DUMMY_TAGIHAN, DUMMY_TAGIHAN_PREFIX } from '@/features/payment/dummy-tagihan';
 
@@ -33,6 +36,11 @@ const COLOR_TEXT_MUTED = '#64748B';
 
 type TabType = 'tagihan' | 'riwayat';
 
+const isFineUnpaid = (status: FineItem['status']) => status === 'unpaid' || status === 'BELUM_DIBAYAR';
+const isFinePending = (status: FineItem['status']) => status === 'pending' || status === 'MENUNGGU';
+const isFinePaid = (status: FineItem['status']) => status === 'paid' || status === 'LUNAS';
+const isFineWaived = (status: FineItem['status']) => status === 'waived' || status === 'DIBEBASKAN';
+
 function formatRupiah(amount: number) {
   return `Rp${amount.toLocaleString('id-ID')}`;
 }
@@ -40,7 +48,7 @@ function formatRupiah(amount: number) {
 export default function PraktikanTagihanScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
-  const { fines, payFine } = useSessionContext();
+  const { fines } = useSessionContext();
   const { profile } = useAuth();
   // ?tab=riwayat membuka tab Riwayat langsung (mis. dari halaman Status Pembayaran)
   const { tab } = useLocalSearchParams<{ tab?: string }>();
@@ -48,21 +56,40 @@ export default function PraktikanTagihanScreen() {
   const [selectedFineIds, setSelectedFineIds] = useState<string[]>([]);
   const [selectedDetailFine, setSelectedDetailFine] = useState<FineItem | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [payingFineId, setPayingFineId] = useState<string | null>(null);
+  const [paymentHistory, setPaymentHistory] = useState<{ uid: string; items: PaymentDoc[]; error?: boolean }>();
+  const studentId = profile?.id;
+  const transactions = useMemo(
+    () => paymentHistory?.uid === studentId ? paymentHistory?.items ?? [] : [],
+    [paymentHistory, studentId],
+  );
+  const historyError = paymentHistory?.uid === studentId && paymentHistory?.error;
+
+  useEffect(() => {
+    if (!studentId) return;
+    return subscribeToCollection<PaymentDoc>('payments', (items) => {
+      setPaymentHistory({ uid: studentId, items: items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) });
+    }, () => setPaymentHistory({ uid: studentId, items: [], error: true }),
+    { field: 'studentId', value: studentId }) ?? undefined;
+  }, [studentId]);
 
   // DATA CONTOH (hanya development): dipakai bila praktikan belum punya tagihan asli
   const [dummyFines, setDummyFines] = useState<FineItem[]>(DUMMY_TAGIHAN);
 
   // Ambil denda milik praktikan yang sedang login dari database
   const realFines = useMemo(() => {
-    if (!profile) return fines;
-    return fines.filter((f) => !f.userId || f.userId === profile.id);
+    if (!profile) return [];
+    return fines.filter((f) => f.studentId === profile.id || f.userId === profile.id);
   }, [fines, profile]);
   const isUsingDummy = __DEV__ && realFines.length === 0;
   const myFines = isUsingDummy ? dummyFines : realFines;
 
-  /** Bayar satu tagihan: data contoh cukup diubah di state lokal (tidak ke Firestore). */
+  /**
+   * Bayar data contoh: cukup diubah di state lokal (tidak ke Firestore/server).
+   * Tagihan asli dibayar lewat Midtrans (startFinePayment).
+   */
   const payOne = async (fineId: string, paymentMethod: string) => {
-    if (!fineId.startsWith(DUMMY_TAGIHAN_PREFIX)) return payFine(fineId, paymentMethod);
+    if (!fineId.startsWith(DUMMY_TAGIHAN_PREFIX)) return false;
     const today = new Date().toLocaleDateString('id-ID', {
       day: 'numeric',
       month: 'short',
@@ -78,17 +105,18 @@ export default function PraktikanTagihanScreen() {
 
   // Filter tagihan aktif (Belum dibayar & Menunggu)
   const activeFines = useMemo(() => {
-    return myFines.filter((f) => f.status === 'BELUM_DIBAYAR' || f.status === 'MENUNGGU');
+    return myFines.filter((f) => isFineUnpaid(f.status) || isFinePending(f.status));
   }, [myFines]);
 
   // Filter riwayat tagihan (Lunas & Dibebaskan)
   const historyFines = useMemo(() => {
-    return myFines.filter((f) => f.status === 'LUNAS' || f.status === 'DIBEBASKAN');
-  }, [myFines]);
+    const paidFineIds = new Set(transactions.filter((p) => p.status === 'success').map((p) => p.fineId));
+    return myFines.filter((f) => isFineWaived(f.status) || (isFinePaid(f.status) && !paidFineIds.has(f.id)));
+  }, [myFines, transactions]);
 
   // Tagihan yang murni BELUM_DIBAYAR (bisa dipilih untuk dibayar)
   const payableFines = useMemo(() => {
-    return myFines.filter((f) => f.status === 'BELUM_DIBAYAR');
+    return myFines.filter((f) => isFineUnpaid(f.status));
   }, [myFines]);
 
   // Total tagihan belum dibayar (jika ada yang dipilih, total yang dipilih; jika tidak, total semua yang belum dibayar)
@@ -124,6 +152,26 @@ export default function PraktikanTagihanScreen() {
     }
   };
 
+  const startFinePayment = async (item: FineItem) => {
+    if (payingFineId) return;
+    setPayingFineId(item.id);
+    try {
+      const payment = await chargeFinePayment({ fineId: item.id });
+      await openMidtransSnap(payment.redirectUrl);
+      Alert.alert(
+        'Pembayaran diproses',
+        'Selesaikan pembayaran pada halaman Midtrans. Status tagihan akan diperbarui setelah server menerima konfirmasi pembayaran.',
+      );
+    } catch (error) {
+      Alert.alert(
+        'Pembayaran gagal dibuka',
+        error instanceof Error ? error.message : 'Terjadi kesalahan saat memulai pembayaran.',
+      );
+    } finally {
+      setPayingFineId(null);
+    }
+  };
+
   // 1. Bayar Semua (di Banner Halaman Utama)
   const handleBayarSemua = () => {
     const targetIds =
@@ -133,6 +181,14 @@ export default function PraktikanTagihanScreen() {
 
     if (targetIds.length === 0) {
       Alert.alert('Informasi Tagihan', 'Tidak ada tagihan yang perlu dibayar saat ini');
+      return;
+    }
+
+    if (targetIds.length > 1) {
+      Alert.alert(
+        'Pilih satu tagihan',
+        'Pembayaran Midtrans saat ini dibuat per tagihan. Pilih satu denda terlebih dahulu, lalu mulai pembayaran.',
+      );
       return;
     }
 
@@ -152,14 +208,19 @@ export default function PraktikanTagihanScreen() {
           text: 'Bayar Sekarang',
           style: 'default',
           onPress: async () => {
-            for (const id of targetIds) {
-              await payOne(id, 'QRIS Laboratorium');
+            const item = payableFines.find((fine) => fine.id === targetIds[0]);
+            if (!item) return;
+            if (item.id.startsWith(DUMMY_TAGIHAN_PREFIX)) {
+              // Data contoh (development): hanya diubah lokal, tidak dikirim ke server
+              await payOne(item.id, 'QRIS Laboratorium');
+              setSelectedFineIds([]);
+              Alert.alert(
+                'Pembayaran Berhasil',
+                `Pembayaran ${formatRupiah(totalToPay)} berhasil diverifikasi. Bukti pembayaran tersimpan di tab Riwayat`
+              );
+              return;
             }
-            setSelectedFineIds([]);
-            Alert.alert(
-              'Pembayaran Berhasil',
-              `Pembayaran ${formatRupiah(totalToPay)} berhasil diverifikasi. Bukti pembayaran tersimpan di tab Riwayat`
-            );
+            await startFinePayment(item);
           },
         },
       ]
@@ -177,26 +238,31 @@ export default function PraktikanTagihanScreen() {
           text: 'Bayar',
           style: 'default',
           onPress: async () => {
-            await payOne(item.id, 'QRIS Laboratorium');
-            setSelectedFineIds((prev) => prev.filter((id) => id !== item.id));
-            setSelectedDetailFine((prev) =>
-              prev && prev.id === item.id
-                ? {
-                    ...prev,
-                    status: 'LUNAS',
-                    paymentDate: new Date().toLocaleDateString('id-ID', {
-                      day: 'numeric',
-                      month: 'short',
-                      year: 'numeric',
-                    }),
-                    paymentMethod: 'QRIS Laboratorium',
-                  }
-                : prev
-            );
-            Alert.alert(
-              'Pembayaran Diterima',
-              `Denda ${item.courseName} berhasil dibayarkan dan telah berstatus Lunas`
-            );
+            if (item.id.startsWith(DUMMY_TAGIHAN_PREFIX)) {
+              // Data contoh (development): hanya diubah lokal, tidak dikirim ke server
+              await payOne(item.id, 'QRIS Laboratorium');
+              setSelectedFineIds((prev) => prev.filter((id) => id !== item.id));
+              setSelectedDetailFine((prev) =>
+                prev && prev.id === item.id
+                  ? {
+                      ...prev,
+                      status: 'LUNAS',
+                      paymentDate: new Date().toLocaleDateString('id-ID', {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                      }),
+                      paymentMethod: 'QRIS Laboratorium',
+                    }
+                  : prev
+              );
+              Alert.alert(
+                'Pembayaran Diterima',
+                `Denda ${item.courseName} berhasil dibayarkan dan telah berstatus Lunas`
+              );
+              return;
+            }
+            await startFinePayment(item);
           },
         },
       ]
@@ -371,7 +437,7 @@ export default function PraktikanTagihanScreen() {
             ) : (
               <View style={styles.groupedListContainer}>
                 {activeFines.map((item, index) => {
-                  const isPayable = item.status === 'BELUM_DIBAYAR';
+                  const isPayable = isFineUnpaid(item.status);
                   const isSelected = selectedFineIds.includes(item.id);
                   const isLast = index === activeFines.length - 1;
 
@@ -424,7 +490,7 @@ export default function PraktikanTagihanScreen() {
                           <View
                             style={[
                               styles.statusBadge,
-                              item.status === 'BELUM_DIBAYAR'
+                              isFineUnpaid(item.status)
                                 ? styles.statusBadgeUnpaid
                                 : styles.statusBadgePending,
                             ]}
@@ -432,12 +498,12 @@ export default function PraktikanTagihanScreen() {
                             <Text
                               style={[
                                 styles.statusBadgeText,
-                                item.status === 'BELUM_DIBAYAR'
+                                isFineUnpaid(item.status)
                                   ? styles.statusBadgeTextUnpaid
                                   : styles.statusBadgeTextPending,
                               ]}
                             >
-                              {item.status === 'BELUM_DIBAYAR' ? 'Belum Dibayar' : 'Menunggu'}
+                              {isFineUnpaid(item.status) ? 'Belum Dibayar' : 'Menunggu'}
                             </Text>
                           </View>
                         </View>
@@ -463,20 +529,42 @@ export default function PraktikanTagihanScreen() {
               </View>
 
               <Text style={styles.historyCountText}>
-                {historyFines.length} Riwayat
+                {historyFines.length + transactions.length} Riwayat
               </Text>
             </View>
 
             {/* List Riwayat (Divided List tanpa border dan tanpa icon) */}
-            {historyFines.length === 0 ? (
+            {historyError && <Text style={styles.emptySubtitle}>Riwayat transaksi belum bisa dimuat.</Text>}
+            {transactions.length > 0 && (
+              <View style={styles.groupedListContainer}>
+                {transactions.map((payment) => (
+                  <View key={payment.id} style={styles.listItemRow}>
+                    <View style={styles.cardInfoCol}>
+                      <Text style={styles.cardTitle}>{myFines.find((fine) => fine.id === payment.fineId)?.title ?? 'Pembayaran denda'}</Text>
+                      <Text style={styles.cardSubtitle} numberOfLines={1}>{payment.orderId}</Text>
+                      <Text style={styles.cardDateText}>
+                        {new Date(payment.settledAt ?? payment.createdAt).toLocaleString('id-ID')}
+                      </Text>
+                    </View>
+                    <View style={styles.cardRightCol}>
+                      <Text style={styles.cardAmount}>{formatRupiah(payment.amount)}</Text>
+                      <Text style={styles.cardSubtitle}>
+                        {payment.status === 'success' ? 'Lunas' : payment.status === 'failed' ? 'Gagal atau kedaluwarsa' : 'Menunggu'}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            )}
+            {!historyError && transactions.length === 0 && historyFines.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <Ionicons name="time-outline" size={48} color="#94A3B8" />
                 <Text style={styles.emptyTitle}>Belum Ada Riwayat Pembayaran</Text>
                 <Text style={styles.emptySubtitle}>
-                  Tagihan yang telah Anda bayar atau dibebaskan akan tersimpan di sini.
+                  Transaksi Midtrans dan tagihan yang dibebaskan akan tersimpan di sini.
                 </Text>
               </View>
-            ) : (
+            ) : historyFines.length > 0 ? (
               <View style={styles.groupedListContainer}>
                 {historyFines.map((item, index) => {
                   const isLast = index === historyFines.length - 1;
@@ -512,7 +600,7 @@ export default function PraktikanTagihanScreen() {
                           <View
                             style={[
                               styles.statusBadge,
-                              item.status === 'LUNAS'
+                              isFinePaid(item.status)
                                 ? styles.statusBadgeLunas
                                 : styles.statusBadgeDibebaskan,
                             ]}
@@ -520,12 +608,12 @@ export default function PraktikanTagihanScreen() {
                             <Text
                               style={[
                                 styles.statusBadgeText,
-                                item.status === 'LUNAS'
+                                isFinePaid(item.status)
                                   ? styles.statusBadgeTextLunas
                                   : styles.statusBadgeTextDibebaskan,
                               ]}
                             >
-                              {item.status === 'LUNAS' ? 'Lunas' : 'Dibebaskan'}
+                              {isFinePaid(item.status) ? 'Lunas' : 'Dibebaskan'}
                             </Text>
                           </View>
                         </View>
@@ -536,7 +624,7 @@ export default function PraktikanTagihanScreen() {
                   );
                 })}
               </View>
-            )}
+            ) : null}
           </View>
         )}
       </ScrollView>
@@ -637,11 +725,11 @@ export default function PraktikanTagihanScreen() {
                   <View
                     style={[
                       styles.statusBadge,
-                      selectedDetailFine.status === 'BELUM_DIBAYAR'
+                      isFineUnpaid(selectedDetailFine.status)
                         ? styles.statusBadgeUnpaid
-                        : selectedDetailFine.status === 'MENUNGGU'
+                        : isFinePending(selectedDetailFine.status)
                         ? styles.statusBadgePending
-                        : selectedDetailFine.status === 'LUNAS'
+                        : isFinePaid(selectedDetailFine.status)
                         ? styles.statusBadgeLunas
                         : styles.statusBadgeDibebaskan,
                     ]}
@@ -649,20 +737,20 @@ export default function PraktikanTagihanScreen() {
                     <Text
                       style={[
                         styles.statusBadgeText,
-                        selectedDetailFine.status === 'BELUM_DIBAYAR'
+                        isFineUnpaid(selectedDetailFine.status)
                           ? styles.statusBadgeTextUnpaid
-                          : selectedDetailFine.status === 'MENUNGGU'
+                          : isFinePending(selectedDetailFine.status)
                           ? styles.statusBadgeTextPending
-                          : selectedDetailFine.status === 'LUNAS'
+                          : isFinePaid(selectedDetailFine.status)
                           ? styles.statusBadgeTextLunas
                           : styles.statusBadgeTextDibebaskan,
                       ]}
                     >
-                      {selectedDetailFine.status === 'BELUM_DIBAYAR'
+                      {isFineUnpaid(selectedDetailFine.status)
                         ? 'Belum Dibayar'
-                        : selectedDetailFine.status === 'MENUNGGU'
+                        : isFinePending(selectedDetailFine.status)
                         ? 'Menunggu Verifikasi'
-                        : selectedDetailFine.status === 'LUNAS'
+                        : isFinePaid(selectedDetailFine.status)
                         ? 'Lunas'
                         : 'Dibebaskan'}
                     </Text>
@@ -670,7 +758,7 @@ export default function PraktikanTagihanScreen() {
                 </View>
 
                 {/* Tombol Bayar Satu-satu */}
-                {selectedDetailFine.status === 'BELUM_DIBAYAR' ? (
+                {isFineUnpaid(selectedDetailFine.status) ? (
                   <TouchableOpacity
                     style={styles.modalBayarSingleBtn}
                     onPress={() => handleBayarSingle(selectedDetailFine)}
@@ -679,32 +767,39 @@ export default function PraktikanTagihanScreen() {
                     <Ionicons name="card-outline" size={18} color="#FFFFFF" />
                     <Text style={styles.modalBayarSingleBtnText}>Bayar</Text>
                   </TouchableOpacity>
-                ) : selectedDetailFine.status === 'MENUNGGU' ? (
-                  <View style={styles.modalPendingInfoBox}>
-                    <Ionicons name="time" size={16} color="#D97706" />
-                    <Text style={styles.modalPendingInfoText}>
-                      Bukti transfer sedang dalam antrean verifikasi
-                    </Text>
-                  </View>
+                ) : isFinePending(selectedDetailFine.status) ? (
+                  <>
+                    <View style={styles.modalPendingInfoBox}>
+                      <Ionicons name="time" size={16} color="#D97706" />
+                      <Text style={styles.modalPendingInfoText}>Menunggu konfirmasi Midtrans</Text>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.modalBayarSingleBtn}
+                      onPress={() => void startFinePayment(selectedDetailFine)}
+                      disabled={Boolean(payingFineId)}
+                    >
+                      <Text style={styles.modalBayarSingleBtnText}>Lanjutkan pembayaran</Text>
+                    </TouchableOpacity>
+                  </>
                 ) : (
                   <View style={styles.modalSettledInfoBox}>
                     <Ionicons
                       name="checkmark-circle"
                       size={16}
-                      color={selectedDetailFine.status === 'LUNAS' ? '#16A34A' : '#9333EA'}
+                      color={isFinePaid(selectedDetailFine.status) ? '#16A34A' : '#9333EA'}
                     />
                     <Text
                       style={[
                         styles.modalSettledInfoText,
                         {
                           color:
-                            selectedDetailFine.status === 'LUNAS'
+                            isFinePaid(selectedDetailFine.status)
                               ? '#16A34A'
                               : '#9333EA',
                         },
                       ]}
                     >
-                      {selectedDetailFine.status === 'LUNAS'
+                      {isFinePaid(selectedDetailFine.status)
                         ? `Telah diselesaikan pada ${selectedDetailFine.paymentDate || 'Semester Ini'}`
                         : 'Denda telah dibebaskan oleh otoritas laboratorium.'}
                     </Text>

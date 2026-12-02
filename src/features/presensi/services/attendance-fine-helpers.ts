@@ -94,6 +94,7 @@ export interface PrepareLeaveApprovalInput {
   studentId: string;
   labId: string;
   reviewedAt: string;
+  leaveRequestId?: string;
   existingAttendance?: AttendanceDoc | null;
   existingFine?: FineDoc | null;
 }
@@ -118,6 +119,7 @@ export function prepareLeaveApprovalEffects(
     ? {
         ...input.existingAttendance,
         status: "EXCUSED",
+        ...(input.leaveRequestId ? { leaveRequestId: input.leaveRequestId } : {}),
       }
     : {
         id: deterministicId,
@@ -125,6 +127,7 @@ export function prepareLeaveApprovalEffects(
         labId: input.labId.trim() || "lab-default",
         studentId: input.studentId.trim(),
         status: "EXCUSED",
+        ...(input.leaveRequestId ? { leaveRequestId: input.leaveRequestId } : {}),
         isLate: false,
         lateMinutes: 0,
       };

@@ -10,6 +10,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 
 import { firebaseAuth, firestore } from '@/services/firebase';
 import { registerForPushNotificationsAsync } from '@/services/notification-service';
+import { removePushDevice, savePushDevice } from '@/features/notifications/push-device';
 import { isValidAppRole } from '@/features/asprak/role-utils';
 import type { Role, User } from '@/types';
 
@@ -85,9 +86,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const token = await registerForPushNotificationsAsync();
         if (token && isMounted) {
-          await updateDoc(doc(firestore, 'users', authUser.uid), {
-            expoPushToken: token,
-          });
+          await savePushDevice(authUser.uid, token);
         }
       } catch (tokenErr) {
         console.warn('[AuthContext] Gagal menyinkronkan token push:', tokenErr);
@@ -144,6 +143,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setError(null);
     if (authUser) {
       try {
+        await removePushDevice(authUser.uid);
         await updateDoc(doc(firestore, 'users', authUser.uid), {
           expoPushToken: null,
         });
