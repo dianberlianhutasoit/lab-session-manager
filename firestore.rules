@@ -31,11 +31,25 @@ rules_version = '2';
 //      - createdAt: string | timestamp (optional)
 //      - updatedAt: string | timestamp (optional)
 //
-// 3. Collection: labs (Dev A / Aslab Owned)
+// 3a. Collection: rooms (Aslab Owned) — Laboratorium sebagai ruangan fisik, mis. "Lab A"
+//    Document ID: {roomId}
+//    Fields:
+//      - id: string (optional, == roomId, <= 128 chars)
+//      - name: string (required, 1..100 chars)
+//      - building: string (required, 1..100 chars)
+//      - address: string (optional, <= 200 chars)
+//      - latitude / longitude: number (required, titik geofence presensi)
+//      - radiusMeters: number (required, > 0 && <= 100000)
+//      - capacity: number (optional, 0..10000)
+//      - isActive: bool (optional; false = dihapus / soft delete)
+//      - createdAt / updatedAt: string | timestamp (optional)
+//
+// 3. Collection: labs (Dev A / Aslab Owned) — Kelas praktikum, ditempatkan di satu rooms
 //    Document ID: {labId}
 //    Fields:
 //      - id: string (optional, == labId, <= 128 chars)
 //      - courseId: string (optional, <= 128 chars)
+//      - roomId: string (optional, <= 128 chars; ruangan tempat kelas dilaksanakan)
 //      - name: string (required, 1..150 chars)
 //      - aslabId: string (optional, <= 128 chars)
 //      - location: map (optional: { name, address, latitude, longitude })
@@ -226,7 +240,7 @@ service cloud.firestore {
       );
     }
 
-    // [DIUBAH] Role baku: aslab, asprak, praktikan (alias 'asisten' dihapus)
+    // [DIUBAH] Hanya tiga role baku: aslab, asprak, praktikan
     function isAsprak() {
       return isAuthenticated() && (
         hasTokenRole('asprak') || hasProfileRole('asprak')
@@ -389,14 +403,16 @@ service cloud.firestore {
 
     function isValidLab(data, labId) {
       return data.keys().hasAll(['name']) &&
+        // [DIUBAH] roomId: ruangan (rooms) tempat kelas dilaksanakan
         data.keys().hasOnly([
-          'id', 'courseId', 'name', 'aslabId', 'location',
+          'id', 'courseId', 'roomId', 'name', 'aslabId', 'location',
           'radiusMeters', 'attendanceConfig', 'code', 'building',
           'latitude', 'longitude', 'radius', 'capacity',
           'description', 'isActive', 'createdAt', 'updatedAt'
         ]) &&
         (!('id' in data) || (data.id is string && data.id == labId && data.id.size() <= 128)) &&
         isValidOptionalString(data, 'courseId', 0, 128) &&
+        isValidOptionalString(data, 'roomId', 0, 128) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 150 &&
         isValidOptionalString(data, 'aslabId', 0, 128) &&
         (!('location' in data) || isValidLabLocation(data.location)) &&
@@ -418,10 +434,31 @@ service cloud.firestore {
         isValidOptionalTimestampOrIso(data, 'updatedAt');
     }
 
+    // [DIUBAH] Laboratorium sebagai ruangan fisik (koleksi rooms)
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll(['name', 'building', 'latitude', 'longitude', 'radiusMeters']) &&
+        data.keys().hasOnly([
+          'id', 'name', 'building', 'address', 'latitude', 'longitude',
+          'radiusMeters', 'capacity', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        (!('id' in data) || (data.id is string && data.id == roomId && data.id.size() <= 128)) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.building is string && data.building.size() >= 1 && data.building.size() <= 100 &&
+        isValidOptionalString(data, 'address', 0, 200) &&
+        isValidLatitude(data.latitude) &&
+        isValidLongitude(data.longitude) &&
+        data.radiusMeters is number && data.radiusMeters > 0 && data.radiusMeters <= 100000 &&
+        (!('capacity' in data) || (data.capacity is number && data.capacity >= 0 && data.capacity <= 10000)) &&
+        (!('isActive' in data) || data.isActive is bool) &&
+        isValidOptionalTimestampOrIso(data, 'createdAt') &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
     function matchesLabMemberRole(data) {
       let profile = get(/databases/$(database)/documents/users/$(data.userId));
       let role = profile.data.get('role', '');
-      return role == data.role || (role == 'asisten' && data.role == 'asprak');
+      // [DIUBAH] Role pengguna harus sama persis dengan role keanggotaan (asprak / praktikan)
+      return role == data.role;
     }
 
     function isValidLabMember(data, memberId) {
@@ -697,6 +734,14 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create, update: if isAslab() && isValidCourse(request.resource.data, courseId);
       allow delete: if isAslab();
+    }
+
+    // [DIUBAH] Laboratorium (ruangan): semua pengguna login boleh membaca,
+    // hanya aslab yang menulis; penghapusan lewat isActive: false (soft delete).
+    match /rooms/{roomId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAslab() && isValidRoom(request.resource.data, roomId);
+      allow delete: if false;
     }
 
     match /labs/{labId} {
