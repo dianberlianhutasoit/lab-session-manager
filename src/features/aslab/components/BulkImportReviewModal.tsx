@@ -18,8 +18,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AslabHeader } from '@/components/aslab/aslab-header';
-import type { User } from '@/types';
-import { validateBulkLabRow, validateBulkMemberRow } from '../bulk-import-utils';
+import type { LabDoc, User } from '@/types';
+import { validateBulkLabRows, validateBulkMemberRows } from '../bulk-import-utils';
 import type { BulkImportType, BulkLabRow, BulkMemberRow } from '../types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -44,6 +44,9 @@ interface BulkImportReviewModalProps {
   labRows: BulkLabRow[];
   memberRows: BulkMemberRow[];
   users: User[];
+  existingLabs?: readonly (Pick<LabDoc, 'id' | 'name' | 'courseId'> & { isActive?: boolean })[];
+  targetCourseId?: string;
+  existingActiveMemberUserIds?: readonly string[];
   onUpdateLabRows: (rows: BulkLabRow[]) => void;
   onUpdateMemberRows: (rows: BulkMemberRow[]) => void;
   onClose: () => void;
@@ -160,6 +163,9 @@ export function BulkImportReviewModal({
   labRows,
   memberRows,
   users,
+  existingLabs,
+  targetCourseId,
+  existingActiveMemberUserIds,
   onUpdateLabRows,
   onUpdateMemberRows,
   onClose,
@@ -187,11 +193,10 @@ export function BulkImportReviewModal({
     field: keyof Omit<BulkLabRow, 'rowId' | 'rowNumber' | 'decision' | 'errors'>,
     value: string
   ) => {
-    onUpdateLabRows(
-      labRows.map((row) =>
-        row.rowId === rowId ? validateBulkLabRow({ ...row, [field]: value }) : row
-      )
+    const updated = labRows.map((row) =>
+      row.rowId === rowId ? { ...row, [field]: value } : row
     );
+    onUpdateLabRows(validateBulkLabRows(updated, existingLabs, targetCourseId));
   };
 
   const handleLabDecision = (rowId: string, decision: Decision) => {
@@ -203,12 +208,11 @@ export function BulkImportReviewModal({
     field: 'userId' | 'email' | 'nim' | 'name',
     value: string
   ) => {
+    const updated = memberRows.map((row) =>
+      row.rowId === rowId ? { ...row, [field]: value } : row
+    );
     onUpdateMemberRows(
-      memberRows.map((row) =>
-        row.rowId === rowId
-          ? validateBulkMemberRow({ ...row, [field]: value }, expectedRole, users)
-          : row
-      )
+      validateBulkMemberRows(updated, expectedRole, users, existingActiveMemberUserIds)
     );
   };
 
@@ -221,10 +225,10 @@ export function BulkImportReviewModal({
   const handleAddEmptyRow = () => {
     if (isLabMode) {
       const nextNum = labRows.length + 2;
-      const newRow = validateBulkLabRow({
+      const newDraft = {
         rowId: `lab-manual-${Date.now().toString(36)}`,
         rowNumber: nextNum,
-        decision: 'accepted',
+        decision: 'accepted' as const,
         name: '',
         building: 'Gedung Fasilkom',
         address: '',
@@ -233,24 +237,27 @@ export function BulkImportReviewModal({
         radiusMeters: '30',
         gracePeriodMinutes: '15',
         lateFineAmount: '10000',
-      });
-      onUpdateLabRows([...labRows, newRow]);
+      };
+      onUpdateLabRows(validateBulkLabRows([...labRows, newDraft], existingLabs, targetCourseId));
     } else {
       const nextNum = memberRows.length + 2;
-      const newRow = validateBulkMemberRow(
-        {
-          rowId: `member-manual-${Date.now().toString(36)}`,
-          rowNumber: nextNum,
-          decision: 'accepted',
-          userId: '',
-          email: '',
-          nim: '',
-          name: '',
-        },
-        expectedRole,
-        users
+      const newDraft = {
+        rowId: `member-manual-${Date.now().toString(36)}`,
+        rowNumber: nextNum,
+        decision: 'accepted' as const,
+        userId: '',
+        email: '',
+        nim: '',
+        name: '',
+      };
+      onUpdateMemberRows(
+        validateBulkMemberRows(
+          [...memberRows, newDraft],
+          expectedRole,
+          users,
+          existingActiveMemberUserIds
+        )
       );
-      onUpdateMemberRows([...memberRows, newRow]);
     }
   };
 
