@@ -279,8 +279,10 @@ export default function StatusPembayaranScreen() {
     }
   };
 
+  // Kembali ke halaman Tagihan yang sudah ada di tumpukan (tidak membuat salinan baru)
+  // sekaligus memilih tabnya; bila belum ada, halaman ini diganti dengan halaman Tagihan.
   const goToTagihan = (tab: 'tagihan' | 'riwayat') =>
-    router.replace(`/praktikan/tagihan?tab=${tab}` as Href);
+    router.dismissTo(`/praktikan/tagihan?tab=${tab}` as Href);
 
   const goBack = () => {
     if (router.canGoBack()) router.back();
