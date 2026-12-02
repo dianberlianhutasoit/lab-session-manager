@@ -26,6 +26,7 @@ const HIDDEN_ON_ROUTES = new Set(['notifikasi', 'keuangan', 'lab/[id]', 'jadwal'
  */
 const PARENT_TAB_OF_ROUTE: Record<string, string> = {
   'praktikum/[id]': 'labs',
+  'kelas/[id]': 'labs',
 };
 
 /**
