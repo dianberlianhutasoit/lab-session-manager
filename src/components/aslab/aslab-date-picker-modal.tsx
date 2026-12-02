@@ -56,25 +56,43 @@ interface AslabDatePickerModalProps {
   visible: boolean;
   /** Tanggal terpilih, format YYYY-MM-DD */
   value: string;
+  /** Opsional: tanggal yang diberi titik penanda (mis. tanggal yang memiliki sesi). */
+  markedDates?: Set<string>;
   onSelect: (dateStr: string) => void;
   onClose: () => void;
 }
 
 /**
- * Kalender "Pilih Tanggal" — tampilan identik dengan filter tanggal di halaman Jadwal Praktikum
- * (navigasi bulan, grid Sen–Min, tombol Hari Ini & Tutup).
+ * Kalender "Pilih Tanggal" — tampilan identik dengan filter tanggal di halaman Jadwal
+ * role Asisten Praktikum (navigasi bulan, grid Sen–Min, tombol Hari Ini & Tutup).
  */
-export function AslabDatePickerModal({ visible, value, onSelect, onClose }: AslabDatePickerModalProps) {
+export function AslabDatePickerModal({
+  visible,
+  value,
+  markedDates,
+  onSelect,
+  onClose,
+}: AslabDatePickerModalProps) {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       {visible ? (
-        <DatePickerContent value={value} onSelect={onSelect} onClose={onClose} />
+        <DatePickerContent
+          value={value}
+          markedDates={markedDates}
+          onSelect={onSelect}
+          onClose={onClose}
+        />
       ) : null}
     </Modal>
   );
 }
 
-function DatePickerContent({ value, onSelect, onClose }: Omit<AslabDatePickerModalProps, 'visible'>) {
+function DatePickerContent({
+  value,
+  markedDates,
+  onSelect,
+  onClose,
+}: Omit<AslabDatePickerModalProps, 'visible'>) {
   // Bulan yang ditampilkan dimulai dari bulan tanggal terpilih
   const [monthRef, setMonthRef] = useState<Date>(() => {
     const d = value ? new Date(`${value}T00:00:00`) : new Date();
@@ -150,6 +168,9 @@ function DatePickerContent({ value, onSelect, onClose }: Omit<AslabDatePickerMod
                 >
                   {cell.day}
                 </Text>
+                {markedDates?.has(cell.dateStr) ? (
+                  <View style={[styles.modalCellDot, isSelected && styles.modalCellDotSelected]} />
+                ) : null}
               </TouchableOpacity>
             );
           })}
@@ -211,49 +232,52 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLOR_TEXT_DARK,
   },
+  // Style di bawah mengikuti kalender filter Jadwal role Asisten Praktikum ((main)/explore.tsx)
   modalMonthNavRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: s(8),
     marginBottom: s(12),
   },
   modalNavBtn: {
     padding: s(6),
-    borderRadius: s(10),
-    backgroundColor: '#FDF2F4',
   },
   modalMonthNavTitle: {
     fontSize: s(15),
     fontWeight: '700',
-    color: COLOR_TEXT_DARK,
+    color: COLOR_MAROON,
   },
   modalWeekHeaderRow: {
     flexDirection: 'row',
-    marginBottom: s(6),
+    justifyContent: 'space-around',
+    marginBottom: s(8),
   },
   modalWeekHeaderDay: {
-    flex: 1,
+    width: `${100 / 7}%`,
     textAlign: 'center',
-    fontSize: s(11.5),
+    fontSize: s(12),
     fontWeight: '600',
     color: COLOR_TEXT_MUTED,
   },
   modalDaysGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    marginBottom: s(14),
   },
   modalDayCell: {
     width: `${100 / 7}%`,
-    aspectRatio: 1,
+    height: s(38),
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: s(10),
+    marginVertical: s(2),
   },
   modalDayCellSelected: {
     backgroundColor: COLOR_MAROON,
   },
   modalDayCellOutside: {
-    opacity: 0.4,
+    opacity: 0.35,
   },
   modalDayCellText: {
     fontSize: s(13),
@@ -266,34 +290,44 @@ const styles = StyleSheet.create({
   modalDayCellTextOutside: {
     color: COLOR_TEXT_MUTED,
   },
+  modalCellDot: {
+    width: s(4),
+    height: s(4),
+    borderRadius: s(2),
+    backgroundColor: COLOR_MAROON,
+    marginTop: s(2),
+  },
+  modalCellDotSelected: {
+    backgroundColor: '#FFFFFF',
+  },
   modalFooterRow: {
     flexDirection: 'row',
+    justifyContent: 'flex-end',
     gap: s(10),
-    marginTop: s(14),
+    paddingTop: s(10),
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
   },
   modalTodayBtn: {
-    flex: 1,
-    paddingVertical: s(11),
+    paddingVertical: s(8),
+    paddingHorizontal: s(14),
     borderRadius: s(12),
-    borderWidth: 1,
-    borderColor: COLOR_MAROON,
-    alignItems: 'center',
+    backgroundColor: '#FDE8EC',
   },
   modalTodayBtnText: {
     fontSize: s(13),
-    fontWeight: '700',
+    fontWeight: '600',
     color: COLOR_MAROON,
   },
   modalCloseBtn: {
-    flex: 1,
-    paddingVertical: s(11),
+    paddingVertical: s(8),
+    paddingHorizontal: s(14),
     borderRadius: s(12),
-    backgroundColor: COLOR_MAROON,
-    alignItems: 'center',
+    backgroundColor: '#F1F5F9',
   },
   modalCloseBtnText: {
     fontSize: s(13),
-    fontWeight: '700',
-    color: '#FFFFFF',
+    fontWeight: '600',
+    color: COLOR_TEXT_MUTED,
   },
 });
