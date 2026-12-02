@@ -2,7 +2,7 @@ import { File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 import * as XLSX from 'xlsx';
 
-import type { User } from '@/types';
+import type { LabDoc, User } from '@/types';
 import type {
   BulkImportType,
   BulkLabRow,
@@ -142,8 +142,26 @@ export async function downloadBulkTemplate(
 }
 
 // ============================================================
-// ROW VALIDATION (LIVE EDITABLE REVIEW SCREEN)
+// ROW VALIDATION & DUPLICATE DETECTION (LIVE EDITABLE REVIEW)
 // ============================================================
+
+function parseStrictNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) return null;
+  const num = Number(trimmed);
+  return Number.isFinite(num) ? num : null;
+}
+
+function parseStrictInteger(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^-?\d+$/.test(trimmed)) return null;
+  const num = Number(trimmed);
+  return Number.isSafeInteger(num) ? num : null;
+}
+
+function normalizeLabNameKey(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, ' ');
+}
 
 export function validateBulkLabRow(row: Omit<BulkLabRow, 'errors'>): BulkLabRow {
   const errors: string[] = [];
@@ -155,38 +173,77 @@ export function validateBulkLabRow(row: Omit<BulkLabRow, 'errors'>): BulkLabRow 
     errors.push('Gedung/lokasi wajib diisi.');
   }
 
-  const lat = Number.parseFloat(row.latitude);
-  if (Number.isNaN(lat) || lat < -90 || lat > 90) {
+  const lat = parseStrictNumber(row.latitude);
+  if (lat === null || lat < -90 || lat > 90) {
     errors.push('Latitude harus antara -90 s/d 90.');
   }
 
-  const lng = Number.parseFloat(row.longitude);
-  if (Number.isNaN(lng) || lng < -180 || lng > 180) {
+  const lng = parseStrictNumber(row.longitude);
+  if (lng === null || lng < -180 || lng > 180) {
     errors.push('Longitude harus antara -180 s/d 180.');
   }
 
-  const radius = Number.parseFloat(row.radiusMeters);
-  if (Number.isNaN(radius) || radius <= 0) {
+  const radius = parseStrictNumber(row.radiusMeters);
+  if (radius === null || radius <= 0) {
     errors.push('Radius presensi harus > 0 meter.');
   }
 
-  const grace = Number.parseInt(row.gracePeriodMinutes, 10);
-  if (Number.isNaN(grace) || grace < 0) {
-    errors.push('Toleransi keterlambatan minimal 0 menit.');
+  const grace = parseStrictInteger(row.gracePeriodMinutes);
+  if (grace === null || grace < 0) {
+    errors.push('Toleransi keterlambatan harus bilangan bulat minimal 0 menit.');
   }
 
-  const fine = Number.parseInt(row.lateFineAmount, 10);
-  if (Number.isNaN(fine) || fine < 0) {
-    errors.push('Nominal denda minimal Rp0.');
+  const fine = parseStrictInteger(row.lateFineAmount);
+  if (fine === null || fine < 0) {
+    errors.push('Nominal denda harus bilangan bulat minimal Rp0.');
   }
 
   return { ...row, errors };
 }
 
+/**
+ * Validasi batch baris Bulk Lab termasuk deteksi duplikat dalam satu file
+ * serta bentrok dengan laboratorium aktif yang sudah ada pada mata kuliah target.
+ */
+export function validateBulkLabRows(
+  rows: readonly Omit<BulkLabRow, 'errors'>[],
+  existingLabs: readonly Pick<LabDoc, 'id' | 'name' | 'courseId' | 'isActive'>[] = [],
+  targetCourseId?: string
+): BulkLabRow[] {
+  const existingNameKeys = new Set(
+    existingLabs
+      .filter((lab) => lab.isActive !== false && (!targetCourseId || lab.courseId === targetCourseId))
+      .map((lab) => normalizeLabNameKey(lab.name))
+      .filter(Boolean)
+  );
+
+  const seenInFile = new Map<string, number>();
+
+  return rows.map((rawRow) => {
+    const validated = validateBulkLabRow(rawRow);
+    const errors = [...validated.errors];
+    const nameKey = normalizeLabNameKey(validated.name);
+
+    if (nameKey) {
+      if (existingNameKeys.has(nameKey)) {
+        errors.push('Nama lab sudah terdaftar aktif pada mata kuliah target.');
+      }
+      const firstRowNum = seenInFile.get(nameKey);
+      if (firstRowNum !== undefined) {
+        errors.push(`Duplikat nama lab dalam file (sama dengan Baris #${firstRowNum}).`);
+      } else {
+        seenInFile.set(nameKey, validated.rowNumber);
+      }
+    }
+
+    return { ...validated, errors };
+  });
+}
+
 export function validateBulkMemberRow(
   row: Omit<BulkMemberRow, 'errors' | 'matchedUserId' | 'matchedUserName' | 'matchedUserRole'>,
   expectedRole: 'praktikan' | 'asprak',
-  users: User[]
+  users: readonly User[]
 ): BulkMemberRow {
   const errors: string[] = [];
   const cleanUserId = row.userId.trim();
@@ -223,6 +280,42 @@ export function validateBulkMemberRow(
   };
 }
 
+/**
+ * Validasi batch baris Bulk Anggota (Praktikan/Asprak) termasuk deteksi duplikat
+ * pengguna dalam satu file serta anggota yang sudah terdaftar aktif di lab target.
+ */
+export function validateBulkMemberRows(
+  rows: readonly Omit<
+    BulkMemberRow,
+    'errors' | 'matchedUserId' | 'matchedUserName' | 'matchedUserRole'
+  >[],
+  expectedRole: 'praktikan' | 'asprak',
+  users: readonly User[],
+  existingActiveMemberUserIds: readonly string[] = []
+): BulkMemberRow[] {
+  const existingSet = new Set(existingActiveMemberUserIds.filter(Boolean));
+  const seenUserIds = new Map<string, number>();
+
+  return rows.map((rawRow) => {
+    const validated = validateBulkMemberRow(rawRow, expectedRole, users);
+    const errors = [...validated.errors];
+
+    if (validated.matchedUserId) {
+      if (existingSet.has(validated.matchedUserId)) {
+        errors.push('Pengguna sudah terdaftar aktif pada lab target.');
+      }
+      const firstRowNum = seenUserIds.get(validated.matchedUserId);
+      if (firstRowNum !== undefined) {
+        errors.push(`Duplikat pengguna dalam file (sama dengan Baris #${firstRowNum}).`);
+      } else {
+        seenUserIds.set(validated.matchedUserId, validated.rowNumber);
+      }
+    }
+
+    return { ...validated, errors };
+  });
+}
+
 // ============================================================
 // FLEXIBLE HEADER NORMALIZATION & PARSER (CSV & XLSX)
 // ============================================================
@@ -253,51 +346,52 @@ function parseRawRecordsFromWorkbook(workbook: XLSX.WorkBook): Record<string, un
   });
 }
 
-export function parseLabRowsFromRecords(records: Record<string, unknown>[]): BulkLabRow[] {
-  return records
+export function parseLabRowsFromRecords(
+  records: Record<string, unknown>[],
+  existingLabs: readonly Pick<LabDoc, 'id' | 'name' | 'courseId' | 'isActive'>[] = [],
+  targetCourseId?: string
+): BulkLabRow[] {
+  const rawRows = records
     .filter((r) => Object.values(r).some((v) => String(v ?? '').trim() !== ''))
-    .map((record, index) =>
-      validateBulkLabRow({
-        rowId: `lab-row-${index + 1}-${Date.now().toString(36)}`,
-        rowNumber: index + 2,
-        decision: 'accepted',
-        name: pickCell(record, ['name', 'namalab', 'nama', 'labname', 'laboratorium']),
-        building: pickCell(record, ['building', 'gedung', 'locationname', 'lokasi']),
-        address: pickCell(record, ['address', 'alamat', 'ruang', 'room']),
-        latitude: pickCell(record, ['latitude', 'lat']),
-        longitude: pickCell(record, ['longitude', 'lng', 'lon', 'long']),
-        radiusMeters: pickCell(record, ['radiusmeters', 'radius', 'geofence']) || '30',
-        gracePeriodMinutes:
-          pickCell(record, ['graceperiodminutes', 'graceperiod', 'toleransi', 'toleransimenit']) ||
-          '15',
-        lateFineAmount:
-          pickCell(record, ['latefineamount', 'denda', 'nominaldenda', 'fine']) || '10000',
-      })
-    );
+    .map((record, index) => ({
+      rowId: `lab-row-${index + 1}-${Date.now().toString(36)}`,
+      rowNumber: index + 2,
+      decision: 'accepted' as const,
+      name: pickCell(record, ['name', 'namalab', 'nama', 'labname', 'laboratorium']),
+      building: pickCell(record, ['building', 'gedung', 'locationname', 'lokasi']),
+      address: pickCell(record, ['address', 'alamat', 'ruang', 'room']),
+      latitude: pickCell(record, ['latitude', 'lat']),
+      longitude: pickCell(record, ['longitude', 'lng', 'lon', 'long']),
+      radiusMeters: pickCell(record, ['radiusmeters', 'radius', 'geofence']) || '30',
+      gracePeriodMinutes:
+        pickCell(record, ['graceperiodminutes', 'graceperiod', 'toleransi', 'toleransimenit']) ||
+        '15',
+      lateFineAmount:
+        pickCell(record, ['latefineamount', 'denda', 'nominaldenda', 'fine']) || '10000',
+    }));
+
+  return validateBulkLabRows(rawRows, existingLabs, targetCourseId);
 }
 
 export function parseMemberRowsFromRecords(
   records: Record<string, unknown>[],
   expectedRole: 'praktikan' | 'asprak',
-  users: User[]
+  users: readonly User[],
+  existingActiveMemberUserIds: readonly string[] = []
 ): BulkMemberRow[] {
-  return records
+  const rawRows = records
     .filter((r) => Object.values(r).some((v) => String(v ?? '').trim() !== ''))
-    .map((record, index) =>
-      validateBulkMemberRow(
-        {
-          rowId: `member-row-${index + 1}-${Date.now().toString(36)}`,
-          rowNumber: index + 2,
-          decision: 'accepted',
-          userId: pickCell(record, ['userid', 'uid', 'id']),
-          email: pickCell(record, ['email', 'emailsso', 'mail']),
-          nim: pickCell(record, ['nim', 'npm', 'nrp']),
-          name: pickCell(record, ['name', 'nama', 'namalengkap']),
-        },
-        expectedRole,
-        users
-      )
-    );
+    .map((record, index) => ({
+      rowId: `member-row-${index + 1}-${Date.now().toString(36)}`,
+      rowNumber: index + 2,
+      decision: 'accepted' as const,
+      userId: pickCell(record, ['userid', 'uid', 'id']),
+      email: pickCell(record, ['email', 'emailsso', 'mail']),
+      nim: pickCell(record, ['nim', 'npm', 'nrp']),
+      name: pickCell(record, ['name', 'nama', 'namalengkap']),
+    }));
+
+  return validateBulkMemberRows(rawRows, expectedRole, users, existingActiveMemberUserIds);
 }
 
 export async function pickAndParseSpreadsheetFile(): Promise<{
