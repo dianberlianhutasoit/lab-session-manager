@@ -14,7 +14,7 @@ import type { PaymentDoc } from "@/features/payment/types";
 import { subscribeToCollection } from "@/services/firestore-service";
 import type { FineItem } from "@/types";
 import { Ionicons } from "@expo/vector-icons";
-import { Stack, useRouter } from "expo-router";
+import { Stack, useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -61,7 +61,13 @@ export default function PraktikanTagihanScreen() {
   const safeAreaInsets = useSafeAreaInsets();
   const { fines } = useSessionContext();
   const { profile } = useAuth();
-  const [activeTab, setActiveTab] = useState<TabType>("tagihan");
+  // ?tab=riwayat membuka tab Riwayat langsung (mis. dari halaman Status Pembayaran)
+  const { tab } = useLocalSearchParams<{ tab?: string }>();
+  // Tab aktif disimpan di parameter URL agar halaman lain (Status Pembayaran) bisa
+  // kembali ke halaman ini sekaligus memilih tabnya lewat router.dismissTo.
+  const activeTab: TabType = tab === "riwayat" ? "riwayat" : "tagihan";
+  const setActiveTab = (next: TabType) => router.setParams({ tab: next });
+  // 1 transaksi Midtrans hanya membayar 1 tagihan
   const [selectedFineId, setSelectedFineId] = useState<string | null>(null);
   const [selectedDetailFine, setSelectedDetailFine] = useState<FineItem | null>(
     null,
@@ -149,16 +155,20 @@ export default function PraktikanTagihanScreen() {
     setSelectedFineId((prev) => toggleSingleFineSelection(prev, id));
   };
 
+  /** Buka halaman Status Pembayaran untuk satu tagihan (status diperbarui real-time di sana). */
+  const openPaymentStatus = (fineId: string) => {
+    setSelectedDetailFine(null);
+    router.push(`/praktikan/status-pembayaran?fineId=${encodeURIComponent(fineId)}` as Href);
+  };
+
   const startFinePayment = async (item: FineItem) => {
     if (payingFineId) return;
     setPayingFineId(item.id);
     try {
       const payment = await chargeFinePayment({ fineId: item.id });
       await openMidtransSnap(payment.redirectUrl);
-      Alert.alert(
-        "Pembayaran diproses",
-        "Selesaikan pembayaran pada halaman Midtrans. Status tagihan akan diperbarui setelah server menerima konfirmasi pembayaran.",
-      );
+      // Setelah halaman Midtrans ditutup, tampilkan status pembayaran tagihan ini
+      openPaymentStatus(item.id);
     } catch (error) {
       Alert.alert(
         "Pembayaran gagal dibuka",
@@ -169,6 +179,29 @@ export default function PraktikanTagihanScreen() {
     } finally {
       setPayingFineId(null);
     }
+  };
+
+  /**
+   * Lanjutkan transaksi yang masih menunggu: buka lagi halaman Midtrans dari transaksi
+   * yang sudah ada (bukan membuat transaksi baru, yang akan ditolak server selama masih pending),
+   * lalu tampilkan halaman Status Pembayaran.
+   */
+  const continuePendingPayment = async (item: FineItem) => {
+    const pending = transactions.find(
+      (p) => p.fineId === item.id && p.status === "pending",
+    );
+    if (pending?.redirectUrl) {
+      try {
+        await openMidtransSnap(pending.redirectUrl);
+      } catch (error) {
+        Alert.alert(
+          "Halaman pembayaran gagal dibuka",
+          error instanceof Error ? error.message : "Coba lagi beberapa saat.",
+        );
+        return;
+      }
+    }
+    openPaymentStatus(item.id);
   };
 
   // 1. Bayar Tagihan Terpilih (1 transaksi = 1 fine)
@@ -492,7 +525,12 @@ export default function PraktikanTagihanScreen() {
             {transactions.length > 0 && (
               <View style={styles.groupedListContainer}>
                 {transactions.map((payment) => (
-                  <View key={payment.id} style={styles.listItemRow}>
+                  <TouchableOpacity
+                    key={payment.id}
+                    style={styles.listItemRow}
+                    onPress={() => openPaymentStatus(payment.fineId)}
+                    activeOpacity={0.7}
+                  >
                     <View style={styles.cardInfoCol}>
                       <Text style={styles.cardTitle}>
                         {myFines.find((fine) => fine.id === payment.fineId)
@@ -519,7 +557,7 @@ export default function PraktikanTagihanScreen() {
                             : "Menunggu"}
                       </Text>
                     </View>
-                  </View>
+                  </TouchableOpacity>
                 ))}
               </View>
             )}
@@ -770,7 +808,7 @@ export default function PraktikanTagihanScreen() {
                     </View>
                     <TouchableOpacity
                       style={styles.modalBayarSingleBtn}
-                      onPress={() => void startFinePayment(selectedDetailFine)}
+                      onPress={() => void continuePendingPayment(selectedDetailFine)}
                       disabled={Boolean(payingFineId)}
                     >
                       <Text style={styles.modalBayarSingleBtnText}>

@@ -32,6 +32,7 @@ import type {
   CourseDoc,
   LabDoc,
   LabMemberDoc,
+  SprintSessionDoc,
   User,
 } from '@/types';
 import type { AslabLabFormInput, CourseFormInput, TransferMemberPayload } from './types';
@@ -155,12 +156,16 @@ export function normalizeLabMemberDoc(
   };
 }
 
-export function normalizeUserDoc(id: string, raw: Record<string, unknown>): User {
+/**
+ * Mengubah dokumen users menjadi User. Hanya role baku (aslab, asprak, praktikan) yang diterima;
+ * dokumen dengan role lain mengembalikan null agar tidak salah masuk daftar (mis. dianggap praktikan).
+ */
+export function normalizeUserDoc(id: string, raw: Record<string, unknown>): User | null {
   const rawRole = raw.role;
-  const role: User['role'] =
-    rawRole === 'aslab' || rawRole === 'asprak' || rawRole === 'praktikan'
-      ? rawRole
-      : 'praktikan';
+  if (rawRole !== 'aslab' && rawRole !== 'asprak' && rawRole !== 'praktikan') {
+    return null;
+  }
+  const role: User['role'] = rawRole;
 
   return {
     id,
@@ -331,6 +336,51 @@ function buildLabDocument(id: string, aslabId: string, input: AslabLabFormInput,
     createdAt: createdAt ?? now,
     updatedAt: now,
   };
+}
+
+export interface AslabSessionInput {
+  labId: string;
+  courseId: string;
+  asprakId?: string;
+  title: string;
+  sessionNumber: number;
+  startAt: string;
+  endAt: string;
+}
+
+/** Membuat satu jadwal pertemuan (status SCHEDULED) untuk sebuah kelas. */
+export async function createSessionInFirestore(input: AslabSessionInput): Promise<SprintSessionDoc> {
+  const db = getFirestoreInstance();
+  const id = `session-${input.labId}-p${input.sessionNumber}-${Date.now().toString(36)}`
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .slice(0, 128);
+  const now = new Date().toISOString();
+  const payload: SprintSessionDoc = {
+    id,
+    labId: input.labId,
+    courseId: input.courseId,
+    asprakId: input.asprakId ?? '',
+    title: input.title,
+    sessionNumber: input.sessionNumber,
+    startAt: input.startAt,
+    endAt: input.endAt,
+    status: 'SCHEDULED',
+  };
+  const data = stripUndefined({
+    ...payload,
+    asprakId: input.asprakId || undefined,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  if (db) {
+    await setDoc(doc(db, ASLAB_COLLECTIONS.SESSIONS, id), data);
+  } else if (Platform.OS === 'web') {
+    await webSetDoc(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.SESSIONS, id), data);
+  } else {
+    throw new Error('Firebase Firestore tidak tersedia.');
+  }
+  return payload;
 }
 
 export async function createLabInFirestore(

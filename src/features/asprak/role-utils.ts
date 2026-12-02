@@ -1,6 +1,7 @@
 import type { Role } from "@/types";
 
-const VALID_ROLES: readonly Role[] = ["praktikan", "asisten", "asprak", "aslab"];
+/** Role baku aplikasi. Satu-satunya daftar role yang berlaku. */
+export const VALID_ROLES: readonly Role[] = ["praktikan", "asprak", "aslab"];
 
 /**
  * Memvalidasi apakah nilai role dari Firestore termasuk role aplikasi yang didukung.
@@ -10,15 +11,15 @@ export function isValidAppRole(value: unknown): value is Role {
 }
 
 /**
- * Mengembalikan true untuk pengguna dengan peran Asprak (termasuk alias legacy 'asisten').
+ * Mengembalikan true untuk pengguna dengan peran Asisten Praktikum (asprak).
  */
 export function isAsprakRole(role?: string | null): boolean {
-  return role === "asprak" || role === "asisten";
+  return role === "asprak";
 }
 
 /**
- * Mengembalikan true untuk seluruh peran pengelola lab (Asprak, Aslab, maupun legacy Asisten).
+ * Mengembalikan true untuk seluruh peran pengelola lab (asprak & aslab).
  */
 export function isStaffRole(role?: string | null): boolean {
-  return role === "asprak" || role === "aslab" || role === "asisten";
+  return role === "asprak" || role === "aslab";
 }

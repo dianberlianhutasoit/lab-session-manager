@@ -2,14 +2,28 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useMemo, useState } from 'react';
-import { Dimensions, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+  Alert,
+  Dimensions,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 
 import { AslabHeader } from '@/components/aslab/aslab-header';
 import { useAslab } from '@/features/aslab/aslab-context';
 import { AslabCourseFormModal } from '@/features/aslab/components/AslabCourseFormModal';
-import { AslabLabFormModal } from '@/features/aslab/components/AslabLabFormModal';
-import type { AslabLabFormInput, CourseFormInput } from '@/features/aslab/types';
-import type { LabDoc, SprintSessionDoc } from '@/types';
+import {
+  AslabSessionFormModal,
+  type ClassFormValues,
+  type ClassOption,
+} from '@/features/aslab/components/AslabSessionFormModal';
+import { buildRoomOptions, getLabPlace, toRoomOption } from '@/features/aslab/lab-place';
+import type { CourseFormInput } from '@/features/aslab/types';
+import type { LabDoc } from '@/types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -33,12 +47,10 @@ const STATUS_META: Record<ClassStatus, { label: string; bg: string; fg: string }
   needPraktikan: { label: 'Butuh Praktikan', bg: '#FFEDD5', fg: '#C2410C' },
 };
 
-const DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-
 interface ClassRow {
   lab: LabDoc;
-  room: string;
-  scheduleLabel: string;
+  building: string;
+  labName: string;
   praktikanCount: number;
   asprakCount: number;
   status: ClassStatus;
@@ -50,27 +62,9 @@ function formatRupiah(value: number): string {
     .replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
 }
 
-function formatClock(date: Date): string {
-  const hh = String(date.getHours()).padStart(2, '0');
-  const mm = String(date.getMinutes()).padStart(2, '0');
-  return `${hh}.${mm}`;
-}
-
-/**
- * Jadwal kelas diambil dari sesi terdekat yang akan datang;
- * bila tidak ada, dari sesi terakhir. Format: "Selasa, 13.00 – 15.00".
- */
-function getScheduleLabel(sessions: SprintSessionDoc[]): string {
-  const valid = sessions
-    .map((sess) => ({ start: new Date(sess.startAt), end: new Date(sess.endAt) }))
-    .filter(({ start }) => !Number.isNaN(start.getTime()))
-    .sort((a, b) => a.start.getTime() - b.start.getTime());
-  if (valid.length === 0) return 'Jadwal belum diatur';
-
-  const now = Date.now();
-  const picked = valid.find(({ end }) => end.getTime() >= now) ?? valid[valid.length - 1];
-  const endLabel = Number.isNaN(picked.end.getTime()) ? '' : ` – ${formatClock(picked.end)}`;
-  return `${DAY_NAMES[picked.start.getDay()]}, ${formatClock(picked.start)}${endLabel}`;
+function notify(title: string, message: string) {
+  if (Platform.OS === 'web') window.alert(`${title}\n\n${message}`);
+  else Alert.alert(title, message);
 }
 
 function pickCourseIcon(name: string): IconName {
@@ -87,7 +81,7 @@ function pickCourseIcon(name: string): IconName {
 
 export default function AslabPraktikumDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { courses, labs, labMembers, sessions, createLab, updateCourse } = useAslab();
+  const { courses, labs, labMembers, sessions, createLab, deleteLab, updateCourse } = useAslab();
 
   const [addClassOpen, setAddClassOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -97,7 +91,8 @@ export default function AslabPraktikumDetailScreen() {
   const classRows = useMemo<ClassRow[]>(() => {
     const activeMembers = labMembers.filter((m) => m.isActive !== false);
     return labs
-      .filter((lab) => lab.courseId === id)
+      // Kelas yang dihapus ditandai isActive: false (riwayat sesi & presensi tetap tersimpan)
+      .filter((lab) => lab.courseId === id && lab.isActive !== false)
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((lab) => {
         const members = activeMembers.filter((m) => m.labId === lab.id);
@@ -114,14 +109,13 @@ export default function AslabPraktikumDetailScreen() {
 
         return {
           lab,
-          room: lab.location?.name || lab.building || '-',
-          scheduleLabel: getScheduleLabel(sessions.filter((sess) => sess.labId === lab.id)),
+          ...getLabPlace(lab),
           praktikanCount,
           asprakCount,
           status,
         };
       });
-  }, [labs, labMembers, sessions, id]);
+  }, [labs, labMembers, id]);
 
   const totals = useMemo(() => {
     const classIds = new Set(classRows.map((r) => r.lab.id));
@@ -131,6 +125,19 @@ export default function AslabPraktikumDetailScreen() {
       asprak: new Set(members.filter((m) => m.role === 'asprak').map((m) => m.userId)).size,
     };
   }, [classRows, labMembers]);
+
+  // Daftar lab terdaftar (unik per nama lab) untuk rekomendasi kolom Lab.
+  const roomOptions = useMemo(() => buildRoomOptions(labs), [labs]);
+
+  // Kelas yang sudah ada pada praktikum ini (untuk mencegah nama kelas ganda).
+  const classOptions = useMemo<ClassOption[]>(() => {
+    const prefix = course ? `${course.name} - ` : '';
+    return classRows.map((row) => {
+      const label =
+        prefix && row.lab.name.startsWith(prefix) ? row.lab.name.slice(prefix.length) : row.lab.name;
+      return { labId: row.lab.id, label, room: toRoomOption(row.lab) };
+    });
+  }, [classRows, course]);
 
   const goBack = () => {
     if (router.canGoBack()) router.back();
@@ -151,7 +158,7 @@ export default function AslabPraktikumDetailScreen() {
     );
   }
 
-  const rooms = Array.from(new Set(classRows.map((r) => r.room).filter((r) => r !== '-')));
+  const rooms = Array.from(new Set(classRows.map((r) => r.labName).filter(Boolean)));
   // Ruangan berasal dari kelas; baris ini disembunyikan selama belum ada kelas berruangan.
   const roomLabel =
     rooms.length === 0
@@ -163,35 +170,62 @@ export default function AslabPraktikumDetailScreen() {
   const grace = course.attendanceConfig?.gracePeriodMinutes;
   const fine = course.attendanceConfig?.lateFineAmount;
 
-  // Informasi praktikum: grid dengan garis tipis (bukan card per item)
-  const infoGrid: { icon: IconName; value: string; label: string }[][] = [
-    [
-      {
-        icon: 'calendar-outline',
-        value: course.totalMeetings ? String(course.totalMeetings) : '-',
-        label: 'Pertemuan',
-      },
-      { icon: 'cash-outline', value: typeof fine === 'number' ? formatRupiah(fine) : '-', label: 'Denda' },
-      {
-        icon: 'alarm-outline',
-        value: typeof grace === 'number' ? `${grace} menit` : '-',
-        label: 'Toleransi',
-      },
-    ],
-    [
-      { icon: 'layers-outline', value: String(classRows.length), label: 'Total Kelas' },
-      { icon: 'people-outline', value: String(totals.praktikan), label: 'Total Praktikan' },
-      { icon: 'school-outline', value: String(totals.asprak), label: 'Total Asprak' },
-    ],
+  // Aturan praktikum: list per baris tanpa ikon, dipisah garis tipis.
+  // Ringkasan kelas (total kelas/praktikan/asprak) ditampilkan di judul bagian Kelas Praktikum.
+  const infoRows: { label: string; value: string }[] = [
+    {
+      label: 'Jumlah Pertemuan',
+      value: course.totalMeetings ? `${course.totalMeetings} pertemuan` : '-',
+    },
+    { label: 'Nominal Denda', value: typeof fine === 'number' ? formatRupiah(fine) : '-' },
+    {
+      label: 'Toleransi Keterlambatan',
+      value: typeof grace === 'number' ? `${grace} menit` : '-',
+    },
   ];
 
   const actions: { icon: IconName; label: string; onPress: () => void }[] = [
-    { icon: 'add-circle-outline', label: 'Tambah\nKelas', onPress: () => setAddClassOpen(true) },
-    { icon: 'create-outline', label: 'Edit\nPraktikum', onPress: () => setEditOpen(true) },
+    { icon: 'add-circle-outline', label: 'Tambah Kelas', onPress: () => setAddClassOpen(true) },
+    { icon: 'create-outline', label: 'Edit Praktikum', onPress: () => setEditOpen(true) },
   ];
 
-  const handleAddClass = async (input: AslabLabFormInput) => {
-    await createLab({ ...input, courseId: course.id });
+  /**
+   * Tambah Kelas = membuat dokumen `labs` untuk kelas baru:
+   * gedung (building), lab (location.address) beserta titik geofence lab terpilih,
+   * dan aturan keterlambatan praktikum. Jadwal pertemuan dibuat lewat Tambah Sesi.
+   */
+  const handleAddClass = async (values: ClassFormValues) => {
+    await createLab({
+      courseId: course.id,
+      name: `${course.name} - ${values.className}`,
+      building: values.building,
+      address: values.room.name,
+      latitude: values.room.latitude,
+      longitude: values.room.longitude,
+      radiusMeters: values.room.radiusMeters,
+      gracePeriodMinutes: grace ?? 15,
+      lateFineAmount: fine ?? 10000,
+    });
+  };
+
+  /** Hapus kelas setelah konfirmasi (soft delete: kelas disembunyikan, data riwayat tetap ada). */
+  const confirmDeleteClass = (labId: string, name: string) => {
+    const message = `Kelas "${name}" akan dihapus dari praktikum ini. Riwayat sesi dan presensi tetap tersimpan.`;
+    const run = async () => {
+      try {
+        await deleteLab(labId);
+      } catch (err) {
+        notify('Gagal menghapus kelas', err instanceof Error ? err.message : 'Coba lagi beberapa saat.');
+      }
+    };
+    if (Platform.OS === 'web') {
+      if (window.confirm(`Hapus Kelas\n\n${message}`)) void run();
+      return;
+    }
+    Alert.alert('Hapus Kelas', message, [
+      { text: 'Batal', style: 'cancel' },
+      { text: 'Hapus', style: 'destructive', onPress: () => void run() },
+    ]);
   };
 
   const handleEditCourse = async (input: CourseFormInput) => {
@@ -232,22 +266,15 @@ export default function AslabPraktikumDetailScreen() {
             </View>
           </View>
 
-          <View style={styles.infoGrid}>
-            {infoGrid.map((row, rowIdx) => (
-              <View key={`row-${rowIdx}`} style={[styles.infoRow, rowIdx > 0 && styles.infoRowDivider]}>
-                {row.map((item, idx) => (
-                  <View key={item.label} style={[styles.infoItem, idx > 0 && styles.infoItemDivider]}>
-                    <View style={styles.infoValueRow}>
-                      <Ionicons name={item.icon} size={14} color={COLOR_MAROON} />
-                      <Text style={styles.infoValue} numberOfLines={1} adjustsFontSizeToFit>
-                        {item.value}
-                      </Text>
-                    </View>
-                    <Text style={styles.infoLabel} numberOfLines={1}>
-                      {item.label}
-                    </Text>
-                  </View>
-                ))}
+          <View style={styles.infoList}>
+            {infoRows.map((row, idx) => (
+              <View key={row.label} style={[styles.infoRow, idx > 0 && styles.infoRowDivider]}>
+                <Text style={styles.infoLabel} numberOfLines={1}>
+                  {row.label}
+                </Text>
+                <Text style={styles.infoValue} numberOfLines={1}>
+                  {row.value}
+                </Text>
               </View>
             ))}
           </View>
@@ -262,16 +289,25 @@ export default function AslabPraktikumDetailScreen() {
               onPress={action.onPress}
               activeOpacity={0.85}
             >
-              <Ionicons name={action.icon} size={22} color="#FFFFFF" />
-              <Text style={styles.actionText}>{action.label}</Text>
+              <Ionicons name={action.icon} size={18} color="#FFFFFF" />
+              <Text style={styles.actionText} numberOfLines={1}>
+                {action.label}
+              </Text>
             </TouchableOpacity>
           ))}
         </View>
 
         {/* ================= KELAS PRAKTIKUM ================= */}
-        <View style={styles.sectionTitleRow}>
-          <Ionicons name="layers-outline" size={18} color={COLOR_MAROON} />
-          <Text style={styles.sectionTitle}>Kelas Praktikum ({classRows.length})</Text>
+        <View style={styles.sectionHeader}>
+          <View style={styles.sectionTitleRow}>
+            <Ionicons name="layers-outline" size={18} color={COLOR_MAROON} />
+            <Text style={styles.sectionTitle}>Kelas Praktikum ({classRows.length})</Text>
+          </View>
+          {classRows.length > 0 ? (
+            <Text style={styles.sectionSummary}>
+              {totals.praktikan} praktikan · {totals.asprak} asprak
+            </Text>
+          ) : null}
         </View>
 
         {classRows.length === 0 ? (
@@ -295,7 +331,7 @@ export default function AslabPraktikumDetailScreen() {
                 style={styles.card}
                 activeOpacity={0.85}
                 onPress={() =>
-                  router.push(`/(aslab)/lab/${encodeURIComponent(row.lab.id)}` as Href)
+                  router.push(`/(aslab)/kelas/${encodeURIComponent(row.lab.id)}` as Href)
                 }
               >
                 <View style={styles.classTop}>
@@ -307,22 +343,33 @@ export default function AslabPraktikumDetailScreen() {
                       {row.lab.name}
                     </Text>
                     <View style={styles.metaRow}>
-                      <Ionicons name="desktop-outline" size={13} color={COLOR_TEXT_MUTED} />
+                      <Ionicons name="business-outline" size={13} color={COLOR_TEXT_MUTED} />
                       <Text style={styles.metaText} numberOfLines={1}>
-                        {row.room}
+                        {row.building || '-'}
                       </Text>
                     </View>
                     <View style={styles.metaRow}>
-                      <Ionicons name="time-outline" size={13} color={COLOR_TEXT_MUTED} />
+                      <Ionicons name="desktop-outline" size={13} color={COLOR_TEXT_MUTED} />
                       <Text style={styles.metaText} numberOfLines={1}>
-                        {row.scheduleLabel}
+                        {row.labName || '-'}
                       </Text>
                     </View>
                   </View>
-                  <View style={[styles.statusPill, { backgroundColor: status.bg }]}>
-                    <Text style={[styles.statusPillText, { color: status.fg }]} numberOfLines={1}>
-                      {status.label}
-                    </Text>
+                  <View style={styles.classTopRight}>
+                    <View style={[styles.statusPill, { backgroundColor: status.bg }]}>
+                      <Text style={[styles.statusPillText, { color: status.fg }]} numberOfLines={1}>
+                        {status.label}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.deleteBtn}
+                      onPress={() => confirmDeleteClass(row.lab.id, row.lab.name)}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Hapus ${row.lab.name}`}
+                    >
+                      <Ionicons name="trash-outline" size={16} color="#B91C1C" />
+                    </TouchableOpacity>
                   </View>
                   <Ionicons name="chevron-forward" size={18} color={COLOR_TEXT_DARK} />
                 </View>
@@ -349,14 +396,17 @@ export default function AslabPraktikumDetailScreen() {
         )}
       </ScrollView>
 
-      <AslabLabFormModal
+      <AslabSessionFormModal
         visible={addClassOpen}
-        initialData={null}
-        courses={courses}
-        defaultCourseId={course.id}
-        createTitle="Tambah Kelas Praktikum"
+        totalMeetings={course.totalMeetings}
+        classes={classOptions}
+        rooms={roomOptions}
+        takenSessions={sessions.map((sess) => ({
+          labId: sess.labId,
+          sessionNumber: sess.sessionNumber,
+        }))}
         onClose={() => setAddClassOpen(false)}
-        onSubmit={handleAddClass}
+        onSubmitClass={handleAddClass}
       />
 
       <AslabCourseFormModal
@@ -443,43 +493,33 @@ const styles = StyleSheet.create({
     color: COLOR_TEXT_MUTED,
   },
 
-  /* Grid informasi dengan garis tipis */
-  infoGrid: {
+  /* List informasi: label kiri, nilai kanan, dipisah garis tipis */
+  infoList: {
     marginTop: s(14),
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: COLOR_DIVIDER,
   },
   infoRow: {
     flexDirection: 'row',
-    paddingVertical: s(10),
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: s(12),
+    paddingVertical: s(11),
   },
   infoRowDivider: {
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: COLOR_DIVIDER,
   },
-  infoItem: {
+  infoLabel: {
     flex: 1,
-    paddingHorizontal: s(8),
-    gap: s(2),
-  },
-  infoItemDivider: {
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderLeftColor: COLOR_DIVIDER,
-  },
-  infoValueRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: s(5),
+    fontSize: s(13),
+    color: COLOR_TEXT_MUTED,
   },
   infoValue: {
-    flexShrink: 1,
-    fontSize: s(14),
-    fontWeight: '800',
+    fontSize: s(13.5),
+    fontWeight: '700',
     color: COLOR_TEXT_DARK,
-  },
-  infoLabel: {
-    fontSize: s(11),
-    color: COLOR_TEXT_MUTED,
+    textAlign: 'right',
   },
 
   /* Tombol aksi */
@@ -487,13 +527,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: s(10),
   },
+  // Tombol ringkas satu baris (ikon + teks berdampingan)
   actionBtn: {
     flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: s(4),
-    paddingVertical: s(12),
-    borderRadius: s(14),
+    gap: s(6),
+    paddingVertical: s(10),
+    paddingHorizontal: s(8),
+    borderRadius: s(12),
     backgroundColor: COLOR_MAROON,
     shadowColor: COLOR_MAROON,
     shadowOffset: { width: 0, height: 3 },
@@ -502,18 +545,27 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   actionText: {
-    fontSize: s(12),
+    flexShrink: 1,
+    fontSize: s(13),
     fontWeight: '700',
     color: '#FFFFFF',
-    textAlign: 'center',
   },
 
   /* Kelas praktikum */
+  sectionHeader: {
+    marginTop: s(6),
+    gap: s(2),
+  },
   sectionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: s(8),
-    marginTop: s(6),
+  },
+  // Ringkasan kelas, sejajar dengan teks judul (setelah ikon)
+  sectionSummary: {
+    marginLeft: s(26),
+    fontSize: s(12),
+    color: COLOR_TEXT_MUTED,
   },
   sectionTitle: {
     fontSize: s(15),
@@ -536,6 +588,21 @@ const styles = StyleSheet.create({
   classText: {
     flex: 1,
     gap: s(2),
+  },
+  // Status di atas, tombol hapus di bawahnya
+  classTopRight: {
+    alignItems: 'flex-end',
+    alignSelf: 'stretch',
+    justifyContent: 'space-between',
+    gap: s(6),
+  },
+  deleteBtn: {
+    width: s(28),
+    height: s(28),
+    borderRadius: s(14),
+    backgroundColor: '#FEF2F2',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   className: {
     fontSize: s(14.5),

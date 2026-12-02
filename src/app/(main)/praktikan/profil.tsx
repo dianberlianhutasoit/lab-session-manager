@@ -48,7 +48,7 @@ export default function PraktikanProfilScreen() {
   const displayNim = profile?.nim ? `NIM ${profile.nim}` : 'NIM -';
   const displayEmail = profile?.email || '-';
   const displayRole =
-    profile?.role === 'asisten' ? 'Asisten Praktikum' : 'Praktikan';
+    profile?.role === 'asprak' ? 'Asisten Praktikum' : 'Praktikan';
 
   const handleConfirmLogout = async () => {
     try {

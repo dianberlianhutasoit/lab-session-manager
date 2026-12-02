@@ -66,7 +66,7 @@ export function LabActivitySheet({
 }: LabActivitySheetProps) {
   const insets = useSafeAreaInsets();
   const { profile } = useAuth();
-  const isAssistant = profile?.role === 'asisten' || profile?.role === 'asprak';
+  const isAssistant = profile?.role === 'asprak';
   const canManageLab = profile?.role === 'aslab' || isAssistant;
   const [isExpanded, setIsExpanded] = useState(false);
 

@@ -1,4 +1,5 @@
-export type Role = "praktikan" | "asisten" | "asprak" | "aslab";
+/** Role baku aplikasi: aslab (Asisten Laboratorium), asprak (Asisten Praktikum), praktikan. */
+export type Role = "praktikan" | "asprak" | "aslab";
 
 export type SessionStatus = "SCHEDULED" | "OPEN" | "CLOSED";
 

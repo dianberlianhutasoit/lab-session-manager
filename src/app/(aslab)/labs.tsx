@@ -101,7 +101,8 @@ export default function AslabPraktikumScreen() {
   const rows = useMemo<PraktikumRow[]>(() => {
     const labsByCourse = new Map<string, LabDoc[]>();
     for (const lab of labs) {
-      if (!lab.courseId) continue;
+      // Kelas yang dihapus (isActive: false) tidak dihitung
+      if (!lab.courseId || lab.isActive === false) continue;
       const list = labsByCourse.get(lab.courseId) ?? [];
       list.push(lab);
       labsByCourse.set(lab.courseId, list);

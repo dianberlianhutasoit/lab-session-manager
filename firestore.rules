@@ -226,10 +226,10 @@ service cloud.firestore {
       );
     }
 
+    // [DIUBAH] Role baku: aslab, asprak, praktikan (alias 'asisten' dihapus)
     function isAsprak() {
       return isAuthenticated() && (
-        hasTokenRole('asprak') || hasTokenRole('asisten') ||
-        hasProfileRole('asprak') || hasProfileRole('asisten')
+        hasTokenRole('asprak') || hasProfileRole('asprak')
       );
     }
 
@@ -241,8 +241,8 @@ service cloud.firestore {
 
     function isStaff() {
       return isAuthenticated() && (
-        ('role' in request.auth.token && request.auth.token.role in ['aslab', 'asprak', 'asisten']) ||
-        (hasUserDoc() && 'role' in getUserData() && getUserData().role in ['aslab', 'asprak', 'asisten'])
+        ('role' in request.auth.token && request.auth.token.role in ['aslab', 'asprak']) ||
+        (hasUserDoc() && 'role' in getUserData() && getUserData().role in ['aslab', 'asprak'])
       );
     }
 
@@ -364,7 +364,7 @@ service cloud.firestore {
         (!('uid' in data) || (data.uid is string && data.uid == userId && data.uid.size() <= 128)) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         isValidEmail(data.email) &&
-        data.role in ['aslab', 'asprak', 'asisten', 'praktikan'] &&
+        data.role in ['aslab', 'asprak', 'praktikan'] &&
         isValidNullableString(data, 'nim', 50) &&
         isValidOptionalTimestampOrIso(data, 'createdAt') &&
         isValidOptionalTimestampOrIso(data, 'updatedAt') &&
@@ -536,7 +536,7 @@ service cloud.firestore {
         data.get('lastUpdatedBy', '') == request.auth.uid &&
         (!changed.hasAny(['asprakId', 'assistantId']) || (
           asprakId != '' && asprakId == data.get('assistantId', '') &&
-          get(/databases/$(database)/documents/users/$(asprakId)).data.role in ['asprak', 'asisten']
+          get(/databases/$(database)/documents/users/$(asprakId)).data.role == 'asprak'
         ));
     }
 
