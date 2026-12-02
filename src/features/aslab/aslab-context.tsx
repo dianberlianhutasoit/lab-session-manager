@@ -2,6 +2,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { Platform } from 'react-native';
 
 import { useAuth } from '@/context/auth-context';
+import { useSessionContext } from '@/context/session-context';
+import { resolveActiveRoom, roomMirror } from '@/utils/attendance-location';
 import type {
   CourseDoc,
   FineDoc,
@@ -20,6 +22,7 @@ import {
   createLabInFirestore,
   createSessionInFirestore,
   deleteCourseInFirestore,
+  generateCourseCode,
   type AslabSessionInput,
   deleteLabInFirestore,
   normalizeLabDoc,
@@ -80,8 +83,13 @@ const AslabContext = createContext<AslabContextValue | undefined>(undefined);
 
 export function AslabProvider({ children }: { children: React.ReactNode }) {
   const { profile } = useAuth();
+  const { rooms } = useSessionContext();
   const [courses, setCourses] = useState<CourseDoc[]>([]);
-  const [labs, setLabs] = useState<LabDoc[]>([]);
+  const [labRecords, setLabs] = useState<LabDoc[]>([]);
+  const labs = useMemo(() => labRecords.map(lab => {
+    const room = resolveActiveRoom(rooms, lab.roomId);
+    return room ? { ...lab, ...roomMirror(room) } : lab;
+  }), [labRecords, rooms]);
   const [labMembers, setLabMembers] = useState<LabMemberDoc[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [sessions, setSessions] = useState<SprintSessionDoc[]>([]);
@@ -111,12 +119,13 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
           code: typeof data.code === 'string' ? data.code : 'MK',
           name: typeof data.name === 'string' ? data.name : 'Mata Kuliah',
           totalMeetings: typeof data.totalMeetings === 'number' ? data.totalMeetings : undefined,
+          isActive: data.isActive !== false,
           attendanceConfig: parseCourseAttendanceConfig(data.attendanceConfig),
           createdAt: typeof data.createdAt === 'string' ? data.createdAt : undefined,
           updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
         }),
         (items) => {
-          setCourses(items);
+          setCourses(items.filter(course => course.isActive !== false));
           onConnected();
         },
         onErr
@@ -276,14 +285,27 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
   const aslabId = profile?.id ?? '';
 
   const createCourse = useCallback(async (input: CourseFormInput) => {
+    const code = (input.code?.trim() || generateCourseCode(input.name)).toUpperCase();
+    if (courses.some(course => course.code.toUpperCase() === code)) {
+      throw new Error('Kode praktikum sudah digunakan.');
+    }
     const created = await createCourseInFirestore(input);
     if (Platform.OS === 'web') {
       setCourses((prev) => [created, ...prev]);
     }
     return created;
-  }, []);
+  }, [courses]);
 
   const updateCourse = useCallback(async (courseId: string, input: CourseFormInput) => {
+    const code = input.code?.trim().toUpperCase();
+    if (code && courses.some(course => course.id !== courseId && course.code.toUpperCase() === code)) {
+      throw new Error('Kode praktikum sudah digunakan.');
+    }
+    const classIds = new Set(labs.filter(lab => lab.courseId === courseId).map(lab => lab.id));
+    if (sessions.some(session => (session.courseId === courseId || classIds.has(session.labId)) &&
+        session.sessionNumber > input.totalMeetings)) {
+      throw new Error('Jumlah pertemuan tidak boleh kurang dari nomor sesi yang sudah digunakan.');
+    }
     await updateCourseInFirestore(courseId, input);
     if (Platform.OS === 'web') {
       setCourses((prev) =>
@@ -303,7 +325,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
         )
       );
     }
-  }, []);
+  }, [courses, labs, sessions]);
 
   const deleteCourse = useCallback(async (courseId: string) => {
     await deleteCourseInFirestore(courseId);

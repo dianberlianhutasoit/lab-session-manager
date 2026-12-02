@@ -389,13 +389,14 @@ service cloud.firestore {
     function isValidCourse(data, courseId) {
       return data.keys().hasAll(['code', 'name']) &&
         data.keys().hasOnly([
-          'id', 'code', 'name', 'totalMeetings', 'attendanceConfig', 'createdAt', 'updatedAt'
+          'id', 'code', 'name', 'totalMeetings', 'attendanceConfig', 'isActive', 'createdAt', 'updatedAt'
         ]) &&
         (!('id' in data) || (data.id is string && data.id == courseId && data.id.size() <= 128)) &&
         data.code is string && data.code.size() >= 1 && data.code.size() <= 32 &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 150 &&
         (!('totalMeetings' in data) ||
           (data.totalMeetings is int && data.totalMeetings >= 1 && data.totalMeetings <= 50)) &&
+        (!('isActive' in data) || data.isActive is bool) &&
         (!('attendanceConfig' in data) || isValidAttendanceConfig(data.attendanceConfig)) &&
         isValidOptionalTimestampOrIso(data, 'createdAt') &&
         isValidOptionalTimestampOrIso(data, 'updatedAt');
@@ -417,6 +418,7 @@ service cloud.firestore {
         isValidOptionalString(data, 'aslabId', 0, 128) &&
         (!('location' in data) || isValidLabLocation(data.location)) &&
         (
+          data.get('roomId', '') != '' ||
           ('radiusMeters' in data && data.radiusMeters is number && data.radiusMeters > 0 && data.radiusMeters <= 100000) ||
           ('radius' in data && data.radius is number && data.radius > 0 && data.radius <= 100000)
         ) &&
@@ -455,10 +457,15 @@ service cloud.firestore {
     }
 
     function matchesLabMemberRole(data) {
-      let profile = get(/databases/$(database)/documents/users/$(data.userId));
+      let profile = getAfter(/databases/$(database)/documents/users/$(data.userId));
       let role = profile.data.get('role', '');
       // [DIUBAH] Role pengguna harus sama persis dengan role keanggotaan (asprak / praktikan)
       return role == data.role;
+    }
+
+    function canActivateLabMember(data) {
+      return get(/databases/$(database)/documents/labs/$(data.labId)).data.get('isActive', true) == true &&
+        matchesLabMemberRole(data);
     }
 
     function isValidLabMember(data, memberId) {
@@ -573,6 +580,13 @@ service cloud.firestore {
       return lab.get('roomId', '') == '' ||
         (exists(/databases/$(database)/documents/rooms/$(lab.roomId)) &&
          get(/databases/$(database)/documents/rooms/$(lab.roomId)).data.get('isActive', true) != false);
+    }
+
+    function hasCanonicalLabCourse(lab) {
+      let courseId = lab.get('courseId', '');
+      return lab.get('roomId', '') == '' ||
+        (courseId != '' && 'attendanceConfig' in lab &&
+          get(/databases/$(database)/documents/courses/$(courseId)).data.get('isActive', true) == true);
     }
 
     function matchesRoomGeofence(labId) {
@@ -760,8 +774,11 @@ service cloud.firestore {
     // ===============================================================
     match /courses/{courseId} {
       allow read: if isAuthenticated();
-      allow create, update: if isAslab() && isValidCourse(request.resource.data, courseId);
-      allow delete: if isAslab();
+      allow create: if isAslab() &&
+        request.resource.data.keys().hasAll(['totalMeetings', 'isActive', 'createdAt']) &&
+        isValidCourse(request.resource.data, courseId);
+      allow update: if isAslab() && isValidCourse(request.resource.data, courseId);
+      allow delete: if false;
     }
 
     // [DIUBAH] Laboratorium (ruangan): semua pengguna login boleh membaca,
@@ -776,14 +793,16 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create: if isAslab() &&
         request.resource.data.aslabId == request.auth.uid &&
-        isValidLab(request.resource.data, labId) && hasActiveRoom(request.resource.data);
+        isValidLab(request.resource.data, labId) && hasActiveRoom(request.resource.data) &&
+        hasCanonicalLabCourse(request.resource.data);
       allow update: if isAslabOwnerOfLab(labId) &&
         (
           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['aslabId']) ||
           (!('aslabId' in resource.data) && request.resource.data.aslabId == '')
         ) &&
         isValidLab(request.resource.data, labId) &&
-        (request.resource.data.get('isActive', true) == false || hasActiveRoom(request.resource.data));
+        (request.resource.data.get('isActive', true) == false ||
+          (hasActiveRoom(request.resource.data) && hasCanonicalLabCourse(request.resource.data)));
       allow delete: if false;
     }
 
@@ -792,12 +811,14 @@ service cloud.firestore {
         (isPractitioner() && resource.data.userId == request.auth.uid);
       allow create: if isValidLabMember(request.resource.data, memberId) &&
         isAslabOwnerOfLab(request.resource.data.labId) &&
-        matchesLabMemberRole(request.resource.data);
+        canActivateLabMember(request.resource.data);
       allow update: if isAslabOwnerOfLab(resource.data.labId) &&
         request.resource.data.labId == resource.data.labId &&
         request.resource.data.userId == resource.data.userId &&
-        request.resource.data.role == resource.data.role &&
-        isValidLabMember(request.resource.data, memberId);
+        (request.resource.data.role == resource.data.role ||
+          (resource.data.get('isActive', true) == false && request.resource.data.get('isActive', true) == true)) &&
+        isValidLabMember(request.resource.data, memberId) &&
+        (request.resource.data.get('isActive', true) == false || canActivateLabMember(request.resource.data));
       allow delete: if false;
     }
 

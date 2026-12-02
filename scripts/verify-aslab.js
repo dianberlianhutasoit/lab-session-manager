@@ -419,6 +419,15 @@ const parsedLabRows = bulkUtils.parseLabRowsFromRecords(
   existingLabsFixture,
   'course-if101'
 );
+const [defaultedMaster] = bulkUtils.parseLabRowsFromRecords(
+  [{ name: 'A2', roomId: 'room-aktif' }], [], 'course-if101',
+  { gracePeriodMinutes: 0, lateFineAmount: 7500 }
+);
+assert(
+  defaultedMaster.roomId === 'room-aktif' && defaultedMaster.gracePeriodMinutes === '0' &&
+    defaultedMaster.lateFineAmount === '7500',
+  'Bulk 1 menyimpan ID ruangan dan memakai default course termasuk toleransi nol'
+);
 assert(
   parsedLabRows.length === 4 && parsedLabRows[0].errors.length === 0,
   'ASL-07: Bulk 1 XLSX mem-parse baris lab valid tanpa error'

@@ -352,7 +352,8 @@ function parseRawRecordsFromWorkbook(workbook: XLSX.WorkBook): Record<string, un
 export function parseLabRowsFromRecords(
   records: Record<string, unknown>[],
   existingLabs: readonly Pick<LabDoc, 'id' | 'name' | 'courseId' | 'isActive'>[] = [],
-  targetCourseId?: string
+  targetCourseId?: string,
+  defaults?: { gracePeriodMinutes: number; lateFineAmount: number }
 ): BulkLabRow[] {
   const rawRows = records
     .filter((r) => Object.values(r).some((v) => String(v ?? '').trim() !== ''))
@@ -369,9 +370,10 @@ export function parseLabRowsFromRecords(
       radiusMeters: pickCell(record, ['radiusmeters', 'radius', 'geofence']) || '30',
       gracePeriodMinutes:
         pickCell(record, ['graceperiodminutes', 'graceperiod', 'toleransi', 'toleransimenit']) ||
-        '15',
+        (defaults ? String(defaults.gracePeriodMinutes) : '15'),
       lateFineAmount:
-        pickCell(record, ['latefineamount', 'denda', 'nominaldenda', 'fine']) || '10000',
+        pickCell(record, ['latefineamount', 'denda', 'nominaldenda', 'fine']) ||
+        (defaults ? String(defaults.lateFineAmount) : '10000'),
     }));
 
   return validateBulkLabRows(rawRows, existingLabs, targetCourseId);

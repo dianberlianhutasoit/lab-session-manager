@@ -5,7 +5,7 @@ import {
   signOut,
   type User as FirebaseAuthUser,
 } from '@react-native-firebase/auth';
-import { doc, onSnapshot, runTransaction, setDoc, updateDoc } from '@react-native-firebase/firestore';
+import { doc, onSnapshot, runTransaction, setDoc } from '@react-native-firebase/firestore';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import { firebaseAuth, firestore } from '@/services/firebase';
@@ -68,7 +68,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         email: data.email,
         role: data.role,
         nim: typeof data.nim === 'string' ? data.nim : undefined,
-        expoPushToken: typeof data.expoPushToken === 'string' ? data.expoPushToken : null,
       });
       setStatus('authenticated');
       setError(null);
@@ -144,9 +143,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (authUser) {
       try {
         await removePushDevice(authUser.uid);
-        await updateDoc(doc(firestore, 'users', authUser.uid), {
-          expoPushToken: null,
-        });
       } catch (tokenErr) {
         console.warn('[AuthContext] Gagal membersihkan token push saat logout:', tokenErr);
       }

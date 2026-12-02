@@ -21,13 +21,13 @@ export interface User {
   role: Role;
   nim?: string;
   createdAt?: string;
-  expoPushToken?: string | null;
 }
 
 /**
  * Sprint 4 Contract — courses/{courseId} (Owned by Dev A)
  */
 export interface CourseDoc {
+  isActive?: boolean;
   id: string;
   code: string;
   name: string;

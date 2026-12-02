@@ -245,7 +245,7 @@ export default function AslabBulkInsertScreen() {
     setFileName(name);
     setSelectedRowId(null);
     if (isLabMode) {
-      setLabRows(withDefaultDecision(parseLabRowsFromRecords(records, labs, effectiveCourseId)));
+      setLabRows(withDefaultDecision(parseLabRowsFromRecords(records, labs, effectiveCourseId, targetCourse?.attendanceConfig)));
       setMemberRows([]);
     } else {
       setMemberRows(

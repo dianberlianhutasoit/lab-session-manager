@@ -304,13 +304,24 @@ async function main() {
     request(`${FIRESTORE}:commit`, authorized(user, 'POST', { writes }));
   const roomId = `rules-room-${aslabA.uid}`;
   const linkedLab = `rules-linked-lab-${aslabA.uid}`;
+  const linkedCourse = `rules-course-${aslabA.uid}`;
   const linkedSession = `rules-linked-session-${aslabA.uid}`;
   const geofence = { latitude: -7, longitude: 110, radiusMeters: 30 };
   const room = { name: 'Lab Fisik', building: 'Gedung A', ...geofence };
-  const linked = { name: 'Kelas Ruangan', radius: 30, roomId, attendanceConfig, aslabId: aslabA.uid };
+  const linked = { name: 'A1', courseId: linkedCourse, roomId, attendanceConfig, aslabId: aslabA.uid, isActive: true, createdAt: now };
   const writeSingle = (user, collection, id, data, mask) =>
     commitSession(user, [write(collection, id, data, mask)]);
   createdDocuments.push(['rooms', roomId], ['labs', linkedLab], ['sessions', linkedSession]);
+  createdDocuments.push(['courses', linkedCourse]);
+  const canonicalCourse = { code: 'UJI', name: 'Praktikum Uji', totalMeetings: 8, isActive: true, createdAt: now, attendanceConfig };
+  await expectAccess('Asprak tidak dapat membuat master praktikum', 403,
+    () => writeSingle(asprakA, 'courses', linkedCourse, canonicalCourse));
+  await expectAccess('Jumlah pertemuan harus integer', 403,
+    () => writeSingle(aslabA, 'courses', linkedCourse, { ...canonicalCourse, totalMeetings: 1.5 }));
+  await expectAccess('Aslab dapat membuat praktikum kanonis', 200,
+    () => writeSingle(aslabA, 'courses', linkedCourse, canonicalCourse));
+  await expectAccess('Master praktikum tidak dapat dihapus fisik', 403,
+    () => request(documentUrl('courses', linkedCourse), authorized(aslabA, 'DELETE')));
   await expectAccess('Lab tidak dapat menunjuk ruangan hilang', 403,
     () => writeSingle(aslabA, 'labs', linkedLab, linked));
   await expectAccess('Asprak tidak dapat menulis master ruangan', 403,
@@ -326,8 +337,27 @@ async function main() {
   await expectAccess('Lab tidak dapat menunjuk ruangan nonaktif', 403,
     () => writeSingle(aslabA, 'labs', linkedLab, linked));
   await expectAccess('Aslab dapat mengaktifkan kembali ruangan', 200, () => setRoomActive(true));
+  await expectAccess('Kelas tanpa mirror tidak dapat menunjuk praktikum hilang', 403,
+    () => writeSingle(aslabA, 'labs', linkedLab, { ...linked, courseId: 'missing' }));
   await expectAccess('Lab dapat menunjuk ruangan aktif', 200,
     () => writeSingle(aslabA, 'labs', linkedLab, linked));
+  const movedMember = `${linkedLab}_${praktikanA.uid}`;
+  const oldMember = `${labA}_${praktikanA.uid}`;
+  const transfer = role => commitSession(aslabA, [
+    write('labMembers', oldMember, { isActive: false, removedAt: now }, ['isActive', 'removedAt']),
+    write('labMembers', movedMember, { labId: linkedLab, userId: praktikanA.uid, role,
+      isActive: true, assignedAt: now }),
+  ]);
+  createdDocuments.push(['labMembers', movedMember]);
+  await expectAccess('Transfer role tidak cocok ditolak atomik', 403, () => transfer('asprak'));
+  await expectAccess('Transfer gagal mempertahankan keanggotaan asal', 200, async () => {
+    const result = await request(documentUrl('labMembers', oldMember), authorized(aslabA));
+    assert.equal(result.body.fields.isActive.booleanValue, true);
+    return result;
+  });
+  await expectAccess('Transfer anggota valid dapat dilakukan atomik', 200, () => transfer('praktikan'));
+  await expectAccess('Anggota asal dapat dipulihkan untuk fixture pengujian lain', 200,
+    () => writeSingle(aslabA, 'labMembers', oldMember, { isActive: true, removedAt: null }, ['isActive', 'removedAt']));
   await expectAccess('Aslab dapat menjadwalkan sesi lab tertaut', 200,
     () => writeSingle(aslabA, 'sessions', linkedSession, {
       labId: linkedLab, status: 'SCHEDULED', asprakId: asprakA.uid, assistantId: asprakA.uid,

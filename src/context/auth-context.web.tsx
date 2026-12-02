@@ -85,7 +85,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         email: data.email,
         role: data.role,
         nim: typeof data.nim === 'string' ? data.nim : undefined,
-        expoPushToken: typeof data.expoPushToken === 'string' ? data.expoPushToken : null,
       });
       setStatus('authenticated');
       setError(null);
