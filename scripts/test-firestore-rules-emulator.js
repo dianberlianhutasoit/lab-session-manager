@@ -271,8 +271,9 @@ async function main() {
     () => addMember(aslabA, legacyAssistant.uid, 'aslab'));
   await expectAccess('Role membership harus memakai asprak kanonis', 403,
     () => addMember(aslabA, legacyAssistant.uid, 'asisten'));
-  createdDocuments.push(['labMembers', `${legacyLab}_${legacyAssistant.uid}`]);
-  await expectAccess('Aslab dapat menugaskan asisten legacy sebagai Asprak', 200,
+  // Hanya tiga role baku (aslab, asprak, praktikan): pengguna dengan role di luar itu
+  // tidak dapat ditugaskan sebagai Asprak.
+  await expectAccess('Pengguna dengan role tidak baku tidak dapat ditugaskan sebagai Asprak', 403,
     () => addMember(aslabA, legacyAssistant.uid, 'asprak'));
 
   const pilotSession = `rules-pilot-${asprakA.uid}`;
