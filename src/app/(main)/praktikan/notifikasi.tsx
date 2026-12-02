@@ -87,12 +87,12 @@ export default function PraktikanNotifikasiScreen() {
           time: s.openedAt ? formatTimeAgo(s.openedAt) : 'Sedang berlangsung',
           category: 'sesi',
           isRead: readNotifIds.has(notifId),
-          targetRoute: profile?.role === 'asisten' ? '/' : `/praktikan/${s.id}`,
+          targetRoute: profile?.role === 'asprak' ? '/' : `/praktikan/${s.id}`,
         });
       });
 
     // 2. Status Pengajuan Izin
-    if (profile?.role === 'asisten') {
+    if (profile?.role === 'asprak') {
       // Untuk asisten: tampilkan pengajuan izin praktikan yang menunggu keputusan
       leaveRequests.forEach((l) => {
         const notifId = `notif-leave-${l.id}`;
@@ -262,7 +262,7 @@ export default function PraktikanNotifikasiScreen() {
               if (router.canGoBack()) {
                 router.back();
               } else {
-                router.replace((profile?.role === 'asisten' ? '/' : '/praktikan') as Href);
+                router.replace((profile?.role === 'asprak' ? '/' : '/praktikan') as Href);
               }
             }}
             activeOpacity={0.7}

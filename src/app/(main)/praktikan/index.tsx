@@ -372,7 +372,7 @@ export default function PraktikanHomeScreen() {
 
   const displayName = profile?.name ? profile.name.split(" ")[0] : "Nama";
 
-  if (profile?.role === 'asisten') {
+  if (profile?.role === 'asprak') {
     return <Redirect href={'/' as Href} />;
   }
 

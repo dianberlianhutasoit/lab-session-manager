@@ -154,7 +154,7 @@ export default function AslabJadwalScreen() {
   }, [schedules]);
 
   const assistants = useMemo(
-    () => users.filter((u) => u.role === 'asprak' || u.role === 'asisten'),
+    () => users.filter((u) => u.role === 'asprak'),
     [users]
   );
 
