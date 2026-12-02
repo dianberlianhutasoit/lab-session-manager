@@ -215,14 +215,26 @@ export default function AslabKelasDetailScreen() {
         </View>
 
         {/* ================= AKSI ================= */}
-        <TouchableOpacity
-          style={styles.actionBtn}
-          onPress={() => setAddSessionOpen(true)}
-          activeOpacity={0.85}
-        >
-          <Ionicons name="add-circle-outline" size={18} color="#FFFFFF" />
-          <Text style={styles.actionText}>Tambah Sesi</Text>
-        </TouchableOpacity>
+        <View style={styles.actionRow}>
+          <TouchableOpacity
+            style={styles.actionBtn}
+            onPress={() =>
+              router.push(`/(aslab)/kelas-anggota/${encodeURIComponent(lab.id)}` as Href)
+            }
+            activeOpacity={0.85}
+          >
+            <Ionicons name="people-outline" size={18} color="#FFFFFF" />
+            <Text style={styles.actionText}>Kelola Anggota</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.actionBtn}
+            onPress={() => setAddSessionOpen(true)}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="add-circle-outline" size={18} color="#FFFFFF" />
+            <Text style={styles.actionText}>Tambah Sesi</Text>
+          </TouchableOpacity>
+        </View>
 
         {/* ================= ASISTEN PRAKTIKUM ================= */}
         <SectionTitle icon="school-outline" title={`Asisten Praktikum (${members.asprak.length})`} />
@@ -458,7 +470,12 @@ const styles = StyleSheet.create({
   },
 
   /* Tombol aksi ringkas */
+  actionRow: {
+    flexDirection: 'row',
+    gap: s(10),
+  },
   actionBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
