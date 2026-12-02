@@ -31,6 +31,15 @@ import {
 } from './aslab-firestore';
 import type { AslabLabFormInput, CourseFormInput, TransferMemberPayload } from './types';
 
+function parseCourseAttendanceConfig(value: unknown): CourseDoc['attendanceConfig'] {
+  if (!value || typeof value !== 'object') return undefined;
+  const cfg = value as Record<string, unknown>;
+  if (typeof cfg.gracePeriodMinutes !== 'number' || typeof cfg.lateFineAmount !== 'number') {
+    return undefined;
+  }
+  return { gracePeriodMinutes: cfg.gracePeriodMinutes, lateFineAmount: cfg.lateFineAmount };
+}
+
 interface AslabContextValue {
   courses: CourseDoc[];
   labs: LabDoc[];
@@ -96,6 +105,8 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
           id,
           code: typeof data.code === 'string' ? data.code : 'MK',
           name: typeof data.name === 'string' ? data.name : 'Mata Kuliah',
+          totalMeetings: typeof data.totalMeetings === 'number' ? data.totalMeetings : undefined,
+          attendanceConfig: parseCourseAttendanceConfig(data.attendanceConfig),
           createdAt: typeof data.createdAt === 'string' ? data.createdAt : undefined,
           updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
         }),
@@ -272,7 +283,16 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       setCourses((prev) =>
         prev.map((c) =>
           c.id === courseId
-            ? { ...c, code: input.code.trim().toUpperCase(), name: input.name.trim() }
+            ? {
+                ...c,
+                code: input.code?.trim() ? input.code.trim().toUpperCase() : c.code,
+                name: input.name.trim(),
+                totalMeetings: input.totalMeetings,
+                attendanceConfig: {
+                  gracePeriodMinutes: input.gracePeriodMinutes,
+                  lateFineAmount: input.lateFineAmount,
+                },
+              }
             : c
         )
       );
@@ -300,7 +320,13 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
   const updateLab = useCallback(
     async (labId: string, input: AslabLabFormInput) => {
       const existing = labs.find((l) => l.id === labId);
-      const updated = await updateLabInFirestore(labId, aslabId, input, existing?.createdAt);
+      // Pertahankan aslab pembuat lab (aslabId tidak berubah saat lab diedit aslab lain)
+      const updated = await updateLabInFirestore(
+        labId,
+        existing ? existing.aslabId : aslabId,
+        input,
+        existing?.createdAt
+      );
       if (Platform.OS === 'web') {
         setLabs((prev) => prev.map((l) => (l.id === labId ? updated : l)));
       }
@@ -391,38 +417,16 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     return moved;
   }, []);
 
-  const ownedLabs = useMemo(
-    () => labs.filter((lab) => lab.aslabId === profile?.id),
-    [labs, profile?.id]
-  );
-  const ownedLabIds = useMemo(() => new Set(ownedLabs.map((lab) => lab.id)), [ownedLabs]);
-  const ownedLabMembers = useMemo(
-    () => labMembers.filter((member) => ownedLabIds.has(member.labId)),
-    [labMembers, ownedLabIds]
-  );
-  const ownedSessions = useMemo(
-    () => sessions.filter((session) => ownedLabIds.has(session.labId)),
-    [ownedLabIds, sessions]
-  );
-  const ownedSessionIds = useMemo(() => new Set(ownedSessions.map((session) => session.id)), [ownedSessions]);
-  const ownedAttendances = useMemo(
-    () => attendances.filter((item) => ownedSessionIds.has(item.sessionId)),
-    [attendances, ownedSessionIds]
-  );
-  const ownedFines = useMemo(
-    () => fines.filter((item) => Boolean(item.labId && ownedLabIds.has(item.labId))),
-    [fines, ownedLabIds]
-  );
-
+  // Setiap aslab berhak mengelola SEMUA lab, jadi data tidak difilter per aslabId.
   const value = useMemo<AslabContextValue>(
     () => ({
       courses,
-      labs: ownedLabs,
-      labMembers: ownedLabMembers,
+      labs,
+      labMembers,
       users,
-      sessions: ownedSessions,
-      attendances: ownedAttendances,
-      fines: ownedFines,
+      sessions,
+      attendances,
+      fines,
       loading,
       isLiveConnected,
       error,
@@ -440,12 +444,12 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       courses,
-      ownedLabs,
-      ownedLabMembers,
+      labs,
+      labMembers,
       users,
-      ownedSessions,
-      ownedAttendances,
-      ownedFines,
+      sessions,
+      attendances,
+      fines,
       loading,
       isLiveConnected,
       error,

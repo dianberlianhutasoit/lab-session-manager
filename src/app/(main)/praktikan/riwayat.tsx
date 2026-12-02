@@ -3,7 +3,6 @@ import { Stack, useRouter, type Href } from 'expo-router';
 import {
   Alert,
   Dimensions,
-  Image,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -16,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useSessionContext } from '@/context/session-context';
 import { useAuth } from '@/context/auth-context';
+import { BatikBackground } from '@/components/common/batik-background';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -224,11 +224,7 @@ export default function PraktikanRiwayatScreen() {
           { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(10) },
         ]}
       >
-        <Image
-          source={require('@/assets/images/bg_batik.png')}
-          style={StyleSheet.absoluteFill}
-          resizeMode="cover"
-        />
+        <BatikBackground />
 
         <View style={styles.headerContentRow}>
           <TouchableOpacity

@@ -11,7 +11,7 @@ type IconName = keyof typeof Ionicons.glyphMap;
 
 const TAB_ITEMS: { name: string; label: string; icon: IconName; iconActive: IconName }[] = [
   { name: 'index', label: 'Beranda', icon: 'home-outline', iconActive: 'home' },
-  { name: 'labs', label: 'Lab', icon: 'flask-outline', iconActive: 'flask' },
+  { name: 'labs', label: 'Praktikum', icon: 'flask-outline', iconActive: 'flask' },
   { name: 'members', label: 'Anggota', icon: 'people-outline', iconActive: 'people' },
   { name: 'bulk', label: 'Import', icon: 'cloud-upload-outline', iconActive: 'cloud-upload' },
   { name: 'profil', label: 'Profil', icon: 'person-outline', iconActive: 'person' },
@@ -19,6 +19,14 @@ const TAB_ITEMS: { name: string; label: string; icon: IconName; iconActive: Icon
 
 /** Rute (aslab) yang merupakan sub-halaman: navbar disembunyikan, sama seperti sub-halaman asprak. */
 const HIDDEN_ON_ROUTES = new Set(['notifikasi', 'keuangan', 'lab/[id]', 'jadwal']);
+
+/**
+ * Sub-halaman yang navbar-nya tetap tampil, dengan tab induk tetap ditandai aktif
+ * (pola drill-down: pengguna tetap tahu sedang di bagian mana).
+ */
+const PARENT_TAB_OF_ROUTE: Record<string, string> = {
+  'praktikum/[id]': 'labs',
+};
 
 /**
  * Navbar Aslab — gaya identik dengan navbar Asisten Praktikum
@@ -37,7 +45,10 @@ export function AslabTabBar({ state, emitter, navigateToTab }: BottomTabBarProps
       {TAB_ITEMS.map((item) => {
         const route = state.routes.find((r) => r.name === item.name);
         if (!route) return null;
-        const isActive = activeRouteName === item.name;
+        const isCurrentRoute = activeRouteName === item.name;
+        const isActive =
+          isCurrentRoute ||
+          (activeRouteName !== undefined && PARENT_TAB_OF_ROUTE[activeRouteName] === item.name);
 
         const onPress = () => {
           const event = emitter.emit({
@@ -45,7 +56,8 @@ export function AslabTabBar({ state, emitter, navigateToTab }: BottomTabBarProps
             target: route.key,
             canPreventDefault: true,
           });
-          if (!isActive && !event.defaultPrevented) {
+          // Dari sub-halaman, menekan tab induk kembali ke halaman utamanya
+          if (!isCurrentRoute && !event.defaultPrevented) {
             navigateToTab(route.key);
           }
         };

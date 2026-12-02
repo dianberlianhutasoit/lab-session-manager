@@ -2,7 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { Redirect, Stack, useRouter, type Href } from 'expo-router';
 import {
   Dimensions,
-  Image,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -13,9 +14,11 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import Svg, { Circle } from 'react-native-svg';
 import type { Schedule, Session } from '@/types';
 import { useSessionContext } from '@/context/session-context';
 import { useAuth } from '@/context/auth-context';
+import { BatikBackground } from '@/components/common/batik-background';
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -27,8 +30,114 @@ const COLOR_MAROON = "#64102A";
 const COLOR_TEXT_DARK = "#1E293B";
 const COLOR_TEXT_MUTED = "#64748B";
 const COLOR_DIVIDER = "#F1F5F9";
+const COLOR_HADIR = "#16A34A";
+const COLOR_TERLAMBAT = "#D97706";
+const COLOR_IZIN = "#7C3AED";
+
+const RING_SIZE = s(112);
+const RING_STROKE = s(12);
+
+/** Diagram cincin komposisi presensi: tepat waktu, terlambat, izin. */
+function PresenceRing({
+  hadir,
+  terlambat,
+  izin,
+  percent,
+}: {
+  hadir: number;
+  terlambat: number;
+  izin: number;
+  percent: number;
+}) {
+  const radius = (RING_SIZE - RING_STROKE) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const total = hadir + terlambat + izin;
+  const segments = [
+    { value: hadir, color: COLOR_HADIR },
+    { value: terlambat, color: COLOR_TERLAMBAT },
+    { value: izin, color: COLOR_IZIN },
+  ].filter((seg) => seg.value > 0);
+  // Celah kecil antar segmen agar batas warna terlihat jelas
+  const gap = segments.length > 1 ? s(3) : 0;
+
+  let offset = 0;
+  return (
+    <View style={{ width: RING_SIZE, height: RING_SIZE }}>
+      <Svg
+        width={RING_SIZE}
+        height={RING_SIZE}
+        style={{ transform: [{ rotate: "-90deg" }] }}
+      >
+        <Circle
+          cx={RING_SIZE / 2}
+          cy={RING_SIZE / 2}
+          r={radius}
+          stroke="#F1F5F9"
+          strokeWidth={RING_STROKE}
+          fill="none"
+        />
+        {total > 0 &&
+          segments.map((seg) => {
+            const length = (seg.value / total) * circumference;
+            const dash = Math.max(length - gap, 0);
+            const el = (
+              <Circle
+                key={seg.color}
+                cx={RING_SIZE / 2}
+                cy={RING_SIZE / 2}
+                r={radius}
+                stroke={seg.color}
+                strokeWidth={RING_STROKE}
+                fill="none"
+                strokeDasharray={`${dash} ${circumference - dash}`}
+                strokeDashoffset={-offset}
+              />
+            );
+            offset += length;
+            return el;
+          })}
+      </Svg>
+      <View style={styles.ringCenter} pointerEvents="none">
+        <Text style={styles.ringPercent}>{total > 0 ? `${percent}%` : "–"}</Text>
+        <Text style={styles.ringCaption}>Kehadiran</Text>
+      </View>
+    </View>
+  );
+}
+
+// Kartu sesi aktif (gaya beranda asprak), bisa digeser bila lebih dari satu
+const CARD_GAP = s(12);
+const CARD_WIDTH = SCREEN_WIDTH - s(32);
+const LATE_TOLERANCE_MS = 10 * 60 * 1000;
 
 type ScheduledSession = { session: Session; schedule: Schedule };
+
+type MyPresence = {
+  checkedIn: boolean;
+  isLate: boolean;
+  timeLabel: string;
+  deadlineLabel: string;
+};
+
+function toLocalDateStr(d: Date) {
+  const pad = (n: number) => n.toString().padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function formatClassName(raw?: string) {
+  const name = raw?.trim();
+  if (!name) return "Kelas -";
+  return /^kelas\b/i.test(name) ? name : `Kelas ${name}`;
+}
+
+function addMinutes(time: string | undefined, minutes: number) {
+  if (!time) return "--:--";
+  const [h, m] = time.split(":").map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return "--:--";
+  const total = (h * 60 + m + minutes + 24 * 60) % (24 * 60);
+  const pad = (n: number) => n.toString().padStart(2, "0");
+  return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
+}
 
 function getDayName(dateStr?: string) {
   if (!dateStr) return "";
@@ -83,6 +192,7 @@ export default function PraktikanHomeScreen() {
     useSessionContext();
   const { profile } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
 
   const scheduledSessions: ScheduledSession[] = useMemo(() => {
     return sessions.flatMap((session) => {
@@ -91,28 +201,64 @@ export default function PraktikanHomeScreen() {
     });
   }, [sessions, schedules]);
 
-  // Sesi Aktif Hari Ini: Sesi dengan status OPEN atau dijadwalkan hari ini
-  const todaySessions = useMemo(() => {
-    const todayStr = new Date().toISOString().slice(0, 10);
-    return scheduledSessions.filter(
-      (s) => s.session.status === "OPEN" || s.schedule.date === todayStr,
-    );
-  }, [scheduledSessions]);
+  // Sesi Aktif: sesi yang sedang dibuka asprak (status OPEN), sama seperti beranda asprak
+  const activeSessions = useMemo(
+    () => scheduledSessions.filter((s) => s.session.status === "OPEN"),
+    [scheduledSessions],
+  );
 
-  // Sesi Berikutnya: Sesi terjadwal mendatang (tanpa fallback dummy)
+  // Sesi Berikutnya: belum dibuka & belum ditutup, mulai hari ini atau setelahnya
   const upcomingSessions = useMemo(() => {
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const todayIds = new Set(todaySessions.map((s) => s.session.id));
-    return scheduledSessions.filter(
-      (s) => !todayIds.has(s.session.id) && s.schedule.date >= todayStr,
-    );
-  }, [scheduledSessions, todaySessions]);
+    const todayStr = toLocalDateStr(new Date());
+    return scheduledSessions
+      .filter(
+        (s) =>
+          s.session.status !== "OPEN" &&
+          s.session.status !== "CLOSED" &&
+          !s.session.closedAt &&
+          s.schedule.date >= todayStr,
+      )
+      .sort((a, b) =>
+        `${a.schedule.date} ${a.schedule.startTime}`.localeCompare(
+          `${b.schedule.date} ${b.schedule.startTime}`,
+        ),
+      );
+  }, [scheduledSessions]);
 
   // Ringkasan Presensi Praktikan (100% Real-time dari Database / Context)
   const myAttendances = useMemo(() => {
     if (!profile) return [];
     return attendance.filter((a) => a.userId === profile.id);
   }, [attendance, profile]);
+
+  // Status presensi milik praktikan sendiri untuk tiap sesi aktif.
+  // (Aturan Firestore hanya mengizinkan praktikan membaca presensinya sendiri,
+  //  jadi statistik satu kelas seperti di kartu asprak tidak tersedia di sini.)
+  const myPresenceBySession = useMemo(() => {
+    const map = new Map<string, MyPresence>();
+    for (const item of activeSessions) {
+      const record = myAttendances.find((a) => a.sessionId === item.session.id);
+      const deadlineLabel = addMinutes(item.schedule.startTime, 10);
+      if (!record) {
+        map.set(item.session.id, { checkedIn: false, isLate: false, timeLabel: "--:--", deadlineLabel });
+        continue;
+      }
+      const recDate = new Date(record.recordedAt);
+      let isLate = false;
+      let timeLabel = "--:--";
+      if (!Number.isNaN(recDate.getTime())) {
+        timeLabel = recDate.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false }).replace(".", ":");
+        const [h, m] = (item.schedule.startTime || "").split(":").map(Number);
+        if (!Number.isNaN(h) && !Number.isNaN(m)) {
+          const start = new Date(recDate);
+          start.setHours(h, m, 0, 0);
+          isLate = recDate.getTime() > start.getTime() + LATE_TOLERANCE_MS;
+        }
+      }
+      map.set(item.session.id, { checkedIn: true, isLate, timeLabel, deadlineLabel });
+    }
+    return map;
+  }, [activeSessions, myAttendances]);
 
   const myApprovedLeaves = useMemo(() => {
     if (!profile) return [];
@@ -124,6 +270,7 @@ export default function PraktikanHomeScreen() {
   const attendanceSummary = useMemo(() => {
     let hadir = 0;
     let terlambat = 0;
+    let last: { title: string; recordedAt: Date; isLate: boolean } | null = null;
 
     myAttendances.forEach((record) => {
       const session = sessions.find((s) => s.id === record.sessionId);
@@ -154,15 +301,30 @@ export default function PraktikanHomeScreen() {
       } else {
         hadir += 1;
       }
+
+      // Simpan presensi paling baru untuk ditampilkan di card
+      const recDate = new Date(record.recordedAt);
+      if (!isNaN(recDate.getTime()) && (!last || recDate > last.recordedAt)) {
+        last = { title: schedule?.title || "Praktikum", recordedAt: recDate, isLate };
+      }
     });
 
     const izin = myApprovedLeaves.length;
-    return { hadir, terlambat, izin };
+    return { hadir, terlambat, izin, last };
   }, [myAttendances, sessions, schedules, myApprovedLeaves]);
 
   const hadirCount = attendanceSummary.hadir;
   const terlambatCount = attendanceSummary.terlambat;
   const izinCount = attendanceSummary.izin;
+  const lastPresence = attendanceSummary.last as {
+    title: string;
+    recordedAt: Date;
+    isLate: boolean;
+  } | null;
+  const totalTercatat = hadirCount + terlambatCount + izinCount;
+  // Persentase kehadiran = datang (tepat waktu + terlambat) dari seluruh pertemuan tercatat
+  const kehadiranPercent =
+    totalTercatat > 0 ? Math.round(((hadirCount + terlambatCount) / totalTercatat) * 100) : 0;
 
   // Status denda belum dibayar dari database (jika 0, banner tidak muncul)
   const myUnpaidFines = useMemo(() => {
@@ -203,6 +365,11 @@ export default function PraktikanHomeScreen() {
     router.push(`/praktikan/${sessionId}` as Href);
   };
 
+  const onActiveScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const index = Math.round(e.nativeEvent.contentOffset.x / (CARD_WIDTH + CARD_GAP));
+    if (index !== activeIndex) setActiveIndex(index);
+  };
+
   const displayName = profile?.name ? profile.name.split(" ")[0] : "Nama";
 
   if (profile?.role === 'asisten') {
@@ -232,11 +399,7 @@ export default function PraktikanHomeScreen() {
             { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(10) },
           ]}
         >
-          <Image
-            source={require("@/assets/images/bg_batik.png")}
-            style={StyleSheet.absoluteFill}
-            resizeMode="cover"
-          />
+          <BatikBackground />
           <View style={styles.headerContentRow}>
             <View style={styles.headerTextGroup}>
               <Text style={styles.greetingTitle}>Halo, {displayName}!</Text>
@@ -308,67 +471,153 @@ export default function PraktikanHomeScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* ================= 3. CARD: SESI AKTIF HARI INI ================= */}
-        <View style={styles.contentCard}>
-          <View style={styles.cardHeaderRow}>
-            <Ionicons name="calendar-outline" size={18} color={COLOR_MAROON} />
-            <Text style={styles.cardSectionTitle}>Sesi Aktif Hari Ini</Text>
+        {/* ================= 3. SESI AKTIF (DESAIN SAMA DENGAN BERANDA ASPRAK) ================= */}
+        {activeSessions.length === 0 ? (
+          <View style={styles.emptyActiveCard}>
+            <View style={styles.emptyActiveIcon}>
+              <Ionicons name="pulse-outline" size={22} color={COLOR_MAROON} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.emptyActiveTitle}>Tidak ada sesi berlangsung</Text>
+              <Text style={styles.emptyActiveSub}>
+                Sesi praktikum yang sedang dibuka asprak akan muncul di sini.
+              </Text>
+            </View>
           </View>
-
-          {todaySessions.length === 0 ? (
-            <Text style={styles.emptyText}>
-              Tidak ada sesi praktikum aktif hari ini.
-            </Text>
-          ) : (
-            todaySessions.map((item, index) => {
-              const isLast = index === todaySessions.length - 1;
-              return (
-                <View key={`today-${item.session.id}`}>
-                  <TouchableOpacity
-                    style={styles.sessionItemRow}
-                    onPress={() => handleSessionPress(item.session.id)}
-                    activeOpacity={0.7}
+        ) : (
+          <>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              snapToInterval={CARD_WIDTH + CARD_GAP}
+              decelerationRate="fast"
+              contentContainerStyle={styles.activeTrack}
+              onMomentumScrollEnd={onActiveScroll}
+              scrollEnabled={activeSessions.length > 1}
+            >
+              {activeSessions.map((item) => {
+                const presence = myPresenceBySession.get(item.session.id);
+                const statusLabel = !presence?.checkedIn
+                  ? "Belum presensi"
+                  : presence.isLate
+                    ? "Terlambat"
+                    : "Tepat waktu";
+                return (
+                  <View
+                    key={item.session.id}
+                    style={[styles.activeSessionCard, { width: CARD_WIDTH }]}
                   >
-                    {/* Modern Lab Flask Avatar */}
-                    <View style={styles.flaskAvatar}>
-                      <Ionicons
-                        name="flask-outline"
-                        size={22}
-                        color={COLOR_MAROON}
-                      />
+                    <View style={styles.activeCardHeaderRow}>
+                      <Text style={styles.meetingNumberText}>
+                        PERTEMUAN {item.schedule.sessionNumber ?? "-"}
+                      </Text>
+                      <View style={styles.statusBadgePill}>
+                        <View style={styles.statusDot} />
+                        <Text style={styles.statusBadgeText}>Berlangsung</Text>
+                      </View>
                     </View>
 
-                    <View style={styles.sessionInfoCol}>
-                      <Text style={styles.sessionCourseTitle} numberOfLines={1}>
-                        {item.schedule.title}
-                      </Text>
-                      <Text style={styles.sessionMetaLine1} numberOfLines={1}>
-                        Pertemuan {item.schedule.sessionNumber ?? 1} •{" "}
-                        {item.schedule.room}
-                      </Text>
-                      <Text style={styles.sessionMetaLine2} numberOfLines={1}>
-                        {formatSessionTiming(
-                          item.schedule.date,
-                          item.schedule.startTime,
-                          item.schedule.endTime,
-                          true,
-                        )}
+                    <Text style={styles.courseTitleText} numberOfLines={2}>
+                      {item.schedule.title || "Praktikum"}
+                    </Text>
+                    <Text style={styles.classNameText}>
+                      {formatClassName(item.schedule.className)}
+                    </Text>
+
+                    <View style={styles.locationTimeCol}>
+                      <View style={styles.metaRow}>
+                        <Ionicons name="location-outline" size={15} color="#FFFFFF" />
+                        <Text style={styles.metaText}>{item.schedule.room || "-"}</Text>
+                      </View>
+                      <View style={styles.metaRow}>
+                        <Ionicons name="time-outline" size={15} color="#FFFFFF" />
+                        <Text style={styles.metaText}>
+                          {item.schedule.startTime || "--:--"} –{" "}
+                          {item.schedule.endTime || "--:--"} WIB
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.activeCardDivider} />
+
+                    {/* Presensi milik praktikan sendiri */}
+                    <View style={styles.attendanceHeaderRow}>
+                      <Text style={styles.attendanceTitleText}>Presensi Kamu</Text>
+                      <Text style={styles.attendanceFractionText}>
+                        {presence?.checkedIn ? "Sudah presensi" : "Belum presensi"}
                       </Text>
                     </View>
 
-                    <Ionicons
-                      name="chevron-forward"
-                      size={18}
-                      color="#94A3B8"
-                    />
-                  </TouchableOpacity>
+                    <View style={styles.progressBarTrack}>
+                      {presence?.checkedIn ? (
+                        <View style={[styles.progressBarFill, { width: "100%" }]} />
+                      ) : null}
+                    </View>
 
-                  {!isLast && <View style={styles.itemDivider} />}
-                </View>
-              );
-            })
-          )}
-        </View>
+                    <View style={styles.breakdownRow}>
+                      <View style={styles.breakdownCol}>
+                        <View style={styles.breakdownLabelRow}>
+                          <Ionicons name="finger-print-outline" size={15} color="#FFFFFF" />
+                          <Text style={styles.breakdownNumber}>
+                            {presence?.timeLabel ?? "--:--"}
+                          </Text>
+                        </View>
+                        <Text style={styles.breakdownSub}>Jam presensi</Text>
+                      </View>
+                      <View style={styles.breakdownSeparator} />
+                      <View style={styles.breakdownCol}>
+                        <View style={styles.breakdownLabelRow}>
+                          <Ionicons name="alarm-outline" size={15} color="#FFFFFF" />
+                          <Text style={styles.breakdownNumber}>
+                            {presence?.deadlineLabel ?? "--:--"}
+                          </Text>
+                        </View>
+                        <Text style={styles.breakdownSub}>Batas tepat waktu</Text>
+                      </View>
+                      <View style={styles.breakdownSeparator} />
+                      <View style={styles.breakdownCol}>
+                        <View style={styles.breakdownLabelRow}>
+                          <Ionicons
+                            name={
+                              !presence?.checkedIn
+                                ? "person-outline"
+                                : presence.isLate
+                                  ? "time-outline"
+                                  : "checkmark-circle-outline"
+                            }
+                            size={15}
+                            color="#FFFFFF"
+                          />
+                        </View>
+                        <Text style={styles.breakdownSub}>{statusLabel}</Text>
+                      </View>
+                    </View>
+
+                    {/* Membuka halaman Detail Sesi Praktikum yang sudah ada */}
+                    <TouchableOpacity
+                      style={styles.detailBtn}
+                      onPress={() => handleSessionPress(item.session.id)}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.detailBtnText}>Lihat Detail</Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+            </ScrollView>
+
+            {activeSessions.length > 1 ? (
+              <View style={styles.dotsRow}>
+                {activeSessions.map((item, idx) => (
+                  <View
+                    key={item.session.id}
+                    style={[styles.dot, idx === activeIndex && styles.dotActive]}
+                  />
+                ))}
+              </View>
+            ) : null}
+          </>
+        )}
 
         {/* ================= 4. CARD: SESI BERIKUTNYA ================= */}
         <View style={styles.contentCard}>
@@ -432,53 +681,95 @@ export default function PraktikanHomeScreen() {
           )}
         </View>
 
-        {/* ================= 5. CARD: RINGKASAN PRESENSI (SEMESTER INI) ================= */}
+        {/* ================= 5. CARD: RINGKASAN PRESENSI ================= */}
         <View style={styles.contentCard}>
           <View style={styles.cardHeaderRow}>
-            <Ionicons name="calendar-outline" size={18} color={COLOR_MAROON} />
-            <Text style={styles.cardSectionTitle}>Ringkasan Presensi</Text>
-          </View>
-
-          <View style={styles.statBoxRow}>
-            {/* Box 1: Hadir */}
+            <Ionicons name="stats-chart-outline" size={18} color={COLOR_MAROON} />
+            <Text style={[styles.cardSectionTitle, { flex: 1 }]}>Ringkasan Presensi</Text>
             <TouchableOpacity
-              style={[styles.statBox, styles.statBoxHadir]}
               onPress={handleRiwayatPress}
-              activeOpacity={0.8}
+              activeOpacity={0.7}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <Ionicons name="checkmark-circle" size={24} color="#16A34A" />
-              <View style={styles.statTextCol}>
-                <Text style={styles.statNumber}>{hadirCount}</Text>
-                <Text style={styles.statLabel}>Hadir</Text>
-              </View>
-            </TouchableOpacity>
-
-            {/* Box 2: Terlambat */}
-            <TouchableOpacity
-              style={[styles.statBox, styles.statBoxTerlambat]}
-              onPress={handleRiwayatPress}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="time" size={24} color="#D97706" />
-              <View style={styles.statTextCol}>
-                <Text style={styles.statNumber}>{terlambatCount}</Text>
-                <Text style={styles.statLabel}>Terlambat</Text>
-              </View>
-            </TouchableOpacity>
-
-            {/* Box 3: Izin */}
-            <TouchableOpacity
-              style={[styles.statBox, styles.statBoxIzin]}
-              onPress={handleRiwayatPress}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="document-text" size={24} color="#7C3AED" />
-              <View style={styles.statTextCol}>
-                <Text style={styles.statNumber}>{izinCount}</Text>
-                <Text style={styles.statLabel}>Izin</Text>
-              </View>
+              <Text style={styles.cardLinkText}>Riwayat ›</Text>
             </TouchableOpacity>
           </View>
+
+          {/* Diagram cincin + legenda */}
+          <TouchableOpacity
+            style={styles.presenceHeroRow}
+            onPress={handleRiwayatPress}
+            activeOpacity={0.85}
+          >
+            <PresenceRing
+              hadir={hadirCount}
+              terlambat={terlambatCount}
+              izin={izinCount}
+              percent={kehadiranPercent}
+            />
+
+            <View style={styles.legendCol}>
+              {[
+                { label: "Tepat waktu", value: hadirCount, color: COLOR_HADIR },
+                { label: "Terlambat", value: terlambatCount, color: COLOR_TERLAMBAT },
+                { label: "Izin disetujui", value: izinCount, color: COLOR_IZIN },
+              ].map((row) => (
+                <View key={row.label} style={styles.legendRow}>
+                  <View style={[styles.legendDot, { backgroundColor: row.color }]} />
+                  <Text style={styles.legendLabel}>{row.label}</Text>
+                  <Text style={styles.legendValue}>{row.value}</Text>
+                </View>
+              ))}
+              <View style={styles.legendDivider} />
+              <View style={styles.legendRow}>
+                <Text style={styles.legendTotalLabel}>Total tercatat</Text>
+                <Text style={styles.legendTotalValue}>{totalTercatat} pertemuan</Text>
+              </View>
+            </View>
+          </TouchableOpacity>
+
+          {/* Presensi terakhir */}
+          {lastPresence ? (
+            <View style={styles.lastPresenceRow}>
+              <View style={styles.lastPresenceIcon}>
+                <Ionicons name="finger-print" size={18} color={COLOR_MAROON} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.lastPresenceCaption}>Presensi terakhir</Text>
+                <Text style={styles.lastPresenceTitle} numberOfLines={1}>
+                  {lastPresence.title}
+                </Text>
+                <Text style={styles.lastPresenceMeta}>
+                  {lastPresence.recordedAt.toLocaleDateString("id-ID", {
+                    weekday: "short",
+                    day: "numeric",
+                    month: "short",
+                  })}
+                  {" · "}
+                  {lastPresence.recordedAt
+                    .toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false })
+                    .replace(".", ":")}{" "}
+                  WIB
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.lastPresenceChip,
+                  lastPresence.isLate ? styles.chipTerlambat : styles.chipHadir,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.lastPresenceChipText,
+                    { color: lastPresence.isLate ? COLOR_TERLAMBAT : COLOR_HADIR },
+                  ]}
+                >
+                  {lastPresence.isLate ? "Terlambat" : "Tepat waktu"}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
         </View>
       </ScrollView>
     </View>
@@ -557,6 +848,208 @@ const styles = StyleSheet.create({
     fontSize: s(13.5),
     fontWeight: "600",
     color: COLOR_MAROON,
+  },
+
+  /* ================= 3. SESI AKTIF (identik activeSessionCard asprak) ================= */
+  activeTrack: {
+    paddingHorizontal: s(16),
+    paddingTop: s(14),
+    gap: CARD_GAP,
+  },
+  activeSessionCard: {
+    backgroundColor: COLOR_MAROON,
+    borderRadius: s(18),
+    padding: s(16),
+    shadowColor: COLOR_MAROON,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    elevation: 5,
+  },
+  activeCardHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: s(6),
+  },
+  meetingNumberText: {
+    fontSize: s(11.5),
+    fontWeight: "700",
+    color: "rgba(255, 255, 255, 0.75)",
+    letterSpacing: 0.5,
+  },
+  statusBadgePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: s(9),
+    paddingVertical: s(3.5),
+    borderRadius: s(12),
+    gap: s(5),
+    backgroundColor: "#EAF8EC",
+  },
+  statusDot: {
+    width: s(6),
+    height: s(6),
+    borderRadius: s(3),
+    backgroundColor: "#16A34A",
+  },
+  statusBadgeText: {
+    fontSize: s(11),
+    fontWeight: "700",
+    color: "#16A34A",
+  },
+  courseTitleText: {
+    fontSize: s(19),
+    fontWeight: "700",
+    color: "#FFFFFF",
+    letterSpacing: 0.1,
+    marginBottom: s(2),
+  },
+  classNameText: {
+    fontSize: s(13.5),
+    fontWeight: "500",
+    color: "rgba(255, 255, 255, 0.85)",
+    marginBottom: s(8),
+  },
+  locationTimeCol: {
+    gap: s(4),
+    marginBottom: s(12),
+  },
+  metaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: s(6),
+  },
+  metaText: {
+    flexShrink: 1,
+    fontSize: s(12.5),
+    fontWeight: "500",
+    color: "rgba(255, 255, 255, 0.9)",
+  },
+  activeCardDivider: {
+    height: 1,
+    backgroundColor: "rgba(255, 255, 255, 0.15)",
+    marginVertical: s(8),
+  },
+  attendanceHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: s(6),
+  },
+  attendanceTitleText: {
+    fontSize: s(12.5),
+    fontWeight: "500",
+    color: "rgba(255, 255, 255, 0.9)",
+  },
+  attendanceFractionText: {
+    fontSize: s(14),
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  progressBarTrack: {
+    height: s(6),
+    backgroundColor: "rgba(255, 255, 255, 0.25)",
+    borderRadius: s(3),
+    overflow: "hidden",
+    marginBottom: s(14),
+  },
+  progressBarFill: {
+    height: "100%",
+    backgroundColor: "#FFFFFF",
+    borderRadius: s(3),
+  },
+  breakdownRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: s(16),
+  },
+  breakdownCol: {
+    flex: 1,
+    alignItems: "center",
+  },
+  breakdownLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: s(4),
+    minHeight: s(20),
+  },
+  breakdownNumber: {
+    fontSize: s(15),
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  breakdownSub: {
+    fontSize: s(10.5),
+    color: "rgba(255, 255, 255, 0.75)",
+    marginTop: s(2),
+  },
+  breakdownSeparator: {
+    width: 1,
+    height: s(22),
+    backgroundColor: "rgba(255, 255, 255, 0.2)",
+  },
+  detailBtn: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: s(12),
+    paddingVertical: s(12),
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: s(6),
+  },
+  detailBtnText: {
+    fontSize: s(14),
+    fontWeight: "700",
+    color: COLOR_MAROON,
+  },
+  dotsRow: {
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: s(6),
+    marginTop: s(10),
+  },
+  dot: {
+    width: s(6),
+    height: s(6),
+    borderRadius: s(3),
+    backgroundColor: "#E2E8F0",
+  },
+  dotActive: {
+    width: s(16),
+    backgroundColor: COLOR_MAROON,
+  },
+  emptyActiveCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: s(12),
+    marginHorizontal: s(16),
+    marginTop: s(14),
+    padding: s(14),
+    borderRadius: s(16),
+    backgroundColor: "#FDF2F4",
+    borderWidth: 1,
+    borderColor: "#F3D8DF",
+  },
+  emptyActiveIcon: {
+    width: s(40),
+    height: s(40),
+    borderRadius: s(20),
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyActiveTitle: {
+    fontSize: s(14),
+    fontWeight: "700",
+    color: COLOR_TEXT_DARK,
+  },
+  emptyActiveSub: {
+    fontSize: s(12),
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(2),
+    lineHeight: s(17),
   },
 
   /* ================= 3, 4, 5. CARD CONTENT UMUM ================= */
@@ -642,48 +1135,129 @@ const styles = StyleSheet.create({
   },
 
   /* ================= 5. CARD RINGKASAN PRESENSI ================= */
-  statBoxRow: {
-    flexDirection: "row",
-    gap: s(8),
-    marginTop: s(2),
+  cardLinkText: {
+    fontSize: s(12.5),
+    fontWeight: "700",
+    color: COLOR_MAROON,
   },
-  statBox: {
-    flex: 1,
+  presenceHeroRow: {
     flexDirection: "row",
     alignItems: "center",
+    gap: s(16),
+  },
+  ringCenter: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: "center",
     justifyContent: "center",
-    paddingVertical: s(12),
-    paddingHorizontal: s(8),
-    borderRadius: s(14),
+  },
+  ringPercent: {
+    fontSize: s(22),
+    fontWeight: "800",
+    color: COLOR_TEXT_DARK,
+    includeFontPadding: false,
+  },
+  ringCaption: {
+    fontSize: s(11),
+    fontWeight: "600",
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(1),
+  },
+  legendCol: {
+    flex: 1,
     gap: s(7),
   },
-  statTextCol: {
-    alignItems: "flex-start",
+  legendRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: s(8),
+  },
+  legendDot: {
+    width: s(10),
+    height: s(10),
+    borderRadius: s(5),
+  },
+  legendLabel: {
+    flex: 1,
+    fontSize: s(12.5),
+    fontWeight: "500",
+    color: "#475569",
+  },
+  legendValue: {
+    fontSize: s(15),
+    fontWeight: "800",
+    color: COLOR_TEXT_DARK,
+    fontVariant: ["tabular-nums"],
+  },
+  legendDivider: {
+    height: 1,
+    backgroundColor: COLOR_DIVIDER,
+  },
+  legendTotalLabel: {
+    flex: 1,
+    fontSize: s(12),
+    fontWeight: "600",
+    color: COLOR_TEXT_MUTED,
+  },
+  legendTotalValue: {
+    fontSize: s(12.5),
+    fontWeight: "700",
+    color: COLOR_MAROON,
+  },
+  lastPresenceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: s(10),
+    marginTop: s(16),
+    padding: s(12),
+    borderRadius: s(14),
+    backgroundColor: "#FDF2F4",
+    borderWidth: 1,
+    borderColor: "#F8D2DB",
+  },
+  lastPresenceIcon: {
+    width: s(36),
+    height: s(36),
+    borderRadius: s(18),
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
     justifyContent: "center",
   },
-  statNumber: {
-    fontSize: s(20),
-    fontWeight: "800",
-    color: "#0F172A",
-    lineHeight: s(24),
-    includeFontPadding: false,
+  lastPresenceCaption: {
+    fontSize: s(10.5),
+    fontWeight: "700",
+    color: COLOR_TEXT_MUTED,
+    letterSpacing: 0.4,
+    textTransform: "uppercase",
   },
-  statLabel: {
-    fontSize: s(11.5),
-    fontWeight: "600",
-    color: "#475569",
+  lastPresenceTitle: {
+    fontSize: s(13.5),
+    fontWeight: "700",
+    color: COLOR_TEXT_DARK,
     marginTop: s(1),
-    letterSpacing: 0.15,
-    includeFontPadding: false,
   },
-  statBoxHadir: {
+  lastPresenceMeta: {
+    fontSize: s(11.5),
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(1),
+  },
+  lastPresenceChip: {
+    paddingHorizontal: s(9),
+    paddingVertical: s(4),
+    borderRadius: s(12),
+  },
+  chipHadir: {
     backgroundColor: "#EAF8EC",
   },
-  statBoxTerlambat: {
+  chipTerlambat: {
     backgroundColor: "#FEF5E7",
   },
-  statBoxIzin: {
-    backgroundColor: "#F3EEFF",
+  lastPresenceChipText: {
+    fontSize: s(11),
+    fontWeight: "700",
   },
 
   /* ================= BANNER TAGIHAN DENDA ================= */

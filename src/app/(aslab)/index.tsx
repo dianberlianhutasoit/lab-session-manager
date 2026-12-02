@@ -252,7 +252,6 @@ export default function AslabHomeScreen() {
                       activeOpacity={0.85}
                     >
                       <Text style={styles.detailBtnText}>Lihat Detail</Text>
-                      <Ionicons name="arrow-forward" size={18} color={COLOR_MAROON} />
                     </TouchableOpacity>
                   </View>
                 );

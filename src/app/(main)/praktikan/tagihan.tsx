@@ -3,7 +3,6 @@ import { Stack, useRouter } from 'expo-router';
 import {
   Alert,
   Dimensions,
-  Image,
   Modal,
   RefreshControl,
   ScrollView,
@@ -21,6 +20,7 @@ import type { FineItem } from '@/types';
 import { chargeFinePayment, openMidtransSnap } from '@/features/payment/payment-api';
 import type { PaymentDoc } from '@/features/payment/types';
 import { subscribeToCollection } from '@/services/firestore-service';
+import { BatikBackground } from '@/components/common/batik-background';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -222,11 +222,7 @@ export default function PraktikanTagihanScreen() {
           { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(10) },
         ]}
       >
-        <Image
-          source={require('@/assets/images/bg_batik.png')}
-          style={StyleSheet.absoluteFill}
-          resizeMode="cover"
-        />
+        <BatikBackground />
 
         <View style={styles.headerContentRow}>
           <TouchableOpacity

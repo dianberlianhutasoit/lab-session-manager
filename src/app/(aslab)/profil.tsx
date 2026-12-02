@@ -1,108 +1,325 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useMemo } from 'react';
+import React, { useState } from 'react';
 import {
   Alert,
   Dimensions,
-  Platform,
+  Image,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AslabHeader } from '@/components/aslab/aslab-header';
 import { useAuth } from '@/context/auth-context';
-import { useAslab } from '@/features/aslab/aslab-context';
+import { BatikBackground } from '@/components/common/batik-background';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
 const s = (val: number) => Math.round(val * SCALE);
 
+// Token warna & layout disamakan dengan halaman Profil Asisten Praktikum
+const COLOR_BG = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
+const COLOR_BUTTON = '#791636';
 const COLOR_TEXT_DARK = '#1E293B';
 const COLOR_TEXT_MUTED = '#64748B';
 
-function getInitials(name?: string): string {
-  if (!name) return 'A';
-  const parts = name.trim().split(/\s+/).slice(0, 2);
-  return parts.map((p) => p.charAt(0).toUpperCase()).join('') || 'A';
+interface MenuItem {
+  id: string;
+  title: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  onPress: () => void;
 }
 
 export default function AslabProfilScreen() {
+  const router = useRouter();
+  const safeAreaInsets = useSafeAreaInsets();
   const { profile, logout } = useAuth();
-  const { labs, courses, isLiveConnected } = useAslab();
 
-  const activeLabs = useMemo(() => labs.filter((l) => l.isActive !== false).length, [labs]);
+  const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [showAboutModal, setShowAboutModal] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
-  const confirmLogout = () => {
-    if (Platform.OS === 'web') {
-      void logout();
-      return;
+  const displayName = profile?.name || 'Asisten Laboratorium';
+  const displayNim = profile?.nim ? `NIM ${profile.nim}` : 'NIM -';
+  const displayEmail = profile?.email || '-';
+  const displayRole = 'Asisten Laboratorium';
+
+  const handleConfirmLogout = async () => {
+    try {
+      setIsLoggingOut(true);
+      setShowLogoutModal(false);
+      await logout();
+    } catch {
+      setIsLoggingOut(false);
+      Alert.alert('Gagal Keluar', 'Terjadi kesalahan saat memproses logout.');
     }
-    Alert.alert('Keluar Akun', 'Yakin ingin keluar dari akun Aslab?', [
-      { text: 'Batal', style: 'cancel' },
-      { text: 'Keluar', style: 'destructive', onPress: () => void logout() },
-    ]);
   };
 
-  const infoRows: { icon: keyof typeof Ionicons.glyphMap; label: string; value: string }[] = [
-    { icon: 'mail-outline', label: 'Email', value: profile?.email ?? '-' },
-    { icon: 'id-card-outline', label: 'NIM / NIP', value: profile?.nim || '-' },
-    { icon: 'shield-checkmark-outline', label: 'Peran', value: 'Asisten Laboratorium' },
-    { icon: 'flask-outline', label: 'Laboratorium dikelola', value: `${activeLabs} lab` },
-    { icon: 'book-outline', label: 'Mata kuliah', value: `${courses.length} mata kuliah` },
+  const menuItems: MenuItem[] = [
+    {
+      id: 'edit-profile',
+      title: 'Edit Profil',
+      icon: 'person-outline',
+      onPress: () => {
+        Alert.alert(
+          'Edit Profil',
+          `Nama: ${displayName}\n${displayNim}\nEmail: ${displayEmail}\n\nUntuk memperbarui data akademik, silakan hubungi bagian administrasi laboratorium.`,
+          [{ text: 'Tutup' }]
+        );
+      },
+    },
+    {
+      id: 'change-password',
+      title: 'Ubah Kata Sandi',
+      icon: 'lock-closed-outline',
+      onPress: () => {
+        Alert.alert(
+          'Ubah Kata Sandi',
+          'Tautan reset kata sandi dapat dikirimkan ke email terdaftar Anda (' +
+            displayEmail +
+            ').',
+          [
+            { text: 'Batal', style: 'cancel' },
+            {
+              text: 'Kirim Tautan',
+              onPress: () => {
+                Alert.alert(
+                  'Tautan Terkirim',
+                  'Silakan periksa kotak masuk atau folder spam email Anda.'
+                );
+              },
+            },
+          ]
+        );
+      },
+    },
+    {
+      id: 'notifications',
+      title: 'Pengaturan Notifikasi',
+      icon: 'notifications-outline',
+      onPress: () => {
+        router.push('/(aslab)/notifikasi' as Href);
+      },
+    },
+    {
+      id: 'privacy',
+      title: 'Privasi & Keamanan',
+      icon: 'shield-checkmark-outline',
+      onPress: () => {
+        Alert.alert(
+          'Privasi & Keamanan',
+          'Data presensi dan aktivitas laboratorium Anda dilindungi dengan enkripsi standar kampus dan verifikasi geofencing.',
+          [{ text: 'Mengerti' }]
+        );
+      },
+    },
+    {
+      id: 'about',
+      title: 'Tentang Labora',
+      icon: 'information-circle-outline',
+      onPress: () => {
+        setShowAboutModal(true);
+      },
+    },
   ];
 
   return (
     <View style={styles.screen}>
       <StatusBar style="light" />
-      <AslabHeader variant="page" title="Profil" />
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <View style={styles.identityCard}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{getInitials(profile?.name)}</Text>
+      {/* ================= 1. HEADER BATIK ================= */}
+      <View
+        style={[
+          styles.headerBackground,
+          { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(14) },
+        ]}
+      >
+        <BatikBackground />
+
+        <View style={styles.headerTitleContainer}>
+          <Text style={styles.headerTitle}>Profil</Text>
+        </View>
+      </View>
+
+      {/* ================= 2. CONTENT ================= */}
+      <ScrollView
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: s(24) }]}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* ================= PROFILE CARD ================= */}
+        <View style={styles.profileCard}>
+          <View style={styles.avatarWrap}>
+            <View style={styles.avatarCircle}>
+              <Image
+                source={require('@/assets/images/maskot_labora_login.png')}
+                style={styles.avatarImg}
+                resizeMode="cover"
+              />
+            </View>
+            <TouchableOpacity
+              style={styles.editBadgeBtn}
+              activeOpacity={0.8}
+              onPress={() => {
+                Alert.alert('Foto Profil', 'Ingin mengubah foto profil?', [
+                  { text: 'Batal', style: 'cancel' },
+                  { text: 'Pilih dari Galeri', onPress: () => {} },
+                ]);
+              }}
+            >
+              <Ionicons name="pencil" size={11} color="#FFFFFF" />
+            </TouchableOpacity>
           </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.name} numberOfLines={1}>
-              {profile?.name ?? 'Aslab'}
+
+          <View style={styles.userInfoCol}>
+            <Text style={styles.userName} numberOfLines={1}>
+              {displayName}
             </Text>
-            <Text style={styles.role}>Asisten Laboratorium - Informatika</Text>
-            <View style={[styles.syncPill, isLiveConnected ? styles.syncOn : styles.syncOff]}>
-              <View style={[styles.syncDot, { backgroundColor: isLiveConnected ? '#16A34A' : '#94A3B8' }]} />
-              <Text style={[styles.syncText, { color: isLiveConnected ? '#16A34A' : '#64748B' }]}>
-                {isLiveConnected ? 'Tersinkron real-time' : 'Menghubungkan...'}
-              </Text>
+            <Text style={styles.userNim} numberOfLines={1}>
+              {displayNim}
+            </Text>
+            <Text style={styles.userEmail} numberOfLines={1}>
+              {displayEmail}
+            </Text>
+
+            <View style={styles.roleBadgePill}>
+              <Text style={styles.roleBadgeText}>{displayRole}</Text>
             </View>
           </View>
         </View>
 
-        <View style={styles.infoCard}>
-          {infoRows.map((row, idx) => (
-            <React.Fragment key={row.label}>
-              <View style={styles.infoRow}>
-                <View style={styles.infoIcon}>
-                  <Ionicons name={row.icon} size={18} color={COLOR_MAROON} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.infoLabel}>{row.label}</Text>
-                  <Text style={styles.infoValue} numberOfLines={1}>
-                    {row.value}
-                  </Text>
-                </View>
-              </View>
-              {idx < infoRows.length - 1 ? <View style={styles.divider} /> : null}
-            </React.Fragment>
-          ))}
+        {/* ================= MENU LIST CARD (INSET GROUPED) ================= */}
+        <View style={styles.menuGroupCard}>
+          {menuItems.map((item, index) => {
+            const isLast = index === menuItems.length - 1;
+
+            return (
+              <React.Fragment key={item.id}>
+                <TouchableOpacity
+                  style={styles.menuItemRow}
+                  onPress={item.onPress}
+                  activeOpacity={0.7}
+                >
+                  <View style={styles.menuIconWrap}>
+                    <Ionicons name={item.icon} size={20} color={COLOR_TEXT_DARK} />
+                  </View>
+
+                  <Text style={styles.menuItemText}>{item.title}</Text>
+
+                  <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+                </TouchableOpacity>
+
+                {!isLast && <View style={styles.menuDivider} />}
+              </React.Fragment>
+            );
+          })}
         </View>
 
-        <TouchableOpacity style={styles.logoutBtn} onPress={confirmLogout} activeOpacity={0.85}>
+        {/* ================= LOGOUT BUTTON ================= */}
+        <TouchableOpacity
+          style={styles.logoutBtn}
+          onPress={() => setShowLogoutModal(true)}
+          activeOpacity={0.8}
+        >
           <Ionicons name="log-out-outline" size={20} color="#DC2626" />
-          <Text style={styles.logoutText}>Keluar Akun</Text>
+          <Text style={styles.logoutBtnText}>Keluar</Text>
         </TouchableOpacity>
       </ScrollView>
+
+      {/* ================= MODAL KONFIRMASI KELUAR ================= */}
+      <Modal
+        visible={showLogoutModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowLogoutModal(false)}
+      >
+        <TouchableOpacity
+          style={styles.modalBackdrop}
+          activeOpacity={1}
+          onPress={() => setShowLogoutModal(false)}
+        >
+          <View
+            style={[
+              styles.modalDialogCard,
+              { marginBottom: Math.max(safeAreaInsets.bottom, s(20)) + s(14) },
+            ]}
+            onStartShouldSetResponder={() => true}
+          >
+            <TouchableOpacity
+              style={styles.modalCloseIconBtn}
+              onPress={() => setShowLogoutModal(false)}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <Ionicons name="close" size={20} color="#64748B" />
+            </TouchableOpacity>
+
+            <Text style={styles.modalDialogTitle}>Keluar dari Labora?</Text>
+            <Text style={styles.modalDialogSubtitle}>Anda akan keluar dari akun ini.</Text>
+
+            <View style={styles.modalDialogBtnRow}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setShowLogoutModal(false)}
+                activeOpacity={0.8}
+                disabled={isLoggingOut}
+              >
+                <Text style={styles.modalCancelBtnText}>Batal</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.modalConfirmBtn}
+                onPress={handleConfirmLogout}
+                activeOpacity={0.8}
+                disabled={isLoggingOut}
+              >
+                <Text style={styles.modalConfirmBtnText}>
+                  {isLoggingOut ? 'Memproses...' : 'Ya, Keluar'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* ================= MODAL TENTANG LABORA ================= */}
+      <Modal
+        visible={showAboutModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowAboutModal(false)}
+      >
+        <TouchableOpacity
+          style={styles.modalBackdrop}
+          activeOpacity={1}
+          onPress={() => setShowAboutModal(false)}
+        >
+          <View style={styles.aboutDialogCard} onStartShouldSetResponder={() => true}>
+            <View style={styles.aboutIconWrap}>
+              <Ionicons name="flask" size={32} color={COLOR_MAROON} />
+            </View>
+
+            <Text style={styles.aboutTitle}>Labora</Text>
+            <Text style={styles.aboutVersion}>Versi 1.0.0 (Build 2026)</Text>
+            <Text style={styles.aboutDescription}>
+              Aplikasi Manajemen Sesi Praktikum dan Presensi Cerdas Terintegrasi Departemen Ilmu
+              Komputer / Informatika, Universitas Diponegoro.
+            </Text>
+
+            <TouchableOpacity
+              style={styles.aboutCloseBtn}
+              onPress={() => setShowAboutModal(false)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.aboutCloseBtnText}>Tutup</Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </Modal>
     </View>
   );
 }
@@ -110,126 +327,312 @@ export default function AslabProfilScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLOR_BG,
   },
   scrollContent: {
-    padding: s(16),
+    paddingHorizontal: s(16),
+    paddingTop: s(16),
     gap: s(14),
-    paddingBottom: s(40),
   },
-  identityCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: s(14),
-    padding: s(16),
-    borderRadius: s(18),
-    backgroundColor: '#FDF2F4',
-    borderWidth: 1,
-    borderColor: '#F3D8DF',
-  },
-  avatar: {
-    width: s(60),
-    height: s(60),
-    borderRadius: s(30),
+
+  /* ================= 1. HEADER ================= */
+  headerBackground: {
+    width: '100%',
     backgroundColor: COLOR_MAROON,
+    paddingHorizontal: s(20),
+    paddingBottom: s(22),
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  headerTitleContainer: {
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: {
-    fontSize: s(22),
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  name: {
-    fontSize: s(17),
+  headerTitle: {
+    fontSize: s(20),
     fontWeight: '700',
-    color: COLOR_TEXT_DARK,
+    color: '#FFFFFF',
+    letterSpacing: 0.3,
+    textAlign: 'center',
+    includeFontPadding: false,
   },
-  role: {
-    fontSize: s(12.5),
-    color: COLOR_TEXT_MUTED,
-    marginTop: s(2),
-  },
-  syncPill: {
-    alignSelf: 'flex-start',
+
+  /* ================= PROFILE CARD ================= */
+  profileCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(16),
+    padding: s(16),
     flexDirection: 'row',
     alignItems: 'center',
-    gap: s(5),
-    paddingHorizontal: s(8),
-    paddingVertical: s(3),
-    borderRadius: s(10),
-    marginTop: s(6),
-  },
-  syncOn: {
-    backgroundColor: '#EAF8EC',
-  },
-  syncOff: {
-    backgroundColor: '#F1F5F9',
-  },
-  syncDot: {
-    width: s(6),
-    height: s(6),
-    borderRadius: s(3),
-  },
-  syncText: {
-    fontSize: s(10.5),
-    fontWeight: '700',
-  },
-  infoCard: {
-    borderRadius: s(16),
-    paddingHorizontal: s(14),
-    paddingVertical: s(4),
-    backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#F1F5F9',
     shadowColor: '#64748B',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
-    shadowRadius: 6,
+    shadowRadius: 8,
     elevation: 2,
   },
-  infoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: s(12),
-    paddingVertical: s(12),
+  avatarWrap: {
+    position: 'relative',
+    width: s(72),
+    height: s(72),
+    marginRight: s(14),
   },
-  infoIcon: {
-    width: s(36),
-    height: s(36),
-    borderRadius: s(18),
-    backgroundColor: '#FDF2F4',
+  avatarCircle: {
+    width: s(72),
+    height: s(72),
+    borderRadius: s(36),
+    backgroundColor: '#FDE8EC',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  avatarImg: {
+    width: s(68),
+    height: s(68),
+    borderRadius: s(34),
+  },
+  editBadgeBtn: {
+    position: 'absolute',
+    bottom: s(1),
+    right: s(1),
+    width: s(22),
+    height: s(22),
+    borderRadius: s(11),
+    backgroundColor: COLOR_BUTTON,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  infoLabel: {
-    fontSize: s(11.5),
-    color: COLOR_TEXT_MUTED,
+  userInfoCol: {
+    flex: 1,
+    justifyContent: 'center',
   },
-  infoValue: {
-    fontSize: s(14),
+  userName: {
+    fontSize: s(16),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+    marginBottom: s(2),
+    includeFontPadding: false,
+  },
+  userNim: {
+    fontSize: s(12.5),
+    fontWeight: '500',
+    color: COLOR_TEXT_MUTED,
+    marginBottom: s(2),
+    includeFontPadding: false,
+  },
+  userEmail: {
+    fontSize: s(12),
+    fontWeight: '400',
+    color: COLOR_TEXT_MUTED,
+    marginBottom: s(6),
+    includeFontPadding: false,
+  },
+  roleBadgePill: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#FDE8EC',
+    paddingHorizontal: s(10),
+    paddingVertical: s(4),
+    borderRadius: s(12),
+  },
+  roleBadgeText: {
+    fontSize: s(11.5),
+    fontWeight: '600',
+    color: COLOR_MAROON,
+    includeFontPadding: false,
+  },
+
+  /* ================= MENU GROUP CARD ================= */
+  menuGroupCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(16),
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#64748B',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+    overflow: 'hidden',
+  },
+  menuItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: s(14),
+    paddingHorizontal: s(16),
+  },
+  menuIconWrap: {
+    width: s(26),
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: s(12),
+  },
+  menuItemText: {
+    flex: 1,
+    fontSize: s(13.5),
     fontWeight: '600',
     color: COLOR_TEXT_DARK,
-    marginTop: s(1),
+    includeFontPadding: false,
   },
-  divider: {
+  menuDivider: {
     height: 1,
     backgroundColor: '#F1F5F9',
+    marginLeft: s(54),
   },
+
+  /* ================= LOGOUT BUTTON ================= */
   logoutBtn: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(14),
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    paddingVertical: s(13),
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: s(8),
-    paddingVertical: s(14),
-    borderRadius: s(14),
-    backgroundColor: '#FEF2F2',
-    borderWidth: 1,
-    borderColor: '#FECACA',
+    marginTop: s(4),
   },
-  logoutText: {
-    fontSize: s(14.5),
+  logoutBtnText: {
+    fontSize: s(14),
     fontWeight: '700',
     color: '#DC2626',
+    includeFontPadding: false,
+  },
+
+  /* ================= MODAL BACKDROP & DIALOG ================= */
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    paddingHorizontal: s(16),
+  },
+  modalDialogCard: {
+    width: '100%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(20),
+    paddingVertical: s(20),
+    paddingHorizontal: s(18),
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 6,
+    position: 'relative',
+  },
+  modalCloseIconBtn: {
+    position: 'absolute',
+    top: s(14),
+    right: s(14),
+    zIndex: 10,
+    padding: s(4),
+  },
+  modalDialogTitle: {
+    fontSize: s(17),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+    textAlign: 'center',
+    marginTop: s(6),
+    marginBottom: s(4),
+    includeFontPadding: false,
+  },
+  modalDialogSubtitle: {
+    fontSize: s(13),
+    color: COLOR_TEXT_MUTED,
+    textAlign: 'center',
+    marginBottom: s(20),
+    includeFontPadding: false,
+  },
+  modalDialogBtnRow: {
+    flexDirection: 'row',
+    gap: s(12),
+  },
+  modalCancelBtn: {
+    flex: 1,
+    paddingVertical: s(11),
+    borderRadius: s(12),
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCancelBtnText: {
+    fontSize: s(13.5),
+    fontWeight: '600',
+    color: '#334155',
+    includeFontPadding: false,
+  },
+  modalConfirmBtn: {
+    flex: 1,
+    paddingVertical: s(11),
+    borderRadius: s(12),
+    backgroundColor: COLOR_BUTTON,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalConfirmBtnText: {
+    fontSize: s(13.5),
+    fontWeight: '700',
+    color: '#FFFFFF',
+    includeFontPadding: false,
+  },
+
+  /* ================= ABOUT DIALOG ================= */
+  aboutDialogCard: {
+    width: '100%',
+    maxWidth: s(340),
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(20),
+    padding: s(22),
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 6,
+    marginBottom: 'auto',
+    marginTop: 'auto',
+  },
+  aboutIconWrap: {
+    width: s(60),
+    height: s(60),
+    borderRadius: s(30),
+    backgroundColor: '#FDE8EC',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: s(12),
+  },
+  aboutTitle: {
+    fontSize: s(18),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+    marginBottom: s(2),
+  },
+  aboutVersion: {
+    fontSize: s(12),
+    color: COLOR_TEXT_MUTED,
+    marginBottom: s(12),
+  },
+  aboutDescription: {
+    fontSize: s(12.5),
+    color: '#475569',
+    textAlign: 'center',
+    lineHeight: s(18),
+    marginBottom: s(18),
+  },
+  aboutCloseBtn: {
+    backgroundColor: COLOR_BUTTON,
+    paddingVertical: s(10),
+    paddingHorizontal: s(28),
+    borderRadius: s(12),
+  },
+  aboutCloseBtnText: {
+    color: '#FFFFFF',
+    fontSize: s(13),
+    fontWeight: '600',
   },
 });

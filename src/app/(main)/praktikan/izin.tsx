@@ -6,7 +6,6 @@ import {
   TouchableOpacity,
   TextInput,
   ScrollView,
-  Image,
   Alert,
   Modal,
   KeyboardAvoidingView,
@@ -19,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { useSessionContext } from '@/context/session-context';
 import type { PermissionCategory } from '@/types';
+import { BatikBackground } from '@/components/common/batik-background';
 
 // Palette warna desain Labora
 const COLOR_MAROON = '#64102A';
@@ -214,11 +214,7 @@ export default function IzinScreen() {
           { paddingTop: Math.max(safeAreaInsets.top, 20) + 10 },
         ]}
       >
-        <Image
-          source={require('@/assets/images/bg_batik.png')}
-          style={StyleSheet.absoluteFill}
-          resizeMode="cover"
-        />
+        <BatikBackground />
 
         <View style={styles.headerContent}>
           <TouchableOpacity

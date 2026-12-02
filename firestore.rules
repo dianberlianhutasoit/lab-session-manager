@@ -20,12 +20,14 @@ rules_version = '2';
 //      - updatedAt: string | timestamp (optional)
 //      - expoPushToken: string | null (optional, <= 512 chars)
 //
-// 2. Collection: courses (Dev A / Aslab Owned)
+// 2. Collection: courses (Dev A / Aslab Owned) — satu dokumen = satu praktikum
 //    Document ID: {courseId}
 //    Fields:
 //      - id: string (optional, == courseId, <= 128 chars)
 //      - code: string (required, 1..32 chars)
 //      - name: string (required, 1..150 chars)
+//      - totalMeetings: int (optional, 1..50)
+//      - attendanceConfig: map (optional: { gracePeriodMinutes >= 0, lateFineAmount >= 0 })
 //      - createdAt: string | timestamp (optional)
 //      - updatedAt: string | timestamp (optional)
 //
@@ -244,10 +246,10 @@ service cloud.firestore {
       );
     }
 
+    // [DIUBAH] Setiap aslab berhak mengelola SEMUA lab (tidak dibatasi aslabId pembuat lab).
     function isAslabOwnerOfLab(labId) {
       return isAslab() &&
-        exists(/databases/$(database)/documents/labs/$(labId)) &&
-        get(/databases/$(database)/documents/labs/$(labId)).data.aslabId == request.auth.uid;
+        exists(/databases/$(database)/documents/labs/$(labId));
     }
 
     function isAslabOwnerOfSession(sessionId) {
@@ -369,12 +371,18 @@ service cloud.firestore {
         isValidNullableString(data, 'expoPushToken', 512);
     }
 
+    // [DIUBAH] Praktikum: tambah totalMeetings & attendanceConfig
     function isValidCourse(data, courseId) {
       return data.keys().hasAll(['code', 'name']) &&
-        data.keys().hasOnly(['id', 'code', 'name', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'code', 'name', 'totalMeetings', 'attendanceConfig', 'createdAt', 'updatedAt'
+        ]) &&
         (!('id' in data) || (data.id is string && data.id == courseId && data.id.size() <= 128)) &&
         data.code is string && data.code.size() >= 1 && data.code.size() <= 32 &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 150 &&
+        (!('totalMeetings' in data) ||
+          (data.totalMeetings is int && data.totalMeetings >= 1 && data.totalMeetings <= 50)) &&
+        (!('attendanceConfig' in data) || isValidAttendanceConfig(data.attendanceConfig)) &&
         isValidOptionalTimestampOrIso(data, 'createdAt') &&
         isValidOptionalTimestampOrIso(data, 'updatedAt');
     }
@@ -754,8 +762,10 @@ service cloud.firestore {
       allow delete: if isAslab() && resource.data.labId is string && isAslabOwnerOfLab(resource.data.labId);
     }
 
+    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
     match /status_logs/{logId} {
       allow read: if isAuthenticated() && (
+        isAslab() ||
         isAssignedAsprakToSession(resource.data.sessionId) ||
         isAslabOwnerOfSession(resource.data.sessionId)
       );
@@ -764,8 +774,10 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
     match /session_status_logs/{logId} {
       allow read: if isAuthenticated() && (
+        isAslab() ||
         isAssignedAsprakToSession(resource.data.sessionId) ||
         isAslabOwnerOfSession(resource.data.sessionId)
       );
@@ -777,8 +789,10 @@ service cloud.firestore {
     // ===============================================================
     // 4. ATTENDANCES (Sprint 4) & ATTENDANCE (Legacy)
     // ===============================================================
+    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
     match /attendances/{attendanceId} {
       allow read: if isAuthenticated() && (
+        isAslab() ||
         isAttendanceOwner(resource.data) ||
         isAssignedAsprakToSession(resource.data.sessionId) ||
         isAslabOwnerOfSession(resource.data.sessionId)
@@ -812,8 +826,10 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
     match /attendance/{attendanceId} {
       allow read: if isAuthenticated() && (
+        isAslab() ||
         isAttendanceOwner(resource.data) ||
         isAssignedAsprakToSession(resource.data.sessionId) ||
         isAslabOwnerOfSession(resource.data.sessionId)
@@ -835,8 +851,10 @@ service cloud.firestore {
     // ===============================================================
     // 5. FINES & PAYMENTS (Sprint 4 Dev B & Dev C)
     // ===============================================================
+    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
     match /fines/{fineId} {
       allow read: if isAuthenticated() && (
+        isAslab() ||
         resource.data.studentId == request.auth.uid ||
         isAssignedAsprakToSession(resource.data.sessionId) ||
         isAslabOwnerOfLab(resource.data.labId)
@@ -868,8 +886,10 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
     match /payments/{paymentId} {
       allow read: if isAuthenticated() && (
+        isAslab() ||
         resource.data.studentId == request.auth.uid ||
         isAslabOwnerOfLab(get(/databases/$(database)/documents/fines/$(resource.data.fineId)).data.labId)
       );
@@ -912,8 +932,10 @@ service cloud.firestore {
     // ===============================================================
     // 7. LEAVE REQUESTS & PERMISSIONS
     // ===============================================================
+    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
     match /leave_requests/{requestId} {
       allow read: if isAuthenticated() && (
+        isAslab() ||
         resource.data.userId == request.auth.uid ||
         isAssignedAsprakToSession(resource.data.sessionId) ||
         isAslabOwnerOfSession(resource.data.sessionId)
@@ -948,8 +970,10 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
     match /permissions/{permissionId} {
       allow read: if isAuthenticated() && (
+        isAslab() ||
         resource.data.userId == request.auth.uid ||
         isAssignedAsprakToSession(resource.data.sessionId) ||
         isAslabOwnerOfSession(resource.data.sessionId)

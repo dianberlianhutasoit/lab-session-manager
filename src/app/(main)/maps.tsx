@@ -3,7 +3,6 @@ import { router } from "expo-router";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Image,
   Modal,
   Platform,
   Pressable,
@@ -27,6 +26,7 @@ import { isAsprakRole } from "@/features/asprak/role-utils";
 import { useLocation } from "@/hooks/use-location";
 import { useTheme } from "@/hooks/use-theme";
 import type { Lab, LabFormInput } from "@/types";
+import { BatikBackground } from "@/components/common/batik-background";
 
 export default function MapsScreen() {
   const insets = useSafeAreaInsets();
@@ -255,11 +255,7 @@ export default function MapsScreen() {
           { paddingTop: Math.max(insets.top, 20) + 10 },
         ]}
       >
-        <Image
-          source={require("@/assets/images/bg_batik.png")}
-          style={StyleSheet.absoluteFill}
-          resizeMode="cover"
-        />
+        <BatikBackground />
 
         <View style={styles.headerContentRow}>
           <TouchableOpacity

@@ -13,11 +13,10 @@ import {
 } from 'react-native';
 
 import { AslabHeader } from '@/components/aslab/aslab-header';
-import { useSessionContext } from '@/context/session-context';
 import { useAslab } from '@/features/aslab/aslab-context';
-import { AslabLabFormModal } from '@/features/aslab/components/AslabLabFormModal';
-import type { AslabLabFormInput } from '@/features/aslab/types';
-import type { Lab } from '@/types';
+import { AslabCourseFormModal } from '@/features/aslab/components/AslabCourseFormModal';
+import type { CourseFormInput } from '@/features/aslab/types';
+import type { CourseDoc, LabDoc } from '@/types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -26,188 +25,312 @@ const s = (val: number) => Math.round(val * SCALE);
 // Token warna mengikuti halaman aslab lain (gaya asprak)
 const COLOR_BG = '#FBF9F9';
 const COLOR_MAROON = '#64102A';
+const COLOR_MAROON_SOFT = '#FDF2F4';
 const COLOR_TEXT_DARK = '#1E293B';
 const COLOR_TEXT_MUTED = '#64748B';
 const COLOR_BORDER = '#E2E8F0';
 const COLOR_CARD_BORDER = '#F1E9E9';
+const COLOR_DIVIDER = '#EFE7E8';
 
-type StatusFilter = 'all' | 'active' | 'inactive';
+type FilterKey = 'all' | 'active' | 'action';
+type SortKey = 'newest' | 'name';
+type PraktikumStatus = 'complete' | 'needAsprak' | 'incomplete';
+type IconName = keyof typeof Ionicons.glyphMap;
 
-const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
+const FILTERS: { key: FilterKey; label: string }[] = [
   { key: 'all', label: 'Semua' },
   { key: 'active', label: 'Aktif' },
-  { key: 'inactive', label: 'Tidak Aktif' },
+  { key: 'action', label: 'Butuh Tindakan' },
 ];
 
-function formatLabLocation(lab: Lab): string {
-  const building = lab.location?.name || lab.building;
-  const parts = [building, lab.code].filter(Boolean);
-  return parts.length > 0 ? parts.join(' – ') : '-';
+const SORT_LABEL: Record<SortKey, string> = {
+  newest: 'Terbaru',
+  name: 'Nama A–Z',
+};
+
+const STATUS_META: Record<PraktikumStatus, { label: string; bg: string; fg: string }> = {
+  complete: { label: 'Lengkap', bg: '#DCFCE7', fg: '#15803D' },
+  needAsprak: { label: 'Butuh Asprak', bg: '#FEF3C7', fg: '#B45309' },
+  incomplete: { label: 'Data Belum Lengkap', bg: '#FEE2E2', fg: '#B91C1C' },
+};
+
+interface PraktikumRow {
+  course: CourseDoc;
+  classCount: number;
+  praktikanCount: number;
+  asprakCount: number;
+  graceLabel: string;
+  fineLabel: string;
+  isActive: boolean;
+  status: PraktikumStatus;
 }
 
-export default function AslabLabsScreen() {
-  // Daftar lab & anggota: sumber yang sama dengan Detail Laboratorium (session-context)
-  const { labs, labMembers } = useSessionContext();
-  // Mata kuliah & pembuatan lab: data/aksi milik aslab
-  const { courses, createLab } = useAslab();
+function formatRupiah(value: number): string {
+  return `Rp${Math.round(value)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
+}
+
+function formatRange(values: number[], format: (v: number) => string): string {
+  if (values.length === 0) return '-';
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  return min === max ? format(min) : `${format(min)}–${format(max)}`;
+}
+
+function pickCourseIcon(name: string): IconName {
+  const n = name.toLowerCase();
+  if (n.includes('basis data') || n.includes('database')) return 'server-outline';
+  if (n.includes('web') || n.includes('platform') || n.includes('mobile')) return 'laptop-outline';
+  if (n.includes('sistem operasi') || n.includes('jaringan')) return 'settings-outline';
+  if (n.includes('machine') || n.includes('kecerdasan') || n.includes('data mining'))
+    return 'hardware-chip-outline';
+  if (n.includes('struktur') || n.includes('algoritma') || n.includes('pemrograman'))
+    return 'code-slash-outline';
+  return 'book-outline';
+}
+
+export default function AslabPraktikumScreen() {
+  const { courses, labs, labMembers, createCourse } = useAslab();
 
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [filter, setFilter] = useState<FilterKey>('all');
+  const [sortKey, setSortKey] = useState<SortKey>('newest');
   const [formOpen, setFormOpen] = useState(false);
 
-  const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
-
-  const memberCountByLab = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const m of labMembers) {
-      if (m.isActive === false) continue;
-      map.set(m.labId, (map.get(m.labId) ?? 0) + 1);
+  const rows = useMemo<PraktikumRow[]>(() => {
+    const labsByCourse = new Map<string, LabDoc[]>();
+    for (const lab of labs) {
+      if (!lab.courseId) continue;
+      const list = labsByCourse.get(lab.courseId) ?? [];
+      list.push(lab);
+      labsByCourse.set(lab.courseId, list);
     }
-    return map;
-  }, [labMembers]);
 
-  const filteredLabs = useMemo(() => {
+    const activeMembers = labMembers.filter((m) => m.isActive !== false);
+
+    return courses.map((course) => {
+      const classes = labsByCourse.get(course.id) ?? [];
+      const classIds = new Set(classes.map((l) => l.id));
+      const members = activeMembers.filter((m) => classIds.has(m.labId));
+      const praktikan = new Set(members.filter((m) => m.role === 'praktikan').map((m) => m.userId));
+      const asprak = new Set(members.filter((m) => m.role === 'asprak').map((m) => m.userId));
+      const classesWithAsprak = new Set(
+        members.filter((m) => m.role === 'asprak').map((m) => m.labId)
+      );
+
+      let status: PraktikumStatus = 'complete';
+      if (classes.length === 0) status = 'incomplete';
+      else if (classes.some((l) => !classesWithAsprak.has(l.id))) status = 'needAsprak';
+
+      return {
+        course,
+        classCount: classes.length,
+        praktikanCount: praktikan.size,
+        asprakCount: asprak.size,
+        // Utamakan aturan milik praktikum; data lama tanpa aturan memakai rentang dari kelas.
+        graceLabel: formatRange(
+          course.attendanceConfig
+            ? [course.attendanceConfig.gracePeriodMinutes]
+            : classes
+                .map((l) => l.attendanceConfig?.gracePeriodMinutes)
+                .filter((v): v is number => typeof v === 'number'),
+          (v) => `${v} mnt`
+        ),
+        fineLabel: formatRange(
+          course.attendanceConfig
+            ? [course.attendanceConfig.lateFineAmount]
+            : classes
+                .map((l) => l.attendanceConfig?.lateFineAmount)
+                .filter((v): v is number => typeof v === 'number'),
+          formatRupiah
+        ),
+        isActive: classes.some((l) => l.isActive !== false),
+        status,
+      };
+    });
+  }, [courses, labs, labMembers]);
+
+  const filteredRows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return labs
-      .filter((lab) => {
-        const isActive = lab.isActive !== false;
-        if (statusFilter === 'active' && !isActive) return false;
-        if (statusFilter === 'inactive' && isActive) return false;
+    return rows
+      .filter((row) => {
+        if (filter === 'active' && !row.isActive) return false;
+        if (filter === 'action' && row.status === 'complete') return false;
         if (!q) return true;
-        const courseName = lab.courseId ? courseMap.get(lab.courseId)?.name ?? '' : '';
-        return [lab.name, courseName, lab.building, lab.location?.name, lab.code]
-          .filter(Boolean)
-          .some((field) => (field as string).toLowerCase().includes(q));
+        return [row.course.name, row.course.code].some((f) => f.toLowerCase().includes(q));
       })
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [labs, query, statusFilter, courseMap]);
+      .sort((a, b) => {
+        if (sortKey === 'name') return a.course.name.localeCompare(b.course.name);
+        return (b.course.createdAt ?? '').localeCompare(a.course.createdAt ?? '');
+      });
+  }, [rows, query, filter, sortKey]);
 
-  const handleCreateLab = async (input: AslabLabFormInput) => {
-    await createLab(input);
+  const handleCreate = async (input: CourseFormInput) => {
+    await createCourse(input);
   };
+
+  const toggleSort = () => setSortKey((prev) => (prev === 'newest' ? 'name' : 'newest'));
+
+  const listHeader = (
+    <View style={styles.listHeader}>
+      <View style={styles.searchBox}>
+        <Ionicons name="search-outline" size={18} color={COLOR_TEXT_MUTED} />
+        <TextInput
+          style={styles.searchInput}
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Cari praktikum (mis. Basis Data, Sistem Operasi...)"
+          placeholderTextColor="#94A3B8"
+          returnKeyType="search"
+        />
+        {query ? (
+          <TouchableOpacity onPress={() => setQuery('')} hitSlop={8}>
+            <Ionicons name="close-circle" size={18} color="#94A3B8" />
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
+      <View style={styles.filterRow}>
+        {FILTERS.map((f) => {
+          const active = filter === f.key;
+          return (
+            <TouchableOpacity
+              key={f.key}
+              style={[styles.filterPill, active && styles.filterPillActive]}
+              onPress={() => setFilter(f.key)}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>
+                {f.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      <TouchableOpacity
+        style={styles.addBtn}
+        onPress={() => setFormOpen(true)}
+        activeOpacity={0.85}
+      >
+        <Ionicons name="add-circle-outline" size={22} color="#FFFFFF" />
+        <Text style={styles.addBtnText}>Tambah Praktikum</Text>
+      </TouchableOpacity>
+
+      <View style={styles.sectionRow}>
+        <View style={styles.sectionTitleRow}>
+          <Text style={styles.sectionTitle}>Daftar Praktikum ({filteredRows.length})</Text>
+        </View>
+        <TouchableOpacity style={styles.sortBtn} onPress={toggleSort} hitSlop={8}>
+          <Text style={styles.sortText}>Urutkan: {SORT_LABEL[sortKey]}</Text>
+          <Ionicons name="chevron-down" size={14} color={COLOR_MAROON} />
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
 
   return (
     <View style={styles.screen}>
       <StatusBar style="light" />
-      <AslabHeader variant="page" title="Laboratorium" />
+      <AslabHeader variant="page" title="Praktikum" />
 
-      {/* ================= PENCARIAN & FILTER ================= */}
-      <View style={styles.topSection}>
-        <View style={styles.searchBox}>
-          <Ionicons name="search-outline" size={18} color={COLOR_TEXT_MUTED} />
-          <TextInput
-            style={styles.searchInput}
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Cari laboratorium, mata kuliah, atau gedung..."
-            placeholderTextColor="#94A3B8"
-            returnKeyType="search"
-          />
-          {query ? (
-            <TouchableOpacity onPress={() => setQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Ionicons name="close-circle" size={18} color="#94A3B8" />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-
-        <View style={styles.filterRow}>
-          {STATUS_FILTERS.map((f) => {
-            const active = statusFilter === f.key;
-            return (
-              <TouchableOpacity
-                key={f.key}
-                style={[styles.filterPill, active && styles.filterPillActive]}
-                onPress={() => setStatusFilter(f.key)}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>
-                  {f.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      </View>
-
-      {/* ================= DAFTAR LABORATORIUM ================= */}
       <FlatList
-        data={filteredLabs}
-        keyExtractor={(lab) => `aslab-lab-${lab.id}`}
+        data={filteredRows}
+        keyExtractor={(row) => `praktikum-${row.course.id}`}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={listHeader}
         ListEmptyComponent={
           <View style={styles.emptyBox}>
             <Ionicons name="flask-outline" size={44} color="#CBD5E1" />
-            <Text style={styles.emptyTitle}>Tidak ada laboratorium</Text>
+            <Text style={styles.emptyTitle}>Tidak ada praktikum</Text>
             <Text style={styles.emptySub}>
-              {query || statusFilter !== 'all'
-                ? 'Tidak ada laboratorium yang cocok dengan pencarian atau filter.'
-                : 'Belum ada laboratorium. Tambahkan laboratorium pertama Anda.'}
+              {query || filter !== 'all'
+                ? 'Tidak ada praktikum yang cocok dengan pencarian atau filter.'
+                : 'Belum ada praktikum. Tambahkan praktikum pertama Anda.'}
             </Text>
           </View>
         }
-        renderItem={({ item: lab }) => {
-          const isActive = lab.isActive !== false;
-          const courseName = lab.courseId ? courseMap.get(lab.courseId)?.name : undefined;
-          return (
-            <TouchableOpacity
-              style={styles.labCard}
-              onPress={() => router.push(`/(aslab)/lab/${encodeURIComponent(lab.id)}` as Href)}
-              activeOpacity={0.8}
-            >
-              <View style={styles.labIcon}>
-                <Ionicons name="flask-outline" size={22} color={COLOR_MAROON} />
-              </View>
-
-              <View style={styles.labInfo}>
-                <Text style={styles.labName} numberOfLines={1}>
-                  {lab.name}
-                </Text>
-                <Text style={styles.labCourse} numberOfLines={1}>
-                  {courseName ?? 'Tanpa Mata Kuliah'}
-                </Text>
-                <View style={styles.metaRow}>
-                  <Ionicons name="location-outline" size={14} color={COLOR_TEXT_MUTED} />
-                  <Text style={styles.metaText} numberOfLines={1}>
-                    {formatLabLocation(lab)}
-                  </Text>
-                </View>
-                <View style={styles.bottomRow}>
-                  <View style={styles.metaRow}>
-                    <Ionicons name="person-outline" size={14} color={COLOR_TEXT_DARK} />
-                    <Text style={styles.memberText}>{memberCountByLab.get(lab.id) ?? 0} Anggota</Text>
-                  </View>
-                  <View style={[styles.statusPill, !isActive && styles.statusPillInactive]}>
-                    <Text style={[styles.statusPillText, !isActive && styles.statusPillTextInactive]}>
-                      {isActive ? 'Aktif' : 'Tidak Aktif'}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-
-              <Ionicons name="chevron-forward" size={18} color={COLOR_TEXT_DARK} style={styles.chevron} />
-            </TouchableOpacity>
-          );
-        }}
+        renderItem={({ item: row }) => <PraktikumCard row={row} />}
       />
 
-      {/* ================= TOMBOL TAMBAH LABORATORIUM ================= */}
-      <View style={[styles.footer, { paddingBottom: s(12) }]}>
-        <TouchableOpacity style={styles.addBtn} onPress={() => setFormOpen(true)} activeOpacity={0.85}>
-          <Ionicons name="add" size={22} color="#FFFFFF" />
-          <Text style={styles.addBtnText}>Tambah Laboratorium</Text>
-        </TouchableOpacity>
-      </View>
-
-      <AslabLabFormModal
+      <AslabCourseFormModal
         visible={formOpen}
         initialData={null}
-        courses={courses}
         onClose={() => setFormOpen(false)}
-        onSubmit={handleCreateLab}
+        onSubmit={handleCreate}
       />
     </View>
+  );
+}
+
+function PraktikumCard({ row }: { row: PraktikumRow }) {
+  const status = STATUS_META[row.status];
+  const stats: { icon: IconName; value: string; label: string }[] = [
+    { icon: 'layers-outline', value: String(row.classCount), label: 'Kelas' },
+    { icon: 'people-outline', value: String(row.praktikanCount), label: 'Praktikan' },
+    { icon: 'school-outline', value: String(row.asprakCount), label: 'Asprak' },
+    { icon: 'time-outline', value: row.graceLabel, label: 'Toleransi' },
+    { icon: 'cash-outline', value: row.fineLabel, label: 'Denda' },
+  ];
+
+  return (
+    <TouchableOpacity
+      style={styles.card}
+      activeOpacity={0.85}
+      onPress={() =>
+        router.push(`/(aslab)/praktikum/${encodeURIComponent(row.course.id)}` as Href)
+      }
+    >
+      <View style={styles.cardBody}>
+        <View style={styles.cardTop}>
+          <View style={styles.courseIcon}>
+            <Ionicons name={pickCourseIcon(row.course.name)} size={22} color={COLOR_MAROON} />
+          </View>
+          <View style={styles.cardTitleWrap}>
+            <Text style={styles.courseName} numberOfLines={1}>
+              {row.course.name}
+            </Text>
+            <View style={styles.metaRow}>
+              <Ionicons name="calendar-outline" size={13} color={COLOR_TEXT_MUTED} />
+              <Text style={styles.metaText} numberOfLines={1}>
+                {row.isActive ? 'Aktif' : 'Belum aktif'} •{' '}
+                {row.course.totalMeetings
+                  ? `${row.course.totalMeetings} pertemuan`
+                  : row.course.code}
+              </Text>
+            </View>
+          </View>
+          <View style={[styles.statusPill, { backgroundColor: status.bg }]}>
+            <Text style={[styles.statusPillText, { color: status.fg }]} numberOfLines={1}>
+              {status.label}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={COLOR_TEXT_DARK} />
+        </View>
+
+        <View style={styles.statsRow}>
+          {stats.map((stat, index) => (
+            <View
+              key={stat.label}
+              style={[styles.statItem, index > 0 && styles.statItemDivider]}
+            >
+              <View style={styles.statValueRow}>
+                <Ionicons name={stat.icon} size={13} color={COLOR_TEXT_MUTED} />
+                <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>
+                  {stat.value}
+                </Text>
+              </View>
+              <Text style={styles.statLabel} numberOfLines={1}>
+                {stat.label}
+              </Text>
+            </View>
+          ))}
+        </View>
+      </View>
+    </TouchableOpacity>
   );
 }
 
@@ -216,10 +339,16 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLOR_BG,
   },
-  topSection: {
+  listContent: {
     paddingHorizontal: s(16),
     paddingTop: s(14),
+    paddingBottom: s(24),
+    // Jarak antar card praktikum
+    gap: s(8),
+  },
+  listHeader: {
     gap: s(12),
+    marginBottom: s(4),
   },
   searchBox: {
     flexDirection: 'row',
@@ -243,8 +372,11 @@ const styles = StyleSheet.create({
     gap: s(8),
   },
   filterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(6),
     paddingVertical: s(8),
-    paddingHorizontal: s(18),
+    paddingHorizontal: s(16),
     borderRadius: s(20),
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
@@ -263,91 +395,146 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '700',
   },
-
-  listContent: {
-    paddingHorizontal: s(16),
-    paddingTop: s(14),
-    paddingBottom: s(16),
-    gap: s(12),
-  },
-  labCard: {
+  addBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: s(16),
-    borderWidth: 1,
-    borderColor: COLOR_CARD_BORDER,
-    padding: s(14),
-    gap: s(12),
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    elevation: 2,
-  },
-  labIcon: {
-    alignSelf: 'flex-start',
-    width: s(42),
-    height: s(42),
-    borderRadius: s(21),
-    backgroundColor: '#FDF2F4',
-    alignItems: 'center',
     justifyContent: 'center',
+    gap: s(8),
+    backgroundColor: COLOR_MAROON,
+    borderRadius: s(14),
+    paddingVertical: s(13),
+    shadowColor: COLOR_MAROON,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    elevation: 4,
   },
-  labInfo: {
-    flex: 1,
-    gap: s(3),
+  addBtnText: {
+    fontSize: s(15),
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
-  labName: {
+  sectionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: s(4),
+  },
+  sectionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(8),
+  },
+  sectionTitle: {
     fontSize: s(15),
     fontWeight: '800',
     color: COLOR_TEXT_DARK,
   },
-  labCourse: {
-    fontSize: s(12.5),
-    color: COLOR_TEXT_MUTED,
+  sortBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(4),
+  },
+  sortText: {
+    fontSize: s(12),
+    fontWeight: '600',
+    color: COLOR_MAROON,
+  },
+
+  card: {
+    flexDirection: 'row',
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(16),
+    borderWidth: 1,
+    borderColor: COLOR_CARD_BORDER,
+    overflow: 'hidden',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 1,
+  },
+  cardBody: {
+    flex: 1,
+    paddingTop: s(14),
+    paddingHorizontal: s(14),
+    paddingBottom: s(10),
+  },
+  cardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(12),
+  },
+  courseIcon: {
+    width: s(42),
+    height: s(42),
+    borderRadius: s(12),
+    backgroundColor: COLOR_MAROON_SOFT,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardTitleWrap: {
+    flex: 1,
+    gap: s(3),
+  },
+  courseName: {
+    fontSize: s(15.5),
+    fontWeight: '800',
+    color: COLOR_TEXT_DARK,
   },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: s(5),
-    flexShrink: 1,
   },
   metaText: {
     fontSize: s(12),
     color: COLOR_TEXT_MUTED,
     flexShrink: 1,
   },
-  bottomRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: s(2),
-  },
-  memberText: {
-    fontSize: s(12),
-    fontWeight: '600',
-    color: COLOR_TEXT_DARK,
-  },
   statusPill: {
+    alignSelf: 'flex-start',
     paddingHorizontal: s(10),
-    paddingVertical: s(3),
+    paddingVertical: s(4),
     borderRadius: s(10),
-    backgroundColor: '#DCFCE7',
-  },
-  statusPillInactive: {
-    backgroundColor: '#F1F5F9',
+    maxWidth: s(130),
   },
   statusPillText: {
     fontSize: s(11),
     fontWeight: '700',
-    color: '#15803D',
   },
-  statusPillTextInactive: {
-    color: '#475569',
+
+  // Informasi tambahan: list sejajar dengan garis tipis (bukan card)
+  statsRow: {
+    flexDirection: 'row',
+    marginTop: s(12),
+    paddingTop: s(10),
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLOR_DIVIDER,
   },
-  chevron: {
-    marginLeft: s(2),
+  statItem: {
+    flex: 1,
+    paddingHorizontal: s(6),
+    gap: s(2),
+  },
+  statItemDivider: {
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderLeftColor: COLOR_DIVIDER,
+  },
+  statValueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(4),
+  },
+  statValue: {
+    flexShrink: 1,
+    fontSize: s(12.5),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+  },
+  statLabel: {
+    fontSize: s(10.5),
+    color: COLOR_TEXT_MUTED,
   },
 
   emptyBox: {
@@ -365,30 +552,5 @@ const styles = StyleSheet.create({
     fontSize: s(12.5),
     color: COLOR_TEXT_MUTED,
     textAlign: 'center',
-  },
-
-  footer: {
-    paddingHorizontal: s(16),
-    paddingTop: s(6),
-    backgroundColor: COLOR_BG,
-  },
-  addBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: s(8),
-    backgroundColor: COLOR_MAROON,
-    borderRadius: s(16),
-    paddingVertical: s(14),
-    shadowColor: COLOR_MAROON,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
-    elevation: 5,
-  },
-  addBtnText: {
-    fontSize: s(15),
-    fontWeight: '700',
-    color: '#FFFFFF',
   },
 });

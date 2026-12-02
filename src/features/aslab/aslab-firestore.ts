@@ -214,15 +214,38 @@ export function subscribeAslabCollection<T>(
 // `courses`, `labs`, `labMembers`
 // ============================================================
 
+/** Kode otomatis dari inisial nama mata kuliah, mis. "Basis Data" -> "BD". */
+export function generateCourseCode(name: string): string {
+  const initials = name
+    .trim()
+    .split(/\s+/)
+    .map((word) => word.replace(/[^a-zA-Z0-9]/g, '').charAt(0))
+    .join('')
+    .toUpperCase()
+    .slice(0, 8);
+  return initials || 'MK';
+}
+
+function buildCourseConfigFields(input: CourseFormInput) {
+  return {
+    totalMeetings: Math.round(input.totalMeetings),
+    attendanceConfig: {
+      gracePeriodMinutes: Math.round(input.gracePeriodMinutes),
+      lateFineAmount: Math.round(input.lateFineAmount),
+    },
+  };
+}
+
 export async function createCourseInFirestore(input: CourseFormInput): Promise<CourseDoc> {
   const db = getFirestoreInstance();
-  const normalizedCode = input.code.trim().toUpperCase();
+  const normalizedCode = (input.code?.trim() || generateCourseCode(input.name)).toUpperCase();
   const id = `course-${normalizedCode.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
   const now = new Date().toISOString();
   const payload: CourseDoc = {
     id,
     code: normalizedCode,
     name: input.name.trim(),
+    ...buildCourseConfigFields(input),
     createdAt: now,
     updatedAt: now,
   };
@@ -243,11 +266,13 @@ export async function updateCourseInFirestore(
 ): Promise<void> {
   const db = getFirestoreInstance();
 
-  const payload = {
-    code: input.code.trim().toUpperCase(),
+  const payload = stripUndefined({
+    // Kode lama dipertahankan bila input.code kosong
+    code: input.code?.trim() ? input.code.trim().toUpperCase() : undefined,
     name: input.name.trim(),
+    ...buildCourseConfigFields(input),
     updatedAt: new Date().toISOString(),
-  };
+  });
   if (db) {
     await updateDoc(doc(db, ASLAB_COLLECTIONS.COURSES, courseId), payload);
   } else if (Platform.OS === 'web') {

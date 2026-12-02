@@ -4,7 +4,6 @@ import { StatusBar } from "expo-status-bar";
 import React, { useMemo, useState } from "react";
 import {
   FlatList,
-  Image,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -14,6 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useSessionContext } from "@/context/session-context";
 import type { LeaveCategory, LeaveStatus } from "@/types";
+import { BatikBackground } from "@/components/common/batik-background";
 
 // Palette warna desain Labora
 const COLOR_MAROON = "#64102A";
@@ -116,11 +116,7 @@ export default function AsistenIzinScreen() {
           { paddingTop: Math.max(safeAreaInsets.top, 20) + 10 },
         ]}
       >
-        <Image
-          source={require("@/assets/images/bg_batik.png")}
-          style={StyleSheet.absoluteFill}
-          resizeMode="cover"
-        />
+        <BatikBackground />
 
         <View style={styles.headerContent}>
           <TouchableOpacity

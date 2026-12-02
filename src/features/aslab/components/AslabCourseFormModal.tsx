@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -22,6 +23,10 @@ interface AslabCourseFormModalProps {
   onSubmit: (input: CourseFormInput) => Promise<void>;
 }
 
+const DEFAULT_MEETINGS = 10;
+const DEFAULT_GRACE_MINUTES = 15;
+const DEFAULT_FINE = 10000;
+
 export function AslabCourseFormModal(props: AslabCourseFormModalProps) {
   const { visible, initialData, onClose } = props;
   const formKey = `${visible ? 'open' : 'closed'}-${initialData?.id ?? 'new'}`;
@@ -36,30 +41,60 @@ export function AslabCourseFormModal(props: AslabCourseFormModalProps) {
   );
 }
 
+/** Hanya angka (tanpa titik/koma/spasi) */
+function digitsOnly(text: string) {
+  return text.replace(/[^0-9]/g, '');
+}
+
 function CourseFormContent({ initialData, onClose, onSubmit }: AslabCourseFormModalProps) {
   const isEditing = Boolean(initialData);
-  const [code, setCode] = useState(initialData?.code ?? '');
   const [name, setName] = useState(initialData?.name ?? '');
+  const [totalMeetings, setTotalMeetings] = useState(
+    String(initialData?.totalMeetings ?? DEFAULT_MEETINGS)
+  );
+  const [gracePeriodMinutes, setGracePeriodMinutes] = useState(
+    String(initialData?.attendanceConfig?.gracePeriodMinutes ?? DEFAULT_GRACE_MINUTES)
+  );
+  const [lateFineAmount, setLateFineAmount] = useState(
+    String(initialData?.attendanceConfig?.lateFineAmount ?? DEFAULT_FINE)
+  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const handleSave = async () => {
-    if (!code.trim()) {
-      setError('Kode mata kuliah wajib diisi (misal: IF101).');
-      return;
-    }
+    const meetings = Number.parseInt(totalMeetings, 10);
+    const grace = Number.parseInt(gracePeriodMinutes, 10);
+    const fine = Number.parseInt(lateFineAmount, 10);
+
     if (!name.trim()) {
       setError('Nama mata kuliah wajib diisi.');
+      return;
+    }
+    if (Number.isNaN(meetings) || meetings < 1 || meetings > 50) {
+      setError('Jumlah pertemuan harus di antara 1 dan 50.');
+      return;
+    }
+    if (Number.isNaN(grace) || grace < 0) {
+      setError('Toleransi keterlambatan minimal 0 menit.');
+      return;
+    }
+    if (Number.isNaN(fine) || fine < 0) {
+      setError('Nominal denda tidak boleh negatif.');
       return;
     }
 
     setError(null);
     setBusy(true);
     try {
-      await onSubmit({ code: code.trim().toUpperCase(), name: name.trim() });
+      await onSubmit({
+        name: name.trim(),
+        totalMeetings: meetings,
+        gracePeriodMinutes: grace,
+        lateFineAmount: fine,
+      });
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal menyimpan mata kuliah.');
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan praktikum.');
     } finally {
       setBusy(false);
     }
@@ -69,11 +104,9 @@ function CourseFormContent({ initialData, onClose, onSubmit }: AslabCourseFormMo
     <View style={styles.dialog}>
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.title}>
-            {isEditing ? 'Edit Mata Kuliah' : 'Tambah Mata Kuliah'}
-          </Text>
+          <Text style={styles.title}>{isEditing ? 'Edit Praktikum' : 'Tambah Praktikum'}</Text>
           <Text style={styles.subtitle}>
-            Mata kuliah menjadi induk pengelompokan laboratorium praktikum.
+            Atur mata kuliah, jumlah pertemuan, serta aturan keterlambatan dan denda.
           </Text>
         </View>
         <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -81,7 +114,12 @@ function CourseFormContent({ initialData, onClose, onSubmit }: AslabCourseFormMo
         </TouchableOpacity>
       </View>
 
-      <View style={styles.body}>
+      <ScrollView
+        style={styles.body}
+        contentContainerStyle={styles.bodyContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
         {error ? (
           <View style={styles.errorBox}>
             <Feather name="alert-circle" size={14} color={LaboraColors.danger} />
@@ -90,28 +128,75 @@ function CourseFormContent({ initialData, onClose, onSubmit }: AslabCourseFormMo
         ) : null}
 
         <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Kode Mata Kuliah *</Text>
+          <Text style={styles.label}>Nama Mata Kuliah *</Text>
           <TextInput
             style={styles.input}
-            placeholder="Contoh: IF101"
+            placeholder="Contoh: Basis Data"
             placeholderTextColor={LaboraColors.textMuted}
-            value={code}
-            onChangeText={setCode}
-            autoCapitalize="characters"
+            value={name}
+            onChangeText={setName}
+            autoCapitalize="words"
           />
         </View>
 
         <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Nama Mata Kuliah *</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Contoh: Dasar Pemrograman"
-            placeholderTextColor={LaboraColors.textMuted}
-            value={name}
-            onChangeText={setName}
-          />
+          <Text style={styles.label}>Jumlah Pertemuan *</Text>
+          <View style={styles.inputWithSuffix}>
+            <TextInput
+              style={styles.suffixInput}
+              keyboardType="number-pad"
+              placeholder="10"
+              placeholderTextColor={LaboraColors.textMuted}
+              value={totalMeetings}
+              onChangeText={(t) => setTotalMeetings(digitsOnly(t))}
+              maxLength={2}
+            />
+            <Text style={styles.suffixText}>pertemuan</Text>
+          </View>
         </View>
-      </View>
+
+        <View style={styles.configCard}>
+          <View style={styles.configHeader}>
+            <Feather name="clock" size={15} color={LaboraColors.primary} />
+            <Text style={styles.configTitle}>Aturan Keterlambatan & Denda</Text>
+          </View>
+          <View style={styles.row}>
+            <View style={[styles.fieldGroup, { flex: 1 }]}>
+              <Text style={styles.label}>Toleransi *</Text>
+              <View style={styles.inputWithSuffix}>
+                <TextInput
+                  style={styles.suffixInput}
+                  keyboardType="number-pad"
+                  placeholder="15"
+                  placeholderTextColor={LaboraColors.textMuted}
+                  value={gracePeriodMinutes}
+                  onChangeText={(t) => setGracePeriodMinutes(digitsOnly(t))}
+                  maxLength={3}
+                />
+                <Text style={styles.suffixText}>menit</Text>
+              </View>
+            </View>
+            <View style={[styles.fieldGroup, { flex: 1 }]}>
+              <Text style={styles.label}>Denda *</Text>
+              <View style={styles.inputWithSuffix}>
+                <Text style={styles.prefixText}>Rp</Text>
+                <TextInput
+                  style={styles.suffixInput}
+                  keyboardType="number-pad"
+                  placeholder="10000"
+                  placeholderTextColor={LaboraColors.textMuted}
+                  value={lateFineAmount}
+                  onChangeText={(t) => setLateFineAmount(digitsOnly(t))}
+                  maxLength={9}
+                />
+              </View>
+            </View>
+          </View>
+          <Text style={styles.configHint}>
+            Denda dikenakan bila praktikan hadir melewati batas toleransi.
+          </Text>
+        </View>
+      </ScrollView>
 
       <View style={styles.footer}>
         <TouchableOpacity style={styles.cancelBtn} onPress={onClose} disabled={busy}>
@@ -125,7 +210,7 @@ function CourseFormContent({ initialData, onClose, onSubmit }: AslabCourseFormMo
           {busy ? (
             <ActivityIndicator size="small" color="#FFFFFF" />
           ) : (
-            <Text style={styles.saveText}>{isEditing ? 'Simpan' : 'Tambah MK'}</Text>
+            <Text style={styles.saveText}>{isEditing ? 'Simpan Perubahan' : 'Tambah Praktikum'}</Text>
           )}
         </TouchableOpacity>
       </View>
@@ -139,7 +224,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(31, 21, 26, 0.5)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: 16,
   },
   backdrop: {
     position: 'absolute',
@@ -150,7 +235,8 @@ const styles = StyleSheet.create({
   },
   dialog: {
     width: '100%',
-    maxWidth: 460,
+    maxWidth: 520,
+    maxHeight: '90%',
     backgroundColor: LaboraColors.surface,
     borderRadius: 20,
     borderWidth: 1,
@@ -184,6 +270,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   body: {
+    maxHeight: 500,
+  },
+  bodyContent: {
     padding: 18,
     gap: 14,
   },
@@ -207,7 +296,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   label: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '600',
     color: LaboraColors.textPrimary,
   },
@@ -215,11 +304,62 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: LaboraColors.inputBorder,
     borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     fontSize: 14,
     color: LaboraColors.textPrimary,
     backgroundColor: LaboraColors.background,
+  },
+  inputWithSuffix: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderColor: LaboraColors.inputBorder,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    backgroundColor: LaboraColors.background,
+  },
+  suffixInput: {
+    flex: 1,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: LaboraColors.textPrimary,
+  },
+  suffixText: {
+    fontSize: 13,
+    color: LaboraColors.textSecondary,
+  },
+  prefixText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: LaboraColors.textSecondary,
+  },
+  row: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  configCard: {
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: LaboraColors.primarySoft,
+    borderWidth: 1,
+    borderColor: LaboraColors.primaryBorder,
+    gap: 10,
+  },
+  configHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  configTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: LaboraColors.primary,
+  },
+  configHint: {
+    fontSize: 11.5,
+    color: LaboraColors.textSecondary,
   },
   footer: {
     flexDirection: 'row',
@@ -246,7 +386,7 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     borderRadius: 12,
     backgroundColor: LaboraColors.primary,
-    minWidth: 110,
+    minWidth: 124,
     alignItems: 'center',
   },
   saveText: {

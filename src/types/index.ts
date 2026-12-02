@@ -30,6 +30,10 @@ export interface CourseDoc {
   id: string;
   code: string;
   name: string;
+  /** Jumlah pertemuan praktikum dalam satu semester */
+  totalMeetings?: number;
+  /** Aturan keterlambatan default praktikum (toleransi & denda) */
+  attendanceConfig?: LabAttendanceConfig;
   createdAt?: string;
   updatedAt?: string;
 }

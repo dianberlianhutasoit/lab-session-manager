@@ -4,7 +4,6 @@ import {
   ActivityIndicator,
   Alert,
   Dimensions,
-  Image,
   Modal,
   ScrollView,
   StyleSheet,
@@ -22,6 +21,7 @@ import { confirmSessionStatusChange } from '@/components/asisten/session-card';
 import { isAsprakAssignedToSession } from '@/features/asprak/asprak-dashboard-helpers';
 import { isAsprakRole } from '@/features/asprak/role-utils';
 import type { SessionStatus } from '@/types';
+import { BatikBackground } from '@/components/common/batik-background';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -237,11 +237,7 @@ export default function SessionDetailScreen() {
             { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(10) },
           ]}
         >
-          <Image
-            source={require('@/assets/images/bg_batik.png')}
-            style={StyleSheet.absoluteFill}
-            resizeMode="cover"
-          />
+          <BatikBackground />
 
           <View style={styles.headerContentRow}>
             <TouchableOpacity
@@ -625,11 +621,7 @@ export default function SessionDetailScreen() {
           { paddingTop: Math.max(safeAreaInsets.top, s(20)) + s(10) },
         ]}
       >
-        <Image
-          source={require('@/assets/images/bg_batik.png')}
-          style={StyleSheet.absoluteFill}
-          resizeMode="cover"
-        />
+        <BatikBackground />
 
         <View style={styles.headerContentRow}>
           <TouchableOpacity
