@@ -22,6 +22,7 @@ import {
   type ClassOption,
 } from '@/features/aslab/components/AslabSessionFormModal';
 import { buildRoomOptions, getLabPlace, toRoomOption } from '@/features/aslab/lab-place';
+import { useSessionContext } from '@/context/session-context';
 import type { CourseFormInput } from '@/features/aslab/types';
 import type { LabDoc } from '@/types';
 
@@ -82,6 +83,7 @@ function pickCourseIcon(name: string): IconName {
 export default function AslabPraktikumDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { courses, labs, labMembers, sessions, createLab, deleteLab, updateCourse } = useAslab();
+  const { rooms: masterRooms } = useSessionContext();
 
   const [addClassOpen, setAddClassOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -127,7 +129,7 @@ export default function AslabPraktikumDetailScreen() {
   }, [classRows, labMembers]);
 
   // Daftar lab terdaftar (unik per nama lab) untuk rekomendasi kolom Lab.
-  const roomOptions = useMemo(() => buildRoomOptions(labs), [labs]);
+  const roomOptions = useMemo(() => buildRoomOptions(masterRooms), [masterRooms]);
 
   // Kelas yang sudah ada pada praktikum ini (untuk mencegah nama kelas ganda).
   const classOptions = useMemo<ClassOption[]>(() => {
@@ -197,6 +199,7 @@ export default function AslabPraktikumDetailScreen() {
   const handleAddClass = async (values: ClassFormValues) => {
     await createLab({
       courseId: course.id,
+      roomId: values.room.key,
       name: `${course.name} - ${values.className}`,
       building: values.building,
       address: values.room.name,

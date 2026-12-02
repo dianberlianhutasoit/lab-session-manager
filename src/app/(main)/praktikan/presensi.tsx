@@ -154,15 +154,20 @@ export default function ScanPresensiScreen() {
   }, [session, practitioner, attendance]);
 
   // Validasi Lokasi Lab & Radius
-  const lab = useMemo(() => findLabForRoom(labs, schedule?.room), [labs, schedule?.room]);
+  const sessionLabId = session?.labId;
+  const lab = useMemo(() => sessionLabId
+    ? labs.find(item => item.id === sessionLabId)
+    : findLabForRoom(labs, schedule?.room), [labs, schedule?.room, sessionLabId]);
+  const pinned = session?.geofenceSnapshot;
   const labConfig = useMemo(() => getLabLocationForRoom(schedule?.room), [schedule?.room]);
 
   const targetCoords = useMemo(() => {
+    if (pinned) return { latitude: pinned.latitude, longitude: pinned.longitude };
     if (lab) return { latitude: lab.latitude, longitude: lab.longitude };
     return { latitude: labConfig.latitude, longitude: labConfig.longitude };
-  }, [lab, labConfig]);
+  }, [lab, labConfig, pinned]);
 
-  const maxRadius = lab?.radius || labConfig.radiusMeters || 30;
+  const maxRadius = pinned?.radiusMeters ?? (lab?.radius || labConfig.radiusMeters || 30);
 
   // Inisialisasi pengambilan lokasi real dari GPS
   useEffect(() => {
@@ -244,11 +249,13 @@ export default function ScanPresensiScreen() {
       currentCoords.latitude,
       currentCoords.longitude,
       targetCoords.latitude,
-      targetCoords.longitude
+      targetCoords.longitude,
+      false
     );
   }, [currentCoords, targetCoords]);
 
-  const isWithinRadius = distance !== null && distance <= maxRadius;
+  const isWithinRadius = (!session?.labId || Boolean(pinned || (lab && !lab.roomId))) &&
+    distance !== null && distance <= maxRadius;
   const isOpen = session?.status === "OPEN";
   const hasAttended = attendanceRecord !== undefined;
 

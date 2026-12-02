@@ -3,6 +3,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   query,
@@ -19,6 +20,7 @@ import {
   collection as webCollection,
   deleteDoc as webDeleteDoc,
   doc as webDoc,
+  getDoc as webGetDoc,
   getDocs as webGetDocs,
   onSnapshot as webOnSnapshot,
   query as webQuery,
@@ -32,20 +34,43 @@ import type {
   CourseDoc,
   LabDoc,
   LabMemberDoc,
+  RoomDoc,
   SprintSessionDoc,
   User,
 } from '@/types';
 import type { AslabLabFormInput, CourseFormInput, TransferMemberPayload } from './types';
+import { normalizeRoomDoc, roomMirror } from '@/utils/attendance-location';
 
 export const ASLAB_COLLECTIONS = {
   USERS: 'users',
   COURSES: 'courses',
   LABS: 'labs',
+  ROOMS: 'rooms',
   LAB_MEMBERS: 'labMembers',
   SESSIONS: 'sessions',
   ATTENDANCES: 'attendances',
   FINES: 'fines',
 } as const;
+
+export async function saveRoomInFirestore(room: RoomDoc) {
+  const checked = normalizeRoomDoc(room.id, { ...room });
+  if (!checked) throw new Error('Isi nama, gedung, koordinat, dan radius ruangan yang valid.');
+  const data = stripUndefined({ ...checked, updatedAt: new Date().toISOString() });
+  const db = getFirestoreInstance();
+  if (db) await setDoc(doc(db, ASLAB_COLLECTIONS.ROOMS, room.id), data, { merge: true });
+  else await webSetDoc(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.ROOMS, room.id), data, { merge: true });
+}
+
+async function applyRoom(input: AslabLabFormInput): Promise<AslabLabFormInput> {
+  if (!input.roomId) throw new Error('Pilih ruangan aktif dari master ruangan.');
+  const db = getFirestoreInstance();
+  const snapshot = db
+    ? await getDoc(doc(db, ASLAB_COLLECTIONS.ROOMS, input.roomId))
+    : await webGetDoc(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.ROOMS, input.roomId));
+  const room = normalizeRoomDoc(input.roomId, snapshot.data() ?? {});
+  if (!room || room.isActive === false) throw new Error('Ruangan tidak ditemukan atau tidak aktif.');
+  return { ...input, ...roomMirror(room), address: room.name };
+}
 
 function stripUndefined<T extends object>(obj: T): Record<string, unknown> {
   const cleaned: Record<string, unknown> = {};
@@ -117,6 +142,7 @@ export function normalizeLabDoc(id: string, raw: Record<string, unknown>): LabDo
     courseId: typeof raw.courseId === 'string' ? raw.courseId : '',
     name: typeof raw.name === 'string' ? raw.name : 'Laboratorium',
     aslabId: typeof raw.aslabId === 'string' ? raw.aslabId : '',
+    roomId: typeof raw.roomId === 'string' && raw.roomId ? raw.roomId : undefined,
     location: {
       name: building,
       address,
@@ -313,6 +339,7 @@ function buildLabDocument(id: string, aslabId: string, input: AslabLabFormInput,
   return {
     id,
     courseId: input.courseId,
+    roomId: input.roomId,
     name: input.name.trim(),
     aslabId,
     location: {
@@ -396,7 +423,7 @@ export async function createLabInFirestore(
     .replace(/^-|-$/g, '')
     .slice(0, 24);
   const id = `lab-${slug || 'baru'}-${Date.now().toString(36)}`;
-  const labDoc = buildLabDocument(id, aslabId, input);
+  const labDoc = buildLabDocument(id, aslabId, await applyRoom(input));
 
   if (db) {
     await setDoc(doc(db, ASLAB_COLLECTIONS.LABS, id), stripUndefined(labDoc));
@@ -415,7 +442,7 @@ export async function updateLabInFirestore(
   existingCreatedAt?: string
 ): Promise<LabDoc> {
   const db = getFirestoreInstance();
-  const labDoc = buildLabDocument(labId, aslabId, input, existingCreatedAt);
+  const labDoc = buildLabDocument(labId, aslabId, await applyRoom(input), existingCreatedAt);
 
   if (db) {
     await setDoc(doc(db, ASLAB_COLLECTIONS.LABS, labId), stripUndefined(labDoc), { merge: true });
@@ -454,7 +481,11 @@ export async function bulkCreateLabsInFirestore(
   if (db || Platform.OS === 'web') {
     const batch = db ? writeBatch(db) : null;
     const webBatch = db ? null : webWriteBatch(requireWebFirestore());
-    inputs.forEach((item, index) => {
+    if (new Set(inputs.map(item => item.roomId)).size > 10) {
+      throw new Error('Impor maksimal 10 ruangan berbeda per batch.');
+    }
+    const resolvedInputs = await Promise.all(inputs.map(item => applyRoom({ ...item, courseId })));
+    resolvedInputs.forEach((item, index) => {
       const slug = item.name
         .trim()
         .toLowerCase()

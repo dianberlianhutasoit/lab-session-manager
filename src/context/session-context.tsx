@@ -82,6 +82,7 @@ import type {
   LabClassFormInput,
   LabFormInput,
   LabMemberDoc,
+  RoomDoc,
   LeaveCategory,
   LeaveRequest,
   LeaveStatus,
@@ -96,7 +97,7 @@ import type {
   SessionStatusLog,
   User,
 } from '@/types';
-import { distanceInMeters, findLabForRoom } from "@/utils/attendance-location";
+import { distanceInMeters, findLabForRoom, normalizeRoomDoc, resolveActiveRoom, roomMirror } from "@/utils/attendance-location";
 
 function getSessionScheduleTimes(input: SessionScheduleFormInput) {
   const date = input.date.trim();
@@ -204,6 +205,7 @@ interface SessionContextValue {
   updatePermissionStatus: (permissionId: string, status: PermissionStatus) => void;
   // SRS-07 & SRS-10 Sprint 3: Lokasi & Aktivitas Laboratorium
   labs: Lab[];
+  rooms: RoomDoc[];
   createLab: (input: LabFormInput) => Promise<Lab>;
   updateLab: (labId: string, input: Partial<LabFormInput>) => Promise<boolean>;
   deleteLab: (labId: string) => Promise<boolean>;
@@ -253,7 +255,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     isFirebaseConfigured ? [] : sprint4SeedLabMembers
   );
   const [actionError, setActionError] = useState<string | null>(null);
-  const [labs, setLabs] = useState<Lab[]>(initialLabs);
+  const [labRecords, setLabs] = useState<Lab[]>(initialLabs);
+  const [rooms, setRooms] = useState<RoomDoc[]>([]);
+  const labs = useMemo(() => labRecords.flatMap(lab => {
+    if (!lab.roomId) return [lab];
+    const room = resolveActiveRoom(rooms, lab.roomId);
+    return room ? [{ ...lab, ...roomMirror(room) }] : [];
+  }), [labRecords, rooms]);
   const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>(initialLeaveRequests);
   const [reviewingLeaveIds, setReviewingLeaveIds] = useState<string[]>([]);
   const [lastRealtimeSyncAt, setLastRealtimeSyncAt] = useState<string>(
@@ -320,6 +328,15 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     const unsubLabs = subscribeToCollection<Lab>(COLLECTIONS.LABS, (items) => {
       // Pastikan koordinat lab selalu disinkronkan jika di cloud Firestore masih menyimpan koordinat lama atau field name belum lengkap
       const sanitized = items.map((item) => {
+        if (item.roomId) return item;
+        const latitude = item.location?.latitude ?? item.latitude;
+        const longitude = item.location?.longitude ?? item.longitude;
+        const radius = item.radiusMeters ?? item.radius;
+        if (Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
+            Number.isFinite(longitude) && Math.abs(longitude) <= 180 &&
+            Number.isFinite(radius) && radius > 0) {
+          return { ...item, latitude, longitude, radius };
+        }
         const itemName = (item?.name || '').toLowerCase().trim();
         const match = initialLabs.find(
           (l) => l.id === item?.id || (Boolean(l?.name && itemName) && l.name.toLowerCase().trim() === itemName)
@@ -348,6 +365,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setLabs(sanitized);
       markRealtimeSync();
     });
+    const unsubRooms = subscribeToCollection<RoomDoc>(COLLECTIONS.ROOMS, (items) => {
+      setRooms(items.flatMap(item => {
+        const room = normalizeRoomDoc(item.id, { ...item });
+        return room ? [room] : [];
+      }));
+    }, () => setRooms([]));
 
     const handleListenerError = (err: Error) => {
       setError(err.message);
@@ -405,6 +428,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       unsubSessions?.();
       unsubUsers?.();
       unsubLabs?.();
+      unsubRooms?.();
       unsubFines?.();
       unsubAttendances?.();
       unsubCourses?.();
@@ -860,6 +884,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
                   ? {
                     ...s,
                     configSnapshot: openResult.configSnapshot,
+                    geofenceSnapshot: openResult.geofenceSnapshot,
                     startAt: openResult.startAt,
                     labId: openResult.labId ?? s.labId,
                   }
@@ -1035,30 +1060,33 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if (location) {
         const schedule = schedules.find((item) => item.id === targetSession.scheduleId);
         const roomName = schedule?.room;
-        const matchingLab = findLabForRoom(labs, roomName);
+        const matchingLab = targetSession.labId
+          ? labs.find(lab => lab.id === targetSession.labId)
+          : findLabForRoom(labs, roomName);
+        const pinned = targetSession.geofenceSnapshot;
+        if (!pinned && targetSession.labId && (!matchingLab || matchingLab.roomId)) {
+          throw new Error('Lokasi sesi tidak tersedia.');
+        }
+        const geofence = pinned ?? (matchingLab && {
+          latitude: matchingLab.latitude, longitude: matchingLab.longitude, radiusMeters: matchingLab.radius,
+        });
 
         let calculatedDistance: number;
 
         if (
-          matchingLab &&
+          geofence &&
           location.latitude !== undefined &&
           location.longitude !== undefined
         ) {
-          calculatedDistance =
-            Math.round(
-              distanceInMeters(
-                location.latitude,
-                location.longitude,
-                matchingLab.latitude,
-                matchingLab.longitude,
-              ) * 10,
-            ) / 10;
+          calculatedDistance = distanceInMeters(
+            location.latitude, location.longitude, geofence.latitude, geofence.longitude, false,
+          );
 
-          if (calculatedDistance > matchingLab.radius) {
+          if (calculatedDistance > geofence.radiusMeters) {
             throw new Error(
-              `Presensi ditolak: Anda berada di luar radius laboratorium "${matchingLab.name}" (${formatDistance(
+              `Presensi ditolak: Anda berada di luar radius laboratorium "${matchingLab?.name ?? 'sesi'}" (${formatDistance(
                 calculatedDistance,
-              )} > ${matchingLab.radius} m).`,
+              )} > ${geofence.radiusMeters} m).`,
             );
           }
         } else if (
@@ -1786,6 +1814,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       getPermissionsByUser,
       updatePermissionStatus,
       labs,
+      rooms,
       createLab,
       updateLab,
       deleteLab,
@@ -1850,6 +1879,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       getPermissionsByUser,
       updatePermissionStatus,
       labs,
+      rooms,
       createLab,
       updateLab,
       deleteLab,

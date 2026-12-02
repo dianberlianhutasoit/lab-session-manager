@@ -18,6 +18,7 @@ export interface CourseFormInput {
 }
 
 export interface AslabLabFormInput {
+  roomId?: string;
   courseId: string;
   name: string;
   building: string;
@@ -32,6 +33,7 @@ export interface AslabLabFormInput {
 }
 
 export interface BulkLabRow {
+  roomId?: string;
   rowId: string;
   rowNumber: number;
   decision: BulkRowDecision;

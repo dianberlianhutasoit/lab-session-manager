@@ -76,11 +76,15 @@ export async function handleCheckIn(req: Request, res: Response) {
       }
 
       const lab = labSnap.data()!;
+      const geofence = session.geofenceSnapshot;
+      if (lab.roomId && !geofence) {
+        throw new CheckInError('Sesi belum memiliki snapshot geofence ruangan. Hubungi Asprak.', 409);
+      }
       const labCoordinates = {
-        latitude: lab.location?.latitude ?? lab.latitude,
-        longitude: lab.location?.longitude ?? lab.longitude,
+        latitude: geofence ? geofence.latitude : lab.location?.latitude ?? lab.latitude,
+        longitude: geofence ? geofence.longitude : lab.location?.longitude ?? lab.longitude,
       };
-      const radius = lab.radiusMeters ?? lab.radius;
+      const radius = geofence ? geofence.radiusMeters : lab.radiusMeters ?? lab.radius;
       if (!validateCoordinates(labCoordinates) || typeof radius !== 'number' || !Number.isFinite(radius) || radius <= 0) {
         throw new CheckInError('Koordinat atau radius laboratorium belum dikonfigurasi dengan benar.', 409);
       }

@@ -15,6 +15,7 @@ import {
 import { AslabHeader } from '@/components/aslab/aslab-header';
 import { useAslab } from '@/features/aslab/aslab-context';
 import { AslabCourseFormModal } from '@/features/aslab/components/AslabCourseFormModal';
+import { RoomMasterModal } from '@/features/aslab/components/RoomMasterModal';
 import type { CourseFormInput } from '@/features/aslab/types';
 import type { CourseDoc, LabDoc } from '@/types';
 
@@ -97,6 +98,7 @@ export default function AslabPraktikumScreen() {
   const [filter, setFilter] = useState<FilterKey>('all');
   const [sortKey, setSortKey] = useState<SortKey>('newest');
   const [formOpen, setFormOpen] = useState(false);
+  const [roomsOpen, setRoomsOpen] = useState(false);
 
   const rows = useMemo<PraktikumRow[]>(() => {
     const labsByCourse = new Map<string, LabDoc[]>();
@@ -235,6 +237,9 @@ export default function AslabPraktikumScreen() {
     <View style={styles.screen}>
       <StatusBar style="light" />
       <AslabHeader variant="page" title="Praktikum" />
+      <Text accessibilityRole="button" onPress={() => setRoomsOpen(true)}
+        style={{ padding: 14, textAlign: 'center', fontWeight: '700' }}>Kelola Ruangan</Text>
+      {roomsOpen && <RoomMasterModal onClose={() => setRoomsOpen(false)} />}
 
       <FlatList
         data={filteredRows}

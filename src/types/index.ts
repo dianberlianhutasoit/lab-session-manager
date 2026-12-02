@@ -57,6 +57,7 @@ export interface LabAttendanceConfig {
  */
 export interface Lab {
   id: string;
+  roomId?: string;
   courseId?: string;
   name: string;
   aslabId?: string;
@@ -77,6 +78,7 @@ export interface Lab {
 
 export interface LabDoc {
   id: string;
+  roomId?: string;
   courseId: string;
   name: string;
   aslabId: string;
@@ -91,6 +93,23 @@ export interface LabDoc {
   code?: string;
   capacity?: number;
   description?: string;
+  isActive?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface GeofenceSnapshot {
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+}
+
+export interface RoomDoc extends GeofenceSnapshot {
+  id: string;
+  name: string;
+  building: string;
+  address?: string;
+  capacity?: number;
   isActive?: boolean;
   createdAt?: string;
   updatedAt?: string;
@@ -235,6 +254,7 @@ export interface Schedule {
  * SRS-07 & SRS-08: Representasi Sesi Praktikum (collection: sessions)
  */
 export interface Session {
+  geofenceSnapshot?: GeofenceSnapshot;
   id: string;
   classId?: string;
   labId?: string;
@@ -439,6 +459,7 @@ export interface UserDoc {
 }
 
 export interface SessionDoc {
+  geofenceSnapshot?: GeofenceSnapshot;
   id: string;
   labId: string;
   courseId: string;

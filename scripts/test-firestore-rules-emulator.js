@@ -302,6 +302,59 @@ async function main() {
   });
   const commitSession = (user, writes) =>
     request(`${FIRESTORE}:commit`, authorized(user, 'POST', { writes }));
+  const roomId = `rules-room-${aslabA.uid}`;
+  const linkedLab = `rules-linked-lab-${aslabA.uid}`;
+  const linkedSession = `rules-linked-session-${aslabA.uid}`;
+  const geofence = { latitude: -7, longitude: 110, radiusMeters: 30 };
+  const room = { name: 'Lab Fisik', building: 'Gedung A', ...geofence };
+  const linked = { name: 'Kelas Ruangan', radius: 30, roomId, attendanceConfig, aslabId: aslabA.uid };
+  const writeSingle = (user, collection, id, data, mask) =>
+    commitSession(user, [write(collection, id, data, mask)]);
+  createdDocuments.push(['rooms', roomId], ['labs', linkedLab], ['sessions', linkedSession]);
+  await expectAccess('Lab tidak dapat menunjuk ruangan hilang', 403,
+    () => writeSingle(aslabA, 'labs', linkedLab, linked));
+  await expectAccess('Asprak tidak dapat menulis master ruangan', 403,
+    () => writeSingle(asprakA, 'rooms', roomId, room));
+  await expectAccess('Aslab dapat membuat master ruangan', 200,
+    () => writeSingle(aslabA, 'rooms', roomId, room));
+  await expectAccess('Praktikan dapat membaca master ruangan', 200,
+    () => request(documentUrl('rooms', roomId), authorized(praktikanA)));
+  await expectAccess('Ruangan tidak dapat dihapus fisik', 403,
+    () => request(documentUrl('rooms', roomId), authorized(aslabA, 'DELETE')));
+  const setRoomActive = isActive => writeSingle(aslabB, 'rooms', roomId, { isActive }, ['isActive']);
+  await expectAccess('Aslab dapat menonaktifkan ruangan', 200, () => setRoomActive(false));
+  await expectAccess('Lab tidak dapat menunjuk ruangan nonaktif', 403,
+    () => writeSingle(aslabA, 'labs', linkedLab, linked));
+  await expectAccess('Aslab dapat mengaktifkan kembali ruangan', 200, () => setRoomActive(true));
+  await expectAccess('Lab dapat menunjuk ruangan aktif', 200,
+    () => writeSingle(aslabA, 'labs', linkedLab, linked));
+  await expectAccess('Aslab dapat menjadwalkan sesi lab tertaut', 200,
+    () => writeSingle(aslabA, 'sessions', linkedSession, {
+      labId: linkedLab, status: 'SCHEDULED', asprakId: asprakA.uid, assistantId: asprakA.uid,
+    }));
+  const openLinked = (snapshot, actor = asprakA) => {
+    const fields = { status: 'OPEN', openedAt: now, lastUpdatedBy: actor.uid, configSnapshot: attendanceConfig,
+      ...(snapshot ? { geofenceSnapshot: snapshot } : {}) };
+    return writeSingle(actor, 'sessions', linkedSession, fields, Object.keys(fields));
+  };
+  await expectAccess('Sesi tertaut tidak dapat dibuka tanpa snapshot', 403, () => openLinked());
+  await expectAccess('Asprak tidak dapat memalsukan snapshot', 403,
+    () => openLinked({ ...geofence, radiusMeters: 300 }));
+  await expectAccess('Asprak lain tidak dapat membuka sesi tertaut', 403, () => openLinked(geofence, asprakB));
+  await expectAccess('Sesi ruangan nonaktif ditolak', 200, () => setRoomActive(false));
+  await expectAccess('Snapshot ruangan nonaktif ditolak', 403, () => openLinked(geofence));
+  await expectAccess('Aktifkan ruangan untuk membuka sesi', 200, () => setRoomActive(true));
+  await expectAccess('Snapshot sesuai ruangan saat buka sesi diterima', 200, () => openLinked(geofence));
+  await expectAccess('Aslab dapat memperbarui master saat sesi aktif', 200,
+    () => writeSingle(aslabA, 'rooms', roomId, { radiusMeters: 60 }, ['radiusMeters']));
+  const closeLinked = (geofenceSnapshot) => {
+    const fields = { status: 'CLOSED', closedAt: now, lastUpdatedBy: asprakA.uid,
+      ...(geofenceSnapshot ? { geofenceSnapshot } : {}) };
+    return writeSingle(asprakA, 'sessions', linkedSession, fields, Object.keys(fields));
+  };
+  await expectAccess('Snapshot tidak dapat berubah saat tutup sesi', 403,
+    () => closeLinked({ ...geofence, radiusMeters: 60 }));
+  await expectAccess('Tutup sesi mempertahankan snapshot lama', 200, () => closeLinked());
   createdDocuments.push(['sessions', pilotSession], ['schedules', pilotSchedule]);
   await expectAccess('Aslab membuat jadwal dan sesi terjadwal untuk lab miliknya', 200, () =>
     commitSession(aslabA, [

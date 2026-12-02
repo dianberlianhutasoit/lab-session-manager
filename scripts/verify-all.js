@@ -1036,6 +1036,21 @@ assert(
 );
 
 // ----------------------------------------------------
+const { normalizeRoomDoc, resolveActiveRoom, resolveImportedRoom, roomMirror } =
+  require('../src/utils/attendance-location.ts');
+const roomInput = { name: 'Lab Fisik', building: 'Gedung A', latitude: -7, longitude: 110, radiusMeters: 30 };
+const testRoom = normalizeRoomDoc('room-uji', roomInput);
+assert(testRoom && roomMirror(testRoom).radius === 30 &&
+  roomMirror(testRoom).location.latitude === -7, 'Room master supplies lab geofence mirrors');
+assert(normalizeRoomDoc('room-invalid', { ...roomInput, radiusMeters: 0 }) === null &&
+  !resolveActiveRoom([{ ...testRoom, isActive: false }], testRoom.id) &&
+  !resolveActiveRoom([testRoom], 'room-hilang'), 'Invalid, missing and inactive rooms are rejected');
+assert(resolveImportedRoom([testRoom], 'room-uji')?.id === testRoom.id &&
+  resolveImportedRoom([testRoom], '', 'lab fisik', 'gedung a')?.id === testRoom.id &&
+  !resolveImportedRoom([testRoom, { ...testRoom, id: 'second' }], '', 'lab fisik', 'gedung a') &&
+  !resolveImportedRoom([testRoom], 'room-hilang', 'lab fisik', 'gedung a'),
+  'Bulk resolves an explicit room ID or an unambiguous name and building');
+
 // Summary
 // ----------------------------------------------------
 console.log(`\n${bold}${cyan}====================================================${reset}`);

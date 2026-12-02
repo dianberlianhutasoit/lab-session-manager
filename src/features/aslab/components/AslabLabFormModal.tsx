@@ -1,5 +1,4 @@
 import { Feather } from '@expo/vector-icons';
-import * as Location from 'expo-location';
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -14,6 +13,8 @@ import {
 } from 'react-native';
 
 import { LaboraColors } from '@/constants/theme';
+import { useSessionContext } from '@/context/session-context';
+import { resolveActiveRoom } from '@/utils/attendance-location';
 import type { CourseDoc, LabDoc } from '@/types';
 import type { AslabLabFormInput } from '../types';
 
@@ -56,6 +57,8 @@ function LabFormContent({
   onSubmit,
 }: AslabLabFormModalProps) {
   const isEditing = Boolean(initialData);
+  const { rooms } = useSessionContext();
+  const [roomId, setRoomId] = useState(initialData?.roomId ?? '');
 
   const initialCourse = courses.find(
     (c) => c.id === (initialData ? initialData.courseId : defaultCourseId)
@@ -103,21 +106,6 @@ function LabFormContent({
     setCourseQuery('');
   };
   const [name, setName] = useState(initialData?.name ?? '');
-  const [building, setBuilding] = useState(
-    initialData?.location?.name ?? initialData?.building ?? 'Gedung Fasilkom'
-  );
-  const [address, setAddress] = useState(
-    initialData?.location?.address ?? initialData?.building ?? ''
-  );
-  const [latitude, setLatitude] = useState(
-    String(initialData?.location?.latitude ?? initialData?.latitude ?? -6.9175)
-  );
-  const [longitude, setLongitude] = useState(
-    String(initialData?.location?.longitude ?? initialData?.longitude ?? 107.6191)
-  );
-  const [radiusMeters, setRadiusMeters] = useState(
-    String(initialData?.radiusMeters ?? initialData?.radius ?? 30)
-  );
   const [gracePeriodMinutes, setGracePeriodMinutes] = useState(
     String(
       initialData?.attendanceConfig?.gracePeriodMinutes ?? courseConfig?.gracePeriodMinutes ?? 15
@@ -133,28 +121,6 @@ function LabFormContent({
 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [fetchingGps, setFetchingGps] = useState(false);
-
-  const handleFetchGps = async () => {
-    try {
-      setFetchingGps(true);
-      setError(null);
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') {
-        setError('Izin akses lokasi tidak diberikan.');
-        return;
-      }
-      const pos = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
-      });
-      setLatitude(pos.coords.latitude.toFixed(6));
-      setLongitude(pos.coords.longitude.toFixed(6));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal mengambil koordinat GPS.');
-    } finally {
-      setFetchingGps(false);
-    }
-  };
 
   const handleSave = async () => {
     if (!courseId && courses.length > 0) {
@@ -165,30 +131,15 @@ function LabFormContent({
       setError('Nama laboratorium wajib diisi.');
       return;
     }
-    if (!building.trim()) {
-      setError('Nama gedung/ruang wajib diisi.');
+    const room = resolveActiveRoom(rooms, roomId);
+    if (!room) {
+      setError('Pilih ruangan aktif dari master ruangan.');
       return;
     }
-
-    const lat = Number.parseFloat(latitude);
-    const lng = Number.parseFloat(longitude);
-    const rad = Number.parseFloat(radiusMeters);
     const grace = Number.parseInt(gracePeriodMinutes, 10);
     const fine = Number.parseInt(lateFineAmount, 10);
     const cap = capacity.trim() ? Number.parseInt(capacity, 10) : undefined;
 
-    if (Number.isNaN(lat) || lat < -90 || lat > 90) {
-      setError('Latitude harus di antara -90 dan 90.');
-      return;
-    }
-    if (Number.isNaN(lng) || lng < -180 || lng > 180) {
-      setError('Longitude harus di antara -180 dan 180.');
-      return;
-    }
-    if (Number.isNaN(rad) || rad <= 0) {
-      setError('Radius presensi harus lebih besar dari 0 meter.');
-      return;
-    }
     if (Number.isNaN(grace) || grace < 0) {
       setError('Toleransi keterlambatan minimal 0 menit.');
       return;
@@ -208,11 +159,12 @@ function LabFormContent({
       await onSubmit({
         courseId,
         name: name.trim(),
-        building: building.trim(),
-        address: address.trim() || building.trim(),
-        latitude: lat,
-        longitude: lng,
-        radiusMeters: rad,
+        roomId: room.id,
+        building: room.building,
+        address: room.name,
+        latitude: room.latitude,
+        longitude: room.longitude,
+        radiusMeters: room.radiusMeters,
         gracePeriodMinutes: grace,
         lateFineAmount: fine,
         capacity: cap,
@@ -336,83 +288,14 @@ function LabFormContent({
           />
         </View>
 
+        <Text style={styles.label}>Ruangan fisik *</Text>
+        {rooms.filter(room => room.isActive !== false).map(room => (
+          <TouchableOpacity key={room.id} style={styles.input} onPress={() => setRoomId(room.id)}>
+            <Text>{roomId === room.id ? '✓ ' : ''}{room.building} · {room.name}</Text>
+          </TouchableOpacity>
+        ))}
+        {rooms.every(room => room.isActive === false) && <Text>Tambahkan ruangan dari halaman Praktikum.</Text>}
         <View style={styles.row}>
-          <View style={[styles.fieldGroup, { flex: 1 }]}>
-            <Text style={styles.label}>Gedung / Lokasi *</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Gedung Fasilkom Lt. 2"
-              placeholderTextColor={LaboraColors.textMuted}
-              value={building}
-              onChangeText={setBuilding}
-            />
-          </View>
-          <View style={[styles.fieldGroup, { flex: 1 }]}>
-            <Text style={styles.label}>Alamat / Ruang</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Ruang 201"
-              placeholderTextColor={LaboraColors.textMuted}
-              value={address}
-              onChangeText={setAddress}
-            />
-          </View>
-        </View>
-
-        {/* GPS Button */}
-        <TouchableOpacity
-          style={styles.gpsBtn}
-          onPress={() => void handleFetchGps()}
-          disabled={fetchingGps}
-          activeOpacity={0.8}
-        >
-          {fetchingGps ? (
-            <ActivityIndicator size="small" color={LaboraColors.primary} />
-          ) : (
-            <>
-              <Feather name="crosshair" size={15} color={LaboraColors.primary} />
-              <Text style={styles.gpsBtnText}>Isi Otomatis Koordinat GPS Saat Ini</Text>
-            </>
-          )}
-        </TouchableOpacity>
-
-        <View style={styles.row}>
-          <View style={[styles.fieldGroup, { flex: 1 }]}>
-            <Text style={styles.label}>Latitude *</Text>
-            <TextInput
-              style={styles.input}
-              keyboardType="numeric"
-              value={latitude}
-              onChangeText={setLatitude}
-              placeholder="-6.917500"
-              placeholderTextColor={LaboraColors.textMuted}
-            />
-          </View>
-          <View style={[styles.fieldGroup, { flex: 1 }]}>
-            <Text style={styles.label}>Longitude *</Text>
-            <TextInput
-              style={styles.input}
-              keyboardType="numeric"
-              value={longitude}
-              onChangeText={setLongitude}
-              placeholder="107.619100"
-              placeholderTextColor={LaboraColors.textMuted}
-            />
-          </View>
-        </View>
-
-        <View style={styles.row}>
-          <View style={[styles.fieldGroup, { flex: 1 }]}>
-            <Text style={styles.label}>Radius Presensi (m) *</Text>
-            <TextInput
-              style={styles.input}
-              keyboardType="number-pad"
-              value={radiusMeters}
-              onChangeText={setRadiusMeters}
-              placeholder="30"
-              placeholderTextColor={LaboraColors.textMuted}
-            />
-          </View>
           <View style={[styles.fieldGroup, { flex: 1 }]}>
             <Text style={styles.label}>Kapasitas Kursi</Text>
             <TextInput

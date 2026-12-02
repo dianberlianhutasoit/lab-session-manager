@@ -133,6 +133,16 @@ try {
   const coords = { sessionId, latitude: -7, longitude: 110 };
   assert.equal((await post('/api/attendance/check-in', coords, outsider)).status, 403);
   assert.equal((await post('/api/attendance/check-in', { ...coords, longitude: 111 }, student)).status, 403);
+  const roomId = `room-${suffix}`;
+  await put('rooms', roomId, {
+    name: 'Master Ruangan', building: 'Gedung Uji', latitude: -8, longitude: 111, radiusMeters: 10,
+  });
+  await db.collection('labs').doc(labId).update({ roomId, location: { latitude: -8, longitude: 111 } });
+  assert.equal((await post('/api/attendance/check-in', coords, student)).status, 409);
+  await db.collection('sessions').doc(sessionId).update({
+    geofenceSnapshot: { latitude: -7, longitude: 110, radiusMeters: 50 },
+  });
+  assert.equal((await post('/api/attendance/check-in', { ...coords, latitude: -8, longitude: 111 }, student)).status, 403);
   assert.equal((await post('/api/attendance/check-in', coords, student)).status, 201);
   for (const [collection, id] of [
     ['attendances', fineId], ['attendance', `attendance-${sessionId}-${student.uid}`],

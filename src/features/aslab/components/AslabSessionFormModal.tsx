@@ -117,6 +117,7 @@ function SessionFormContent({
   const [className, setClassName] = useState('');
   const [building, setBuilding] = useState('');
   const [labQuery, setLabQuery] = useState('');
+  const [selectedRoomKey, setSelectedRoomKey] = useState('');
   const [labFocused, setLabFocused] = useState(false);
 
   // Mode Tambah Sesi
@@ -135,9 +136,9 @@ function SessionFormContent({
 
   const normalizedLab = labQuery.trim().toLowerCase();
   // Lab dianggap "ditemukan" bila namanya sama persis (tanpa beda huruf besar/kecil)
-  const matchedRoom = normalizedLab
-    ? rooms.find((r) => r.name.trim().toLowerCase() === normalizedLab) ?? null
-    : null;
+  const exactRooms = rooms.filter(room => room.name.trim().toLowerCase() === normalizedLab);
+  const matchedRoom = exactRooms.find(room => room.key === selectedRoomKey) ??
+    (exactRooms.length === 1 ? exactRooms[0] : null);
   const labSuggestions =
     normalizedLab && !matchedRoom
       ? rooms
@@ -168,6 +169,7 @@ function SessionFormContent({
 
   const handleSelectRoom = (room: RoomOption) => {
     setLabQuery(room.name);
+    setSelectedRoomKey(room.key);
     // Gedung otomatis terisi dari lab terpilih bila masih kosong
     if (!building.trim() && room.building) setBuilding(room.building);
     setError(null);
@@ -362,14 +364,14 @@ function SessionFormContent({
                   placeholder="Contoh: Lab Komputer 1"
                   placeholderTextColor={LaboraColors.textMuted}
                   value={labQuery}
-                  onChangeText={setLabQuery}
+                  onChangeText={value => { setSelectedRoomKey(''); setLabQuery(value); }}
                   onFocus={() => setLabFocused(true)}
                   onBlur={() => setLabFocused(false)}
                   autoCorrect={false}
                 />
                 {labQuery ? (
                   <TouchableOpacity
-                    onPress={() => setLabQuery('')}
+                    onPress={() => { setSelectedRoomKey(''); setLabQuery(''); }}
                     hitSlop={8}
                     style={styles.labClearBtn}
                   >

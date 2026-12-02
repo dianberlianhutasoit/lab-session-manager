@@ -1,4 +1,4 @@
-import type { LabDoc } from '@/types';
+import type { LabDoc, RoomDoc } from '@/types';
 
 import type { RoomOption } from './components/AslabSessionFormModal';
 
@@ -22,25 +22,10 @@ export function formatLabPlace(lab: LabDoc): string {
 }
 
 /** Daftar lab terdaftar (unik per nama lab) beserta gedung & titik geofence-nya. */
-export function buildRoomOptions(labs: LabDoc[]): RoomOption[] {
-  const map = new Map<string, RoomOption>();
-  for (const lab of labs) {
-    const { building, labName } = getLabPlace(lab);
-    const latitude = lab.location?.latitude ?? lab.latitude;
-    const longitude = lab.location?.longitude ?? lab.longitude;
-    if (!labName || !Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
-    const key = labName.toLowerCase();
-    if (map.has(key)) continue;
-    map.set(key, {
-      key,
-      name: labName,
-      building,
-      latitude,
-      longitude,
-      radiusMeters: lab.radiusMeters ?? lab.radius ?? 30,
-    });
-  }
-  return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+export function buildRoomOptions(rooms: RoomDoc[]): RoomOption[] {
+  return rooms.filter(room => room.isActive !== false)
+    .map(room => ({ ...room, key: room.id }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** Lab dari satu kelas dalam bentuk RoomOption (untuk mode Tambah Sesi). */

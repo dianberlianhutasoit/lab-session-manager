@@ -1,7 +1,9 @@
 import { isFirebaseConfigured } from '@/config/firebase';
 import { firestore as db } from '@/services/firebase';
 import { COLLECTIONS, stripUndefined } from "@/services/firestore-service";
+import { normalizeRoomDoc } from "@/utils/attendance-location";
 import type {
+  GeofenceSnapshot,
   AttendanceDoc,
   FineDoc,
   Lab,
@@ -37,6 +39,7 @@ export interface OpenSessionWithSnapshotInput {
 
 export interface OpenSessionWithSnapshotResult {
   configSnapshot: SessionConfigSnapshot;
+  geofenceSnapshot?: GeofenceSnapshot;
   startAt: string;
   labId?: string;
 }
@@ -84,6 +87,15 @@ export async function firestoreOpenSessionWithSnapshot(
       }
     }
 
+    let geofenceSnapshot: GeofenceSnapshot | undefined;
+    if (labData?.roomId) {
+      const roomRef = doc(firestoreDb, COLLECTIONS.ROOMS, labData.roomId);
+      const roomSnap = await transaction.get(roomRef);
+      const room = normalizeRoomDoc(labData.roomId, roomSnap.data() ?? {});
+      if (!room || room.isActive === false) throw new Error("Ruangan sesi tidak ditemukan atau tidak aktif.");
+      geofenceSnapshot = { latitude: room.latitude, longitude: room.longitude, radiusMeters: room.radiusMeters };
+    }
+
     const existingOptional = resolveSessionConfigSnapshotOptional(
       labData,
       sessionData.configSnapshot ?? input.configFallback
@@ -101,6 +113,7 @@ export async function firestoreOpenSessionWithSnapshot(
         labId: resolvedLabId,
         startAt,
         configSnapshot,
+        geofenceSnapshot,
       })
     );
 
@@ -111,6 +124,7 @@ export async function firestoreOpenSessionWithSnapshot(
 
     return {
       configSnapshot,
+      geofenceSnapshot,
       startAt,
       labId: resolvedLabId,
     };

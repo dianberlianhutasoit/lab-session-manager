@@ -36,6 +36,7 @@ export const COLLECTIONS = {
   LEAVE_REQUESTS: "leave_requests",
   USERS: "users",
   LABS: "labs",
+  ROOMS: "rooms",
   COURSES: "courses",
   LAB_MEMBERS: "labMembers",
   FINES: "fines",

@@ -35,6 +35,7 @@ const TEMPLATE_SPECS: Record<
       'radiusMeters',
       'gracePeriodMinutes',
       'lateFineAmount',
+      'roomId',
     ],
     sampleRows: [
       [
@@ -46,6 +47,7 @@ const TEMPLATE_SPECS: Record<
         30,
         15,
         10000,
+        'room-201',
       ],
       [
         'Lab Pemrograman B',
@@ -56,6 +58,7 @@ const TEMPLATE_SPECS: Record<
         30,
         15,
         15000,
+        'room-202',
       ],
     ],
   },
@@ -360,6 +363,7 @@ export function parseLabRowsFromRecords(
       name: pickCell(record, ['name', 'namalab', 'nama', 'labname', 'laboratorium']),
       building: pickCell(record, ['building', 'gedung', 'locationname', 'lokasi']),
       address: pickCell(record, ['address', 'alamat', 'ruang', 'room']),
+      roomId: pickCell(record, ['roomid', 'idruangan']),
       latitude: pickCell(record, ['latitude', 'lat']),
       longitude: pickCell(record, ['longitude', 'lng', 'lon', 'long']),
       radiusMeters: pickCell(record, ['radiusmeters', 'radius', 'geofence']) || '30',

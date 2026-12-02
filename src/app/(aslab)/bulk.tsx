@@ -16,6 +16,8 @@ import {
 import { AslabHeader } from '@/components/aslab/aslab-header';
 import { AslabSelectField, type SelectOption } from '@/components/aslab/aslab-select-field';
 import { useAslab } from '@/features/aslab/aslab-context';
+import { useSessionContext } from '@/context/session-context';
+import { resolveImportedRoom } from '@/utils/attendance-location';
 import {
   downloadBulkTemplate,
   getTemplateSpec,
@@ -87,6 +89,7 @@ function StepBadge({ n }: { n: number }) {
 
 export default function AslabBulkInsertScreen() {
   const { courses, labs, labMembers, users, bulkCreateLabs, bulkAssignMembers } = useAslab();
+  const { rooms } = useSessionContext();
   // Alokasi anggota hanya ke lab milik aslab (aturan Firestore labMembers)
   const activeLabs = useMemo(() => labs.filter((lab) => lab.isActive !== false), [labs]);
 
@@ -124,10 +127,18 @@ export default function AslabBulkInsertScreen() {
     [labMembers, effectiveLabId]
   );
 
-  const validatedLabRows = useMemo(
-    () => (labRows.length > 0 ? validateBulkLabRows(labRows, labs, effectiveCourseId) : labRows),
-    [labRows, labs, effectiveCourseId]
-  );
+  const validatedLabRows = useMemo(() => {
+    const resolved = labRows.map(row => {
+      const room = resolveImportedRoom(rooms, row.roomId, row.address, row.building);
+      return room ? { ...row, roomId: room.id, address: room.name, building: room.building,
+        latitude: String(room.latitude), longitude: String(room.longitude),
+        radiusMeters: String(room.radiusMeters) } : row;
+    });
+    return validateBulkLabRows(resolved, labs, effectiveCourseId).map(row =>
+      resolveImportedRoom(rooms, row.roomId, row.address, row.building) ? row : {
+        ...row, errors: [...row.errors, 'Ruangan tidak ditemukan, tidak aktif, atau tidak unik. Isi roomId dari master ruangan.'],
+      });
+  }, [labRows, labs, effectiveCourseId, rooms]);
 
   const validatedMemberRows = useMemo(
     () =>
@@ -309,6 +320,7 @@ export default function AslabBulkInsertScreen() {
           targetCourse.id,
           accepted.map((r) => ({
             name: r.name.trim(),
+            roomId: r.roomId,
             building: r.building.trim(),
             address: r.address.trim() || r.building.trim(),
             latitude: Number.parseFloat(r.latitude),
