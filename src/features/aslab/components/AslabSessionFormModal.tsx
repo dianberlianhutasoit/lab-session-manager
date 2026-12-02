@@ -20,11 +20,13 @@ import {
 import { AslabTimePickerModal } from '@/components/aslab/aslab-time-picker-modal';
 import { LaboraColors } from '@/constants/theme';
 
-/** Ruangan lab yang sudah pernah dipakai kelas (nama + titik geofence). */
+/** Lab (ruangan) yang sudah terdaftar: nama lab, gedungnya, dan titik geofence. */
 export interface RoomOption {
   key: string;
+  /** Nama lab/ruang, mis. "Lab Komputer 1" */
   name: string;
-  address: string;
+  /** Gedung tempat lab berada, mis. "Gedung A" */
+  building: string;
   latitude: number;
   longitude: number;
   radiusMeters: number;
@@ -37,13 +39,16 @@ export interface ClassOption {
   room: RoomOption | null;
 }
 
+/** Hasil form "Tambah Kelas": hanya data kelas (jadwal dibuat lewat Tambah Sesi). */
+export interface ClassFormValues {
+  className: string;
+  building: string;
+  room: RoomOption;
+}
+
+/** Hasil form "Tambah Sesi": satu pertemuan untuk kelas yang dikunci. */
 export interface SessionFormValues {
   sessionNumber: number;
-  className: string;
-  /** Terisi bila kelas sudah ada; kosong berarti kelas baru dibuat. */
-  existingLabId?: string;
-  /** Ruangan untuk kelas baru. */
-  room: RoomOption | null;
   date: string; // YYYY-MM-DD
   startTime: string; // HH:MM
   endTime: string; // HH:MM
@@ -52,17 +57,20 @@ export interface SessionFormValues {
 interface AslabSessionFormModalProps {
   visible: boolean;
   totalMeetings?: number;
+  /** Kelas yang sudah ada, untuk mencegah nama kelas ganda. */
   classes: ClassOption[];
+  /** Daftar lab terdaftar untuk rekomendasi kolom Lab. */
   rooms: RoomOption[];
-  /** Pertemuan yang sudah dijadwalkan, untuk mencegah duplikat & menyarankan nomor berikutnya. */
+  /** Pertemuan yang sudah dijadwalkan, untuk menentukan nomor pertemuan berikutnya. */
   takenSessions: { labId: string; sessionNumber: number }[];
   /**
-   * Mode "Tambah Sesi" dari halaman Detail Kelas: kelas & lab sudah pasti,
-   * sehingga kolom Kelas dan Lab disembunyikan.
+   * Bila diisi, form berada dalam mode "Tambah Sesi" (dari Detail Kelas):
+   * hanya tanggal & jam yang diisi. Bila kosong, form berada dalam mode "Tambah Kelas".
    */
   lockedClass?: ClassOption;
+  onSubmitClass?: (values: ClassFormValues) => Promise<void>;
+  onSubmitSession?: (values: SessionFormValues) => Promise<void>;
   onClose: () => void;
-  onSubmit: (values: SessionFormValues) => Promise<void>;
 }
 
 export function AslabSessionFormModal(props: AslabSessionFormModalProps) {
@@ -98,15 +106,20 @@ function SessionFormContent({
   rooms,
   takenSessions,
   lockedClass,
+  onSubmitClass,
+  onSubmitSession,
   onClose,
-  onSubmit,
 }: AslabSessionFormModalProps) {
+  const isSessionMode = Boolean(lockedClass);
   const maxMeetings = totalMeetings && totalMeetings > 0 ? totalMeetings : 50;
 
-  const [className, setClassName] = useState(lockedClass?.label ?? '');
-  // Lab: kolom teks dengan rekomendasi dari daftar lab yang sudah ada
+  // Mode Tambah Kelas
+  const [className, setClassName] = useState('');
+  const [building, setBuilding] = useState('');
   const [labQuery, setLabQuery] = useState('');
   const [labFocused, setLabFocused] = useState(false);
+
+  // Mode Tambah Sesi
   const [date, setDate] = useState(() => toLocalDateStr(new Date()));
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [timePickerTarget, setTimePickerTarget] = useState<'start' | 'end' | null>(null);
@@ -116,9 +129,9 @@ function SessionFormContent({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const matchedClass =
-    lockedClass ??
-    classes.find((c) => c.label.trim().toLowerCase() === className.trim().toLowerCase());
+  const existingClass = classes.find(
+    (c) => c.label.trim().toLowerCase() === className.trim().toLowerCase()
+  );
 
   const normalizedLab = labQuery.trim().toLowerCase();
   // Lab dianggap "ditemukan" bila namanya sama persis (tanpa beda huruf besar/kecil)
@@ -151,37 +164,63 @@ function SessionFormContent({
     for (let n = 1; n <= maxMeetings; n += 1) if (!used.has(n)) return n;
     return null;
   };
+  const nextSessionNumber = lockedClass ? nextNumberFor(lockedClass.labId) : null;
 
-  const handleSave = async () => {
+  const handleSelectRoom = (room: RoomOption) => {
+    setLabQuery(room.name);
+    // Gedung otomatis terisi dari lab terpilih bila masih kosong
+    if (!building.trim() && room.building) setBuilding(room.building);
+    setError(null);
+  };
+
+  const submit = async (action: () => Promise<void>, fallbackError: string) => {
+    setError(null);
+    setBusy(true);
+    try {
+      await action();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : fallbackError);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveClass = async () => {
     if (!className.trim()) {
       setError('Nama kelas wajib diisi.');
       return;
     }
-
-    // Pertemuan ke- ditentukan otomatis: kelas baru mulai dari 1,
-    // kelas yang sudah ada memakai nomor berikutnya yang belum terjadwal.
-    const number = matchedClass ? nextNumberFor(matchedClass.labId) : 1;
-    if (number === null) {
+    if (existingClass) {
+      setError(`Kelas ${existingClass.label} sudah ada pada praktikum ini.`);
+      return;
+    }
+    if (!building.trim()) {
+      setError('Nama gedung wajib diisi.');
+      return;
+    }
+    // Lab hanya dipilih dari daftar yang sudah ada (lab baru ditambahkan di halaman lain)
+    if (!matchedRoom) {
       setError(
-        `Semua ${maxMeetings} pertemuan untuk kelas ${matchedClass?.label ?? ''} sudah dijadwalkan.`
+        rooms.length === 0
+          ? 'Belum ada lab terdaftar. Tambahkan lab terlebih dahulu.'
+          : 'Pilih lab dari daftar rekomendasi.'
       );
       return;
     }
+    if (!onSubmitClass) return;
+    const room = matchedRoom;
+    await submit(
+      () => onSubmitClass({ className: className.trim(), building: building.trim(), room }),
+      'Gagal menyimpan kelas.'
+    );
+  };
 
-    // Lab hanya dipilih dari daftar yang sudah ada (lab baru ditambahkan di halaman lain)
-    let room: RoomOption | null = null;
-    if (!matchedClass) {
-      if (!matchedRoom) {
-        setError(
-          rooms.length === 0
-            ? 'Belum ada lab terdaftar. Tambahkan lab terlebih dahulu.'
-            : 'Pilih lab dari daftar rekomendasi.'
-        );
-        return;
-      }
-      room = matchedRoom;
+  const handleSaveSession = async () => {
+    if (nextSessionNumber === null) {
+      setError(`Semua ${maxMeetings} pertemuan untuk kelas ini sudah dijadwalkan.`);
+      return;
     }
-
     if (!isValidDate(date)) {
       setError('Pilih tanggal pertemuan.');
       return;
@@ -194,38 +233,29 @@ function SessionFormContent({
       setError('Jam selesai harus setelah jam mulai.');
       return;
     }
-
-    setError(null);
-    setBusy(true);
-    try {
-      await onSubmit({
-        sessionNumber: number,
-        className: matchedClass ? matchedClass.label : className.trim(),
-        existingLabId: matchedClass?.labId,
-        room,
-        date,
-        startTime,
-        endTime,
-      });
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal menyimpan jadwal kelas.');
-    } finally {
-      setBusy(false);
-    }
+    if (!onSubmitSession) return;
+    const sessionNumber = nextSessionNumber;
+    await submit(
+      () => onSubmitSession({ sessionNumber, date, startTime, endTime }),
+      'Gagal menyimpan sesi.'
+    );
   };
+
+  const lockedRoomLabel = lockedClass?.room
+    ? [lockedClass.room.building, lockedClass.room.name].filter(Boolean).join(' · ')
+    : '';
 
   return (
     <View style={styles.dialog}>
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.title}>{lockedClass ? 'Tambah Sesi' : 'Tambah Kelas Praktikum'}</Text>
+          <Text style={styles.title}>{isSessionMode ? 'Tambah Sesi' : 'Tambah Kelas Praktikum'}</Text>
           <Text style={styles.subtitle}>
-            {lockedClass
-              ? `Jadwalkan pertemuan berikutnya untuk kelas ${lockedClass.label}${
-                  lockedClass.room ? ` di ${lockedClass.room.name}` : ''
+            {isSessionMode
+              ? `Jadwalkan pertemuan berikutnya untuk kelas ${lockedClass?.label ?? ''}${
+                  lockedRoomLabel ? ` di ${lockedRoomLabel}` : ''
                 }.`
-              : 'Jadwalkan satu pertemuan: kelas, lab, tanggal, dan jam pelaksanaan.'}
+              : 'Isi nama kelas, gedung, dan lab yang digunakan.'}
           </Text>
         </View>
         <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -246,52 +276,90 @@ function SessionFormContent({
           </View>
         ) : null}
 
-        {lockedClass ? (
-          <View style={styles.lockedRoom}>
-            <Text style={styles.lockedRoomName}>
-              {(() => {
-                const next = nextNumberFor(lockedClass.labId);
-                return next === null
-                  ? `Semua ${maxMeetings} pertemuan sudah dijadwalkan`
-                  : `Pertemuan ke-${next} dari ${maxMeetings}`;
-              })()}
-            </Text>
-            <Text style={styles.hint}>Nomor pertemuan ditentukan otomatis.</Text>
-          </View>
-        ) : null}
-
-        {lockedClass ? null : (
-        <>
-        {/* Kelas */}
-        <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Kelas *</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Contoh: A1"
-            placeholderTextColor={LaboraColors.textMuted}
-            value={className}
-            onChangeText={setClassName}
-            autoCapitalize="characters"
-          />
-          {className.trim() && !matchedClass ? (
-            <Text style={styles.hint}>Kelas baru akan dibuat.</Text>
-          ) : null}
-        </View>
-
-        {/* Lab */}
-        <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Lab *</Text>
-          {matchedClass ? (
+        {isSessionMode ? (
+          <>
             <View style={styles.lockedRoom}>
-              <Text style={styles.lockedRoomName}>{matchedClass.room?.name ?? '-'}</Text>
-              <Text style={styles.hint}>Lab mengikuti kelas {matchedClass.label}.</Text>
+              <Text style={styles.lockedRoomName}>
+                {nextSessionNumber === null
+                  ? `Semua ${maxMeetings} pertemuan sudah dijadwalkan`
+                  : `Pertemuan ke-${nextSessionNumber} dari ${maxMeetings}`}
+              </Text>
+              <Text style={styles.hint}>Nomor pertemuan ditentukan otomatis.</Text>
             </View>
-          ) : (
-            <>
+
+            {/* Tanggal: dipilih lewat kalender */}
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>Tanggal *</Text>
+              <TouchableOpacity
+                style={styles.dateField}
+                onPress={() => setDatePickerOpen(true)}
+                activeOpacity={0.7}
+              >
+                <Feather name="calendar" size={16} color={LaboraColors.primary} />
+                <Text style={styles.dateFieldText}>{formatDateIndo(date)}</Text>
+                <Feather name="chevron-down" size={16} color={LaboraColors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Jam: dipilih lewat jam digital */}
+            <View style={styles.row}>
+              {(['start', 'end'] as const).map((target) => {
+                const time = target === 'start' ? startTime : endTime;
+                return (
+                  <View key={target} style={[styles.fieldGroup, { flex: 1 }]}>
+                    <Text style={styles.label}>
+                      {target === 'start' ? 'Jam Mulai *' : 'Jam Selesai *'}
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.dateField}
+                      onPress={() => setTimePickerTarget(target)}
+                      activeOpacity={0.7}
+                    >
+                      <Feather name="clock" size={16} color={LaboraColors.primary} />
+                      <Text style={[styles.dateFieldText, !time && styles.dateFieldPlaceholder]}>
+                        {time ? time.replace(':', '.') : 'Pilih jam'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+            </View>
+          </>
+        ) : (
+          <>
+            {/* Kelas */}
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>Kelas *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Contoh: A1"
+                placeholderTextColor={LaboraColors.textMuted}
+                value={className}
+                onChangeText={setClassName}
+                autoCapitalize="characters"
+              />
+              {existingClass ? <Text style={styles.hint}>Kelas ini sudah ada.</Text> : null}
+            </View>
+
+            {/* Gedung */}
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>Gedung *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Contoh: Gedung A"
+                placeholderTextColor={LaboraColors.textMuted}
+                value={building}
+                onChangeText={setBuilding}
+              />
+            </View>
+
+            {/* Lab: teks dengan rekomendasi dari daftar lab terdaftar */}
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>Lab *</Text>
               <View style={[styles.labInputWrap, labFocused && styles.labInputWrapFocused]}>
                 <TextInput
                   style={styles.labInput}
-                  placeholder="Contoh: A, B, AP"
+                  placeholder="Contoh: Lab Komputer 1"
                   placeholderTextColor={LaboraColors.textMuted}
                   value={labQuery}
                   onChangeText={setLabQuery}
@@ -316,10 +384,7 @@ function SessionFormContent({
                     <TouchableOpacity
                       key={room.key}
                       style={[styles.suggestionItem, idx > 0 && styles.roomRowDivider]}
-                      onPress={() => {
-                        setLabQuery(room.name);
-                        setError(null);
-                      }}
+                      onPress={() => handleSelectRoom(room)}
                       activeOpacity={0.7}
                     >
                       <Text style={styles.roomName} numberOfLines={1}>
@@ -330,54 +395,11 @@ function SessionFormContent({
                 </View>
               ) : null}
 
-              {matchedRoom ? (
-                <Text style={styles.hint}>
-                  Lab ditemukan
-                </Text>
-              ) : null}
+              {matchedRoom ? <Text style={styles.hint}>Lab ditemukan</Text> : null}
               {labNotFound ? <Text style={styles.hint}>Lab tidak ditemukan</Text> : null}
-            </>
-          )}
-
-        </View>
-        </>
+            </View>
+          </>
         )}
-
-        {/* Tanggal: dipilih lewat kalender (sama seperti filter di halaman Jadwal) */}
-        <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Tanggal *</Text>
-          <TouchableOpacity
-            style={styles.dateField}
-            onPress={() => setDatePickerOpen(true)}
-            activeOpacity={0.7}
-          >
-            <Feather name="calendar" size={16} color={LaboraColors.primary} />
-            <Text style={styles.dateFieldText}>{formatDateIndo(date)}</Text>
-            <Feather name="chevron-down" size={16} color={LaboraColors.textSecondary} />
-          </TouchableOpacity>
-        </View>
-
-        {/* Jam: dipilih lewat tampilan muka jam */}
-        <View style={styles.row}>
-          {(['start', 'end'] as const).map((target) => {
-            const time = target === 'start' ? startTime : endTime;
-            return (
-              <View key={target} style={[styles.fieldGroup, { flex: 1 }]}>
-                <Text style={styles.label}>{target === 'start' ? 'Jam Mulai *' : 'Jam Selesai *'}</Text>
-                <TouchableOpacity
-                  style={styles.dateField}
-                  onPress={() => setTimePickerTarget(target)}
-                  activeOpacity={0.7}
-                >
-                  <Feather name="clock" size={16} color={LaboraColors.primary} />
-                  <Text style={[styles.dateFieldText, !time && styles.dateFieldPlaceholder]}>
-                    {time ? time.replace(':', '.') : 'Pilih jam'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            );
-          })}
-        </View>
       </ScrollView>
 
       <View style={styles.footer}>
@@ -386,7 +408,7 @@ function SessionFormContent({
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.saveBtn, busy && { opacity: 0.7 }]}
-          onPress={() => void handleSave()}
+          onPress={() => void (isSessionMode ? handleSaveSession() : handleSaveClass())}
           disabled={busy}
         >
           {busy ? (
@@ -397,27 +419,30 @@ function SessionFormContent({
         </TouchableOpacity>
       </View>
 
-      <AslabDatePickerModal
-        visible={datePickerOpen}
-        value={date}
-        onSelect={(picked) => {
-          setDate(picked);
-          setError(null);
-        }}
-        onClose={() => setDatePickerOpen(false)}
-      />
-
-      <AslabTimePickerModal
-        visible={timePickerTarget !== null}
-        title={timePickerTarget === 'end' ? 'Pilih Jam Selesai' : 'Pilih Jam Mulai'}
-        value={timePickerTarget === 'end' ? endTime : startTime}
-        onSelect={(picked) => {
-          if (timePickerTarget === 'end') setEndTime(picked);
-          else setStartTime(picked);
-          setError(null);
-        }}
-        onClose={() => setTimePickerTarget(null)}
-      />
+      {isSessionMode ? (
+        <>
+          <AslabDatePickerModal
+            visible={datePickerOpen}
+            value={date}
+            onSelect={(picked) => {
+              setDate(picked);
+              setError(null);
+            }}
+            onClose={() => setDatePickerOpen(false)}
+          />
+          <AslabTimePickerModal
+            visible={timePickerTarget !== null}
+            title={timePickerTarget === 'end' ? 'Pilih Jam Selesai' : 'Pilih Jam Mulai'}
+            value={timePickerTarget === 'end' ? endTime : startTime}
+            onSelect={(picked) => {
+              if (timePickerTarget === 'end') setEndTime(picked);
+              else setStartTime(picked);
+              setError(null);
+            }}
+            onClose={() => setTimePickerTarget(null)}
+          />
+        </>
+      ) : null}
     </View>
   );
 }
