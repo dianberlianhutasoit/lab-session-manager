@@ -144,12 +144,13 @@ export function normalizeLabDoc(id: string, raw: Record<string, unknown>): LabDo
 export function normalizeLabMemberDoc(
   id: string,
   raw: Record<string, unknown>
-): LabMemberDoc {
+): LabMemberDoc | null {
+  if (raw.role !== 'asprak' && raw.role !== 'praktikan') return null;
   return {
     id,
     labId: typeof raw.labId === 'string' ? raw.labId : '',
     userId: typeof raw.userId === 'string' ? raw.userId : '',
-    role: raw.role === 'asprak' ? 'asprak' : 'praktikan',
+    role: raw.role,
     assignedAt: typeof raw.assignedAt === 'string' ? raw.assignedAt : '',
     isActive: raw.isActive !== false,
     removedAt: typeof raw.removedAt === 'string' ? raw.removedAt : null,

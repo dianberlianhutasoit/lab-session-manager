@@ -226,7 +226,6 @@ service cloud.firestore {
       );
     }
 
-    // [DIUBAH] Role baku: aslab, asprak, praktikan (alias 'asisten' dihapus)
     function isAsprak() {
       return isAuthenticated() && (
         hasTokenRole('asprak') || hasProfileRole('asprak')
@@ -421,7 +420,7 @@ service cloud.firestore {
     function matchesLabMemberRole(data) {
       let profile = get(/databases/$(database)/documents/users/$(data.userId));
       let role = profile.data.get('role', '');
-      return role == data.role || (role == 'asisten' && data.role == 'asprak');
+      return role == data.role;
     }
 
     function isValidLabMember(data, memberId) {

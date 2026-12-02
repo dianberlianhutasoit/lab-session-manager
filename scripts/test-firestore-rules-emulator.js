@@ -256,7 +256,9 @@ async function main() {
     () => patchLab(labC, aslabA, 'aslabId', {}));
 
   const legacyAssistant = await signUp('asisten-legacy');
-  await putDocument('users', legacyAssistant.uid, { role: 'asisten' });
+  await putDocument('users', legacyAssistant.uid, {
+    id: legacyAssistant.uid, name: 'Legacy Assistant', email: legacyAssistant.email, role: 'asisten',
+  });
   const addMember = (actor, userId, role) => {
     const id = `${legacyLab}_${userId}`;
     return request(documentUrl('labMembers', id), authorized(actor, 'PATCH', {
@@ -271,8 +273,21 @@ async function main() {
     () => addMember(aslabA, legacyAssistant.uid, 'aslab'));
   await expectAccess('Role membership harus memakai asprak kanonis', 403,
     () => addMember(aslabA, legacyAssistant.uid, 'asisten'));
+  await expectAccess('Role profil legacy tidak memenuhi syarat membership Asprak', 403,
+    () => addMember(aslabA, legacyAssistant.uid, 'asprak'));
+  await expectAccess('Profil legacy tidak memiliki akses staf', 403,
+    () => request(documentUrl('users', praktikanA.uid), authorized(legacyAssistant)));
+  const updateRole = (actor, user, role) =>
+    request(documentUrl('users', user.uid) + '?updateMask.fieldPaths=role',
+      authorized(actor, 'PATCH', { fields: toFields({ role }) }));
+  await expectAccess('Aslab tidak dapat menyimpan role profil legacy', 403,
+    () => updateRole(aslabA, legacyAssistant, 'asisten'));
+  await expectAccess('Praktikan tidak dapat menaikkan role sendiri menjadi Asprak', 403,
+    () => updateRole(praktikanA, praktikanA, 'asprak'));
+  await expectAccess('Aslab dapat menormalkan profil pengguna terverifikasi', 200,
+    () => updateRole(aslabA, legacyAssistant, 'asprak'));
   createdDocuments.push(['labMembers', `${legacyLab}_${legacyAssistant.uid}`]);
-  await expectAccess('Aslab dapat menugaskan asisten legacy sebagai Asprak', 200,
+  await expectAccess('Profil Asprak kanonis dapat ditugaskan sebagai Asprak', 200,
     () => addMember(aslabA, legacyAssistant.uid, 'asprak'));
 
   const pilotSession = `rules-pilot-${asprakA.uid}`;

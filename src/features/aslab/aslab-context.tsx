@@ -136,11 +136,11 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     );
 
     unsubs.push(
-      subscribeAslabCollection<LabMemberDoc>(
+      subscribeAslabCollection<LabMemberDoc | null>(
         ASLAB_COLLECTIONS.LAB_MEMBERS,
         normalizeLabMemberDoc,
         (items) => {
-          setLabMembers(items);
+          setLabMembers(items.filter((member): member is LabMemberDoc => member !== null));
           onConnected();
         },
         onErr
