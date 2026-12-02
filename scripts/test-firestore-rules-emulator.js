@@ -143,6 +143,7 @@ async function main() {
   const sessionB = `rules-session-b-${praktikanB.uid}`;
   const labA = `rules-lab-a-${aslabA.uid}`;
   const labB = `rules-lab-b-${aslabB.uid}`;
+  const labC = `rules-lab-c-${aslabB.uid}`;
   const fineA = `${sessionA}_${praktikanA.uid}`;
   const fineB = `${sessionB}_${praktikanB.uid}`;
   const paymentA = `rules-payment-a-${praktikanA.uid}`;
@@ -150,12 +151,16 @@ async function main() {
   const leaveA = `rules-leave-a-${praktikanA.uid}`;
   const leaveB = `rules-leave-b-${praktikanB.uid}`;
   const permissionB = `rules-permission-b-${praktikanB.uid}`;
+  const permissionA = `rules-permission-a-${praktikanA.uid}`;
   const statusLogB = `rules-status-log-b-${praktikanB.uid}`;
   const sessionStatusLogB = `rules-session-status-log-b-${praktikanB.uid}`;
 
   const attendanceConfig = { gracePeriodMinutes: 10, lateFineAmount: 5000 };
   await putDocument('labs', labA, { id: labA, name: 'Lab Uji A', aslabId: aslabA.uid, attendanceConfig });
   await putDocument('labs', labB, { id: labB, name: 'Lab Uji B', aslabId: aslabB.uid });
+  await putDocument('labMembers', `${labA}_${praktikanA.uid}`, {
+    labId: labA, userId: praktikanA.uid, role: 'praktikan', isActive: true,
+  });
   await putDocument('sessions', sessionA, { id: sessionA, labId: labA, asprakId: asprakA.uid, status: 'OPEN' });
   await putDocument('sessions', sessionB, { id: sessionB, labId: labB, asprakId: asprakB.uid, status: 'OPEN' });
   await putDocument('fines', fineA, {
@@ -208,6 +213,30 @@ async function main() {
     recordedAt: new Date().toISOString(), method: 'LOCATION',
   });
 
+  createdDocuments.push(['labs', labC]);
+  await expectAccess('hanya Aslab dapat membuat lab baru', 200, () => request(documentUrl('labs', labC), authorized(aslabB, 'PATCH', {
+    fields: toFields({ id: labC, name: 'Lab Uji C', aslabId: aslabB.uid, radius: 30 }),
+  })));
+  await expectAccess('Asprak tidak dapat membuat master lab', 403, () => request(documentUrl('labs', `rules-forged-asprak-${asprakA.uid}`), authorized(asprakA, 'PATCH', {
+    fields: toFields({ name: 'Lab Palsu', aslabId: asprakA.uid, radius: 30 }),
+  })));
+  await expectAccess('Praktikan tidak dapat membuat master lab', 403, () => request(documentUrl('labs', `rules-forged-praktikan-${praktikanA.uid}`), authorized(praktikanA, 'PATCH', {
+    fields: toFields({ name: 'Lab Palsu', aslabId: praktikanA.uid, radius: 30 }),
+  })));
+  await expectAccess('Aslab dapat mengubah lab yang dibuat Aslab lain', 200, () => request(documentUrl('labs', labC) + '?updateMask.fieldPaths=name', authorized(aslabA, 'PATCH', {
+    fields: toFields({ name: 'Lab Uji C Direvisi' }),
+  })));
+  await expectAccess('Asprak tidak dapat mengubah master lab', 403, () => request(documentUrl('labs', labC) + '?updateMask.fieldPaths=name', authorized(asprakA, 'PATCH', {
+    fields: toFields({ name: 'Edit Asprak' }),
+  })));
+  await expectAccess('Praktikan tidak dapat mengubah master lab', 403, () => request(documentUrl('labs', labC) + '?updateMask.fieldPaths=name', authorized(praktikanA, 'PATCH', {
+    fields: toFields({ name: 'Edit Praktikan' }),
+  })));
+  await expectAccess('Aslab tidak dapat mengubah ID pembuat lab', 403, () => request(documentUrl('labs', labC) + '?updateMask.fieldPaths=aslabId', authorized(aslabA, 'PATCH', {
+    fields: toFields({ aslabId: aslabA.uid }),
+  })));
+  await expectAccess('penghapusan fisik lab ditolak', 403, () => request(documentUrl('labs', labC), authorized(aslabA, 'DELETE')));
+
   const pilotSession = `rules-pilot-${asprakA.uid}`;
   const pilotSchedule = `rules-schedule-${asprakA.uid}`;
   const now = new Date().toISOString();
@@ -249,8 +278,10 @@ async function main() {
       write('schedules', pilotSchedule, editedSchedule, Object.keys(editedSchedule)),
     ]);
   };
-  await expectAccess('Aslab lain tidak dapat mengedit sesi lab yang bukan miliknya', 403, () =>
+  await expectAccess('Aslab lintas lab tidak dapat mencatat pengedit lain', 403, () =>
     editSession(aslabB));
+  await expectAccess('Aslab dapat mengedit sesi lab lain dengan atribusi sendiri', 200, () =>
+    editSession(aslabB, { lastUpdatedBy: aslabB.uid }));
   await expectAccess('Aslab tidak dapat menyisakan ID Asprak lama saat mengganti penugasan', 403, () =>
     editSession(aslabA, { assistantId: asprakA.uid }));
   await expectAccess('Aslab tidak dapat menugaskan Praktikan sebagai Asprak sesi', 403, () =>
@@ -259,9 +290,9 @@ async function main() {
     editSession(aslabA, { labId: labB }));
   await expectAccess('Aslab tidak dapat mencatat ID pengguna lain sebagai pengedit sesi', 403, () =>
     editSession(aslabA, { lastUpdatedBy: asprakA.uid }));
-  await expectAccess('Batch edit yang ditolak tidak mengubah jadwal', 200, async () => {
+  await expectAccess('Batch edit yang ditolak tidak mengubah jadwal terbaru', 200, async () => {
     const result = await request(documentUrl('schedules', pilotSchedule), authorized(aslabA));
-    assert.equal(result.body.fields?.title?.stringValue, 'Sesi Uji');
+    assert.equal(result.body.fields?.title?.stringValue, 'Sesi Uji Direvisi');
     return result;
   });
   await expectAccess('Aslab memperbarui waktu, kelas, dan penugasan sesi sekaligus', 200, () =>
@@ -324,6 +355,13 @@ async function main() {
   await expectAccess('asprak tidak dapat membuat attendance ABSENT palsu', 403, () => request(`${FIRESTORE}/attendances?documentId=rules-forged-absent-${praktikanA.uid}`, authorized(asprakA, 'POST', { fields: toFields({ id: 'forged', sessionId: sessionA, labId: labA, studentId: praktikanA.uid, status: 'ABSENT', isLate: false, lateMinutes: 0 }) })));
   await expectAccess('asprak tidak dapat mengubah legacy attendance menjadi EXCUSED tanpa alur izin', 403, () => request(documentUrl('attendance', legacyAttendanceA) + '?updateMask.fieldPaths=status', authorized(asprakA, 'PATCH', { fields: { status: { stringValue: 'EXCUSED' } } })));
   await expectAccess('asprak tidak dapat membuat permission untuk praktikan', 403, () => request(`${FIRESTORE}/permissions?documentId=rules-forged-permission-${asprakA.uid}`, authorized(asprakA, 'POST', { fields: toFields({ id: 'forged', userId: praktikanA.uid, sessionId: sessionA, reason: 'forged', category: 'SAKIT', status: 'APPROVED' }) })));
+  await expectAccess('praktikan tidak dapat membuat permission untuk sesi lab lain', 403, () => request(`${FIRESTORE}/permissions?documentId=rules-unassigned-${praktikanA.uid}`, authorized(praktikanA, 'POST', { fields: toFields({ userId: praktikanA.uid, sessionId: sessionB, reason: 'Sakit', status: 'PENDING' }) })));
+  await expectAccess('asprak tidak dapat membuat permission untuk dirinya sendiri', 403, () => request(`${FIRESTORE}/permissions?documentId=rules-asprak-${asprakA.uid}`, authorized(asprakA, 'POST', { fields: toFields({ userId: asprakA.uid, sessionId: sessionA, reason: 'Sakit', status: 'PENDING' }) })));
+  createdDocuments.push(['permissions', permissionA]);
+  await expectAccess('praktikan anggota lab dapat membuat permission sendiri', 200, () => request(documentUrl('permissions', permissionA), authorized(praktikanA, 'PATCH', { fields: toFields({ id: permissionA, userId: praktikanA.uid, sessionId: sessionA, reason: 'Sakit', status: 'PENDING' }) })));
+  await expectAccess('asprak tidak dapat mengubah alasan saat menolak permission', 403, () => request(documentUrl('permissions', permissionB) + '?updateMask.fieldPaths=reason&updateMask.fieldPaths=status&updateMask.fieldPaths=reviewedBy&updateMask.fieldPaths=reviewedAt', authorized(asprakB, 'PATCH', { fields: toFields({ reason: 'Diubah reviewer', status: 'REJECTED', reviewedBy: asprakB.uid, reviewedAt: new Date().toISOString() }) })));
+  await expectAccess('asprak tidak dapat mencatat reviewer lain', 403, () => request(documentUrl('permissions', permissionB) + '?updateMask.fieldPaths=status&updateMask.fieldPaths=reviewedBy&updateMask.fieldPaths=reviewedAt', authorized(asprakB, 'PATCH', { fields: toFields({ status: 'REJECTED', reviewedBy: asprakA.uid, reviewedAt: new Date().toISOString() }) })));
+  await expectAccess('asprak yang ditugaskan dapat menolak permission', 200, () => request(documentUrl('permissions', permissionB) + '?updateMask.fieldPaths=status&updateMask.fieldPaths=reviewedBy&updateMask.fieldPaths=reviewedAt', authorized(asprakB, 'PATCH', { fields: toFields({ status: 'REJECTED', reviewedBy: asprakB.uid, reviewedAt: new Date().toISOString() }) })));
   await expectAccess('asprak hanya dapat membaca pengajuan izin sesi yang ditugaskan', 403, () => request(documentUrl('leave_requests', leaveB), authorized(asprakA)));
   await expectAccess('asprak yang ditugaskan dapat membaca pengajuan izin sesi', 200, () => request(documentUrl('leave_requests', leaveB), authorized(asprakB)));
   await expectAccess('asprak hanya dapat membaca permission sesi yang ditugaskan', 403, () => request(documentUrl('permissions', permissionB), authorized(asprakA)));
@@ -377,13 +415,13 @@ async function main() {
   await expectAccess('praktikan tidak dapat menyisipkan pekerjaan push', 403, () => request(documentUrl('push_jobs', fineA), authorized(praktikanA, 'PATCH', { fields: toFields({ userId: praktikanA.uid }) })));
 
   await expectAccess('aslab dapat membaca denda laboratorium miliknya', 200, () => request(documentUrl('fines', fineA), authorized(aslabA)));
-  await expectAccess('aslab tidak dapat membaca denda laboratorium lain', 403, () => request(documentUrl('fines', fineB), authorized(aslabA)));
+  await expectAccess('aslab dapat membaca denda laboratorium lain', 200, () => request(documentUrl('fines', fineB), authorized(aslabA)));
   await expectAccess('aslab dapat membaca riwayat pembayaran lab miliknya', 200, () => request(documentUrl('payments', paymentA), authorized(aslabA)));
-  await expectAccess('aslab tidak dapat membaca riwayat pembayaran lab lain', 403, () => request(documentUrl('payments', paymentB), authorized(aslabA)));
-  await expectAccess('aslab hanya dapat membaca presensi lab miliknya', 403, () => request(documentUrl('attendances', fineB), authorized(aslabA)));
+  await expectAccess('aslab dapat membaca riwayat pembayaran lab lain', 200, () => request(documentUrl('payments', paymentB), authorized(aslabA)));
+  await expectAccess('aslab dapat membaca presensi lab lain', 200, () => request(documentUrl('attendances', fineB), authorized(aslabA)));
   await expectAccess('aslab dapat membaca presensi lab miliknya', 200, () => request(documentUrl('attendances', fineA), authorized(aslabA)));
-  await expectAccess('aslab hanya dapat membaca izin lab miliknya', 403, () => request(documentUrl('leave_requests', leaveB), authorized(aslabA)));
-  await expectAccess('aslab hanya dapat membaca log sesi lab miliknya', 403, () => request(documentUrl('status_logs', statusLogB), authorized(aslabA)));
+  await expectAccess('aslab dapat membaca izin lab lain', 200, () => request(documentUrl('leave_requests', leaveB), authorized(aslabA)));
+  await expectAccess('aslab dapat membaca log sesi lab lain', 200, () => request(documentUrl('status_logs', statusLogB), authorized(aslabA)));
   await expectAccess('aslab tidak dapat membuat pembayaran langsung', 403, () => request(`${FIRESTORE}/payments?documentId=rules-aslab-forged-${aslabA.uid}`, authorized(aslabA, 'POST', { fields: toFields({ id: 'forged', fineId: fineA, studentId: praktikanA.uid, orderId: 'forged', amount: 1, status: 'success' }) })));
 
   console.log(`Firestore Rules Emulator: ${passed} passed, ${failed} failed`);
