@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import {
   Alert,
   Dimensions,
@@ -21,7 +21,6 @@ import { chargeFinePayment, openMidtransSnap } from '@/features/payment/payment-
 import type { PaymentDoc } from '@/features/payment/types';
 import { subscribeToCollection } from '@/services/firestore-service';
 import { BatikBackground } from '@/components/common/batik-background';
-import { DUMMY_TAGIHAN, DUMMY_TAGIHAN_PREFIX } from '@/features/payment/dummy-tagihan';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -52,7 +51,10 @@ export default function PraktikanTagihanScreen() {
   const { profile } = useAuth();
   // ?tab=riwayat membuka tab Riwayat langsung (mis. dari halaman Status Pembayaran)
   const { tab } = useLocalSearchParams<{ tab?: string }>();
-  const [activeTab, setActiveTab] = useState<TabType>(tab === 'riwayat' ? 'riwayat' : 'tagihan');
+  // Tab aktif disimpan di parameter URL agar halaman lain (Status Pembayaran) bisa
+  // kembali ke halaman ini sekaligus memilih tabnya lewat router.dismissTo.
+  const activeTab: TabType = tab === 'riwayat' ? 'riwayat' : 'tagihan';
+  const setActiveTab = (next: TabType) => router.setParams({ tab: next });
   const [selectedFineIds, setSelectedFineIds] = useState<string[]>([]);
   const [selectedDetailFine, setSelectedDetailFine] = useState<FineItem | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -73,35 +75,11 @@ export default function PraktikanTagihanScreen() {
     { field: 'studentId', value: studentId }) ?? undefined;
   }, [studentId]);
 
-  // DATA CONTOH (hanya development): dipakai bila praktikan belum punya tagihan asli
-  const [dummyFines, setDummyFines] = useState<FineItem[]>(DUMMY_TAGIHAN);
-
   // Ambil denda milik praktikan yang sedang login dari database
-  const realFines = useMemo(() => {
+  const myFines = useMemo(() => {
     if (!profile) return [];
     return fines.filter((f) => f.studentId === profile.id || f.userId === profile.id);
   }, [fines, profile]);
-  const isUsingDummy = __DEV__ && realFines.length === 0;
-  const myFines = isUsingDummy ? dummyFines : realFines;
-
-  /**
-   * Bayar data contoh: cukup diubah di state lokal (tidak ke Firestore/server).
-   * Tagihan asli dibayar lewat Midtrans (startFinePayment).
-   */
-  const payOne = async (fineId: string, paymentMethod: string) => {
-    if (!fineId.startsWith(DUMMY_TAGIHAN_PREFIX)) return false;
-    const today = new Date().toLocaleDateString('id-ID', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    });
-    setDummyFines((prev) =>
-      prev.map((f) =>
-        f.id === fineId ? { ...f, status: 'LUNAS', paymentDate: today, paymentMethod } : f
-      )
-    );
-    return true;
-  };
 
   // Filter tagihan aktif (Belum dibayar & Menunggu)
   const activeFines = useMemo(() => {
@@ -152,16 +130,20 @@ export default function PraktikanTagihanScreen() {
     }
   };
 
+  /** Buka halaman Status Pembayaran untuk satu tagihan (status diperbarui real-time di sana). */
+  const openPaymentStatus = (fineId: string) => {
+    setSelectedDetailFine(null);
+    router.push(`/praktikan/status-pembayaran?fineId=${encodeURIComponent(fineId)}` as Href);
+  };
+
   const startFinePayment = async (item: FineItem) => {
     if (payingFineId) return;
     setPayingFineId(item.id);
     try {
       const payment = await chargeFinePayment({ fineId: item.id });
       await openMidtransSnap(payment.redirectUrl);
-      Alert.alert(
-        'Pembayaran diproses',
-        'Selesaikan pembayaran pada halaman Midtrans. Status tagihan akan diperbarui setelah server menerima konfirmasi pembayaran.',
-      );
+      // Setelah halaman Midtrans ditutup, tampilkan status pembayaran tagihan ini
+      openPaymentStatus(item.id);
     } catch (error) {
       Alert.alert(
         'Pembayaran gagal dibuka',
@@ -170,6 +152,27 @@ export default function PraktikanTagihanScreen() {
     } finally {
       setPayingFineId(null);
     }
+  };
+
+  /**
+   * Lanjutkan transaksi yang masih menunggu: buka lagi halaman Midtrans dari transaksi
+   * yang sudah ada (bukan membuat transaksi baru, yang akan ditolak server selama masih pending),
+   * lalu tampilkan halaman Status Pembayaran.
+   */
+  const continuePendingPayment = async (item: FineItem) => {
+    const pending = transactions.find((p) => p.fineId === item.id && p.status === 'pending');
+    if (pending?.redirectUrl) {
+      try {
+        await openMidtransSnap(pending.redirectUrl);
+      } catch (error) {
+        Alert.alert(
+          'Halaman pembayaran gagal dibuka',
+          error instanceof Error ? error.message : 'Coba lagi beberapa saat.',
+        );
+        return;
+      }
+    }
+    openPaymentStatus(item.id);
   };
 
   // 1. Bayar Semua (di Banner Halaman Utama)
@@ -209,18 +212,7 @@ export default function PraktikanTagihanScreen() {
           style: 'default',
           onPress: async () => {
             const item = payableFines.find((fine) => fine.id === targetIds[0]);
-            if (!item) return;
-            if (item.id.startsWith(DUMMY_TAGIHAN_PREFIX)) {
-              // Data contoh (development): hanya diubah lokal, tidak dikirim ke server
-              await payOne(item.id, 'QRIS Laboratorium');
-              setSelectedFineIds([]);
-              Alert.alert(
-                'Pembayaran Berhasil',
-                `Pembayaran ${formatRupiah(totalToPay)} berhasil diverifikasi. Bukti pembayaran tersimpan di tab Riwayat`
-              );
-              return;
-            }
-            await startFinePayment(item);
+            if (item) await startFinePayment(item);
           },
         },
       ]
@@ -238,30 +230,6 @@ export default function PraktikanTagihanScreen() {
           text: 'Bayar',
           style: 'default',
           onPress: async () => {
-            if (item.id.startsWith(DUMMY_TAGIHAN_PREFIX)) {
-              // Data contoh (development): hanya diubah lokal, tidak dikirim ke server
-              await payOne(item.id, 'QRIS Laboratorium');
-              setSelectedFineIds((prev) => prev.filter((id) => id !== item.id));
-              setSelectedDetailFine((prev) =>
-                prev && prev.id === item.id
-                  ? {
-                      ...prev,
-                      status: 'LUNAS',
-                      paymentDate: new Date().toLocaleDateString('id-ID', {
-                        day: 'numeric',
-                        month: 'short',
-                        year: 'numeric',
-                      }),
-                      paymentMethod: 'QRIS Laboratorium',
-                    }
-                  : prev
-              );
-              Alert.alert(
-                'Pembayaran Diterima',
-                `Denda ${item.courseName} berhasil dibayarkan dan telah berstatus Lunas`
-              );
-              return;
-            }
             await startFinePayment(item);
           },
         },
@@ -352,15 +320,6 @@ export default function PraktikanTagihanScreen() {
           />
         }
       >
-        {isUsingDummy ? (
-          <View style={styles.dummyNotice}>
-            <Ionicons name="flask-outline" size={14} color="#B45309" />
-            <Text style={styles.dummyNoticeText}>
-              Menampilkan data contoh (mode development). Pembayaran tidak dikirim ke server.
-            </Text>
-          </View>
-        ) : null}
-
         {/* ================= 3. TAB 1: TAGIHAN AKTIF ================= */}
         {activeTab === 'tagihan' && (
           <View style={styles.contentContainer}>
@@ -538,7 +497,12 @@ export default function PraktikanTagihanScreen() {
             {transactions.length > 0 && (
               <View style={styles.groupedListContainer}>
                 {transactions.map((payment) => (
-                  <View key={payment.id} style={styles.listItemRow}>
+                  <TouchableOpacity
+                    key={payment.id}
+                    style={styles.listItemRow}
+                    onPress={() => openPaymentStatus(payment.fineId)}
+                    activeOpacity={0.7}
+                  >
                     <View style={styles.cardInfoCol}>
                       <Text style={styles.cardTitle}>{myFines.find((fine) => fine.id === payment.fineId)?.title ?? 'Pembayaran denda'}</Text>
                       <Text style={styles.cardSubtitle} numberOfLines={1}>{payment.orderId}</Text>
@@ -552,7 +516,7 @@ export default function PraktikanTagihanScreen() {
                         {payment.status === 'success' ? 'Lunas' : payment.status === 'failed' ? 'Gagal atau kedaluwarsa' : 'Menunggu'}
                       </Text>
                     </View>
-                  </View>
+                  </TouchableOpacity>
                 ))}
               </View>
             )}
@@ -775,7 +739,7 @@ export default function PraktikanTagihanScreen() {
                     </View>
                     <TouchableOpacity
                       style={styles.modalBayarSingleBtn}
-                      onPress={() => void startFinePayment(selectedDetailFine)}
+                      onPress={() => void continuePendingPayment(selectedDetailFine)}
                       disabled={Boolean(payingFineId)}
                     >
                       <Text style={styles.modalBayarSingleBtnText}>Lanjutkan pembayaran</Text>
@@ -815,23 +779,6 @@ export default function PraktikanTagihanScreen() {
 }
 
 const styles = StyleSheet.create({
-  // Penanda mode data contoh (development)
-  dummyNotice: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: s(6),
-    marginHorizontal: s(16),
-    marginTop: s(10),
-    paddingHorizontal: s(10),
-    paddingVertical: s(7),
-    borderRadius: s(10),
-    backgroundColor: '#FEF3C7',
-  },
-  dummyNoticeText: {
-    flex: 1,
-    fontSize: s(11.5),
-    color: '#92400E',
-  },
   screen: {
     flex: 1,
     backgroundColor: COLOR_BG,
