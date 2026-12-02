@@ -97,7 +97,6 @@ function SessionFormContent({
 }: AslabSessionFormModalProps) {
   const maxMeetings = totalMeetings && totalMeetings > 0 ? totalMeetings : 50;
 
-  const [sessionNumber, setSessionNumber] = useState('1');
   const [className, setClassName] = useState('');
   // Lab: kolom teks dengan rekomendasi dari daftar lab yang sudah ada
   const [labQuery, setLabQuery] = useState('');
@@ -138,35 +137,28 @@ function SessionFormContent({
       : [];
   const labNotFound = Boolean(normalizedLab) && !matchedRoom && labSuggestions.length === 0;
 
-  const nextNumberFor = (labId: string) => {
+  /** Nomor pertemuan berikutnya yang belum terjadwal untuk kelas ini (null bila sudah penuh). */
+  const nextNumberFor = (labId: string): number | null => {
     const used = new Set(
       takenSessions.filter((t) => t.labId === labId).map((t) => t.sessionNumber)
     );
     for (let n = 1; n <= maxMeetings; n += 1) if (!used.has(n)) return n;
-    return maxMeetings;
-  };
-
-  const handleSelectClass = (option: ClassOption) => {
-    setClassName(option.label);
-    setSessionNumber(String(nextNumberFor(option.labId)));
-    setError(null);
+    return null;
   };
 
   const handleSave = async () => {
-    const number = Number.parseInt(sessionNumber, 10);
-    if (Number.isNaN(number) || number < 1 || number > maxMeetings) {
-      setError(`Pertemuan ke- harus di antara 1 dan ${maxMeetings}.`);
-      return;
-    }
     if (!className.trim()) {
       setError('Nama kelas wajib diisi.');
       return;
     }
-    if (
-      matchedClass &&
-      takenSessions.some((t) => t.labId === matchedClass.labId && t.sessionNumber === number)
-    ) {
-      setError(`Pertemuan ke-${number} untuk kelas ${matchedClass.label} sudah dijadwalkan.`);
+
+    // Pertemuan ke- ditentukan otomatis: kelas baru mulai dari 1,
+    // kelas yang sudah ada memakai nomor berikutnya yang belum terjadwal.
+    const number = matchedClass ? nextNumberFor(matchedClass.labId) : 1;
+    if (number === null) {
+      setError(
+        `Semua ${maxMeetings} pertemuan untuk kelas ${matchedClass?.label ?? ''} sudah dijadwalkan.`
+      );
       return;
     }
 
@@ -255,43 +247,9 @@ function SessionFormContent({
             onChangeText={setClassName}
             autoCapitalize="characters"
           />
-          {classes.length > 0 ? (
-            <View style={styles.chipRow}>
-              {classes.map((option) => {
-                const active = matchedClass?.labId === option.labId;
-                return (
-                  <TouchableOpacity
-                    key={option.labId}
-                    style={[styles.chip, active && styles.chipActive]}
-                    onPress={() => handleSelectClass(option)}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                      {option.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          ) : null}
           {className.trim() && !matchedClass ? (
             <Text style={styles.hint}>Kelas baru akan dibuat.</Text>
           ) : null}
-        </View>
-
-        {/* Pertemuan ke */}
-        <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Pertemuan Ke- *</Text>
-          <View style={styles.inputWithSuffix}>
-            <TextInput
-              style={styles.suffixInput}
-              keyboardType="number-pad"
-              value={sessionNumber}
-              onChangeText={(t) => setSessionNumber(t.replace(/[^0-9]/g, ''))}
-              maxLength={2}
-            />
-            <Text style={styles.suffixText}>dari {maxMeetings}</Text>
-          </View>
         </View>
 
         {/* Lab */}
@@ -532,16 +490,6 @@ const styles = StyleSheet.create({
     color: LaboraColors.textPrimary,
     backgroundColor: LaboraColors.background,
   },
-  inputWithSuffix: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    borderWidth: 1,
-    borderColor: LaboraColors.inputBorder,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    backgroundColor: LaboraColors.background,
-  },
   dateField: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -561,44 +509,9 @@ const styles = StyleSheet.create({
   dateFieldPlaceholder: {
     color: LaboraColors.textMuted,
   },
-  suffixInput: {
-    flex: 1,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: LaboraColors.textPrimary,
-  },
-  suffixText: {
-    fontSize: 13,
-    color: LaboraColors.textSecondary,
-  },
   row: {
     flexDirection: 'row',
     gap: 10,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: LaboraColors.inputBorder,
-    backgroundColor: LaboraColors.background,
-  },
-  chipActive: {
-    backgroundColor: LaboraColors.primary,
-    borderColor: LaboraColors.primary,
-  },
-  chipText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: LaboraColors.textPrimary,
-  },
-  chipTextActive: {
-    color: '#FFFFFF',
   },
   lockedRoom: {
     padding: 12,
