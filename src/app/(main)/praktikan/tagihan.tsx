@@ -18,6 +18,7 @@ import { useSessionContext } from '@/context/session-context';
 import { useAuth } from '@/context/auth-context';
 import type { FineItem } from '@/types';
 import { BatikBackground } from '@/components/common/batik-background';
+import { DUMMY_TAGIHAN, DUMMY_TAGIHAN_PREFIX } from '@/features/payment/dummy-tagihan';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -46,11 +47,32 @@ export default function PraktikanTagihanScreen() {
   const [selectedDetailFine, setSelectedDetailFine] = useState<FineItem | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
+  // DATA CONTOH (hanya development): dipakai bila praktikan belum punya tagihan asli
+  const [dummyFines, setDummyFines] = useState<FineItem[]>(DUMMY_TAGIHAN);
+
   // Ambil denda milik praktikan yang sedang login dari database
-  const myFines = useMemo(() => {
+  const realFines = useMemo(() => {
     if (!profile) return fines;
     return fines.filter((f) => !f.userId || f.userId === profile.id);
   }, [fines, profile]);
+  const isUsingDummy = __DEV__ && realFines.length === 0;
+  const myFines = isUsingDummy ? dummyFines : realFines;
+
+  /** Bayar satu tagihan: data contoh cukup diubah di state lokal (tidak ke Firestore). */
+  const payOne = async (fineId: string, paymentMethod: string) => {
+    if (!fineId.startsWith(DUMMY_TAGIHAN_PREFIX)) return payFine(fineId, paymentMethod);
+    const today = new Date().toLocaleDateString('id-ID', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+    setDummyFines((prev) =>
+      prev.map((f) =>
+        f.id === fineId ? { ...f, status: 'LUNAS', paymentDate: today, paymentMethod } : f
+      )
+    );
+    return true;
+  };
 
   // Filter tagihan aktif (Belum dibayar & Menunggu)
   const activeFines = useMemo(() => {
@@ -129,7 +151,7 @@ export default function PraktikanTagihanScreen() {
           style: 'default',
           onPress: async () => {
             for (const id of targetIds) {
-              await payFine(id, 'QRIS Laboratorium');
+              await payOne(id, 'QRIS Laboratorium');
             }
             setSelectedFineIds([]);
             Alert.alert(
@@ -153,7 +175,7 @@ export default function PraktikanTagihanScreen() {
           text: 'Bayar',
           style: 'default',
           onPress: async () => {
-            await payFine(item.id, 'QRIS Laboratorium');
+            await payOne(item.id, 'QRIS Laboratorium');
             setSelectedFineIds((prev) => prev.filter((id) => id !== item.id));
             setSelectedDetailFine((prev) =>
               prev && prev.id === item.id
@@ -262,6 +284,15 @@ export default function PraktikanTagihanScreen() {
           />
         }
       >
+        {isUsingDummy ? (
+          <View style={styles.dummyNotice}>
+            <Ionicons name="flask-outline" size={14} color="#B45309" />
+            <Text style={styles.dummyNoticeText}>
+              Menampilkan data contoh (mode development). Pembayaran tidak dikirim ke server.
+            </Text>
+          </View>
+        ) : null}
+
         {/* ================= 3. TAB 1: TAGIHAN AKTIF ================= */}
         {activeTab === 'tagihan' && (
           <View style={styles.contentContainer}>
@@ -687,6 +718,23 @@ export default function PraktikanTagihanScreen() {
 }
 
 const styles = StyleSheet.create({
+  // Penanda mode data contoh (development)
+  dummyNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(6),
+    marginHorizontal: s(16),
+    marginTop: s(10),
+    paddingHorizontal: s(10),
+    paddingVertical: s(7),
+    borderRadius: s(10),
+    backgroundColor: '#FEF3C7',
+  },
+  dummyNoticeText: {
+    flex: 1,
+    fontSize: s(11.5),
+    color: '#92400E',
+  },
   screen: {
     flex: 1,
     backgroundColor: COLOR_BG,
