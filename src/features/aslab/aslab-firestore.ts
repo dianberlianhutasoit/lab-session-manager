@@ -150,12 +150,16 @@ export function normalizeLabMemberDoc(
   };
 }
 
-export function normalizeUserDoc(id: string, raw: Record<string, unknown>): User {
+/**
+ * Mengubah dokumen users menjadi User. Hanya role baku (aslab, asprak, praktikan) yang diterima;
+ * dokumen dengan role lain mengembalikan null agar tidak salah masuk daftar (mis. dianggap praktikan).
+ */
+export function normalizeUserDoc(id: string, raw: Record<string, unknown>): User | null {
   const rawRole = raw.role;
-  const role: User['role'] =
-    rawRole === 'aslab' || rawRole === 'asprak' || rawRole === 'praktikan'
-      ? rawRole
-      : 'praktikan';
+  if (rawRole !== 'aslab' && rawRole !== 'asprak' && rawRole !== 'praktikan') {
+    return null;
+  }
+  const role: User['role'] = rawRole;
 
   return {
     id,

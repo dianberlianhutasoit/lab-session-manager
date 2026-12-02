@@ -146,11 +146,12 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     );
 
     unsubs.push(
-      subscribeAslabCollection<User>(
+      subscribeAslabCollection<User | null>(
         ASLAB_COLLECTIONS.USERS,
         normalizeUserDoc,
         (items) => {
-          setUsers(items);
+          // Akun dengan role tidak baku diabaikan
+          setUsers(items.filter((u): u is User => u !== null));
           onConnected();
         },
         onErr
