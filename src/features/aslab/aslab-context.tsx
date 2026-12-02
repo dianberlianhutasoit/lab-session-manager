@@ -18,7 +18,9 @@ import {
   bulkCreateLabsInFirestore,
   createCourseInFirestore,
   createLabInFirestore,
+  createSessionInFirestore,
   deleteCourseInFirestore,
+  type AslabSessionInput,
   deleteLabInFirestore,
   normalizeLabDoc,
   normalizeLabMemberDoc,
@@ -55,6 +57,7 @@ interface AslabContextValue {
   updateCourse: (courseId: string, input: CourseFormInput) => Promise<void>;
   deleteCourse: (courseId: string) => Promise<void>;
   createLab: (input: AslabLabFormInput) => Promise<LabDoc>;
+  createSession: (input: AslabSessionInput) => Promise<SprintSessionDoc>;
   updateLab: (labId: string, input: AslabLabFormInput) => Promise<LabDoc>;
   deleteLab: (labId: string) => Promise<void>;
   bulkCreateLabs: (
@@ -317,6 +320,14 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     [aslabId]
   );
 
+  const createSession = useCallback(async (input: AslabSessionInput) => {
+    const created = await createSessionInFirestore(input);
+    if (Platform.OS === 'web') {
+      setSessions((prev) => [created, ...prev]);
+    }
+    return created;
+  }, []);
+
   const updateLab = useCallback(
     async (labId: string, input: AslabLabFormInput) => {
       const existing = labs.find((l) => l.id === labId);
@@ -434,6 +445,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       updateCourse,
       deleteCourse,
       createLab,
+      createSession,
       updateLab,
       deleteLab,
       bulkCreateLabs,
@@ -443,6 +455,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       transferMember,
     }),
     [
+      createSession,
       courses,
       labs,
       labMembers,
