@@ -75,9 +75,35 @@ export interface Lab {
   updatedAt?: string;
 }
 
+/**
+ * rooms/{roomId} — Laboratorium sebagai ruangan fisik (mis. "Lab A").
+ * Kelas praktikum (labs) ditempatkan di satu ruangan lewat `roomId`;
+ * semua sesi kelas otomatis berada di ruangan tersebut.
+ */
+export interface RoomDoc {
+  id: string;
+  /** Nama lab, mis. "Lab A" */
+  name: string;
+  /** Gedung tempat lab berada */
+  building: string;
+  /** Lantai / nomor ruang (opsional) */
+  address?: string;
+  /** Titik geofence presensi */
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  capacity?: number;
+  /** false = lab sudah dihapus (soft delete) */
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface LabDoc {
   id: string;
   courseId: string;
+  /** Ruangan (rooms) tempat kelas ini dilaksanakan */
+  roomId?: string;
   name: string;
   aslabId: string;
   location: LabLocation;

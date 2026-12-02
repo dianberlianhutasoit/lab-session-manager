@@ -7,6 +7,7 @@ import type {
   FineDoc,
   LabDoc,
   LabMemberDoc,
+  RoomDoc,
   SprintAttendanceDoc,
   SprintSessionDoc,
   User,
@@ -18,13 +19,18 @@ import {
   bulkCreateLabsInFirestore,
   createCourseInFirestore,
   createLabInFirestore,
+  createRoomInFirestore,
   createSessionInFirestore,
   deleteCourseInFirestore,
   type AslabSessionInput,
   deleteLabInFirestore,
+  deleteRoomInFirestore,
   normalizeLabDoc,
   normalizeLabMemberDoc,
+  normalizeRoomDoc,
   normalizeUserDoc,
+  roomLocationFields,
+  updateRoomInFirestore,
   removeLabMemberInFirestore,
   subscribeAslabCollection,
   transferLabMemberInFirestore,
@@ -32,7 +38,12 @@ import {
   updateLabInFirestore,
   updateUserRoleInFirestore,
 } from './aslab-firestore';
-import type { AslabLabFormInput, CourseFormInput, TransferMemberPayload } from './types';
+import type {
+  AslabLabFormInput,
+  CourseFormInput,
+  RoomFormInput,
+  TransferMemberPayload,
+} from './types';
 
 function parseCourseAttendanceConfig(value: unknown): CourseDoc['attendanceConfig'] {
   if (!value || typeof value !== 'object') return undefined;
@@ -45,6 +56,8 @@ function parseCourseAttendanceConfig(value: unknown): CourseDoc['attendanceConfi
 
 interface AslabContextValue {
   courses: CourseDoc[];
+  /** Laboratorium (ruangan), termasuk yang sudah dihapus (isActive: false) */
+  rooms: RoomDoc[];
   labs: LabDoc[];
   labMembers: LabMemberDoc[];
   users: User[];
@@ -61,6 +74,11 @@ interface AslabContextValue {
   createSession: (input: AslabSessionInput) => Promise<SprintSessionDoc>;
   updateLab: (labId: string, input: AslabLabFormInput) => Promise<LabDoc>;
   deleteLab: (labId: string) => Promise<void>;
+  createRoom: (input: RoomFormInput) => Promise<RoomDoc>;
+  /** Mengubah ruangan sekaligus menyinkronkan lokasi presensi ke kelas-kelas di ruangan ini. */
+  updateRoom: (roomId: string, input: RoomFormInput) => Promise<RoomDoc>;
+  /** Soft delete; ditolak bila masih ada kelas aktif di ruangan ini. */
+  deleteRoom: (roomId: string) => Promise<void>;
   bulkCreateLabs: (
     courseId: string,
     inputs: Omit<AslabLabFormInput, 'courseId'>[]
@@ -81,6 +99,7 @@ const AslabContext = createContext<AslabContextValue | undefined>(undefined);
 export function AslabProvider({ children }: { children: React.ReactNode }) {
   const { profile } = useAuth();
   const [courses, setCourses] = useState<CourseDoc[]>([]);
+  const [rooms, setRooms] = useState<RoomDoc[]>([]);
   const [labs, setLabs] = useState<LabDoc[]>([]);
   const [labMembers, setLabMembers] = useState<LabMemberDoc[]>([]);
   const [users, setUsers] = useState<User[]>([]);
@@ -117,6 +136,22 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
         }),
         (items) => {
           setCourses(items);
+          onConnected();
+        },
+        onErr
+      )
+    );
+
+    unsubs.push(
+      subscribeAslabCollection<RoomDoc | null>(
+        ASLAB_COLLECTIONS.ROOMS,
+        normalizeRoomDoc,
+        (items) => {
+          setRooms(
+            items
+              .filter((room): room is RoomDoc => room !== null)
+              .sort((a, b) => a.name.localeCompare(b.name))
+          );
           onConnected();
         },
         onErr
@@ -360,6 +395,57 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // ============ LABORATORIUM (ruangan) ============
+
+  const createRoom = useCallback(async (input: RoomFormInput) => {
+    const created = await createRoomInFirestore(input);
+    if (Platform.OS === 'web') {
+      setRooms((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
+    }
+    return created;
+  }, []);
+
+  const updateRoom = useCallback(
+    async (roomId: string, input: RoomFormInput) => {
+      const existing = rooms.find((r) => r.id === roomId);
+      // Kelas aktif di ruangan ini ikut diperbarui lokasi presensinya
+      const linkedLabIds = labs
+        .filter((lab) => lab.roomId === roomId && lab.isActive !== false)
+        .map((lab) => lab.id);
+      const updated = await updateRoomInFirestore(
+        roomId,
+        input,
+        linkedLabIds,
+        existing?.createdAt
+      );
+      if (Platform.OS === 'web') {
+        const patch = roomLocationFields(updated);
+        setRooms((prev) => prev.map((r) => (r.id === roomId ? updated : r)));
+        setLabs((prev) =>
+          prev.map((lab) => (linkedLabIds.includes(lab.id) ? { ...lab, ...patch } : lab))
+        );
+      }
+      return updated;
+    },
+    [rooms, labs]
+  );
+
+  const deleteRoom = useCallback(
+    async (roomId: string) => {
+      const usedBy = labs.filter((lab) => lab.roomId === roomId && lab.isActive !== false);
+      if (usedBy.length > 0) {
+        throw new Error(
+          `Laboratorium ini masih dipakai ${usedBy.length} kelas. Pindahkan atau hapus kelas tersebut terlebih dahulu.`
+        );
+      }
+      await deleteRoomInFirestore(roomId);
+      if (Platform.OS === 'web') {
+        setRooms((prev) => prev.map((r) => (r.id === roomId ? { ...r, isActive: false } : r)));
+      }
+    },
+    [labs]
+  );
+
   const bulkCreateLabs = useCallback(
     async (courseId: string, inputs: Omit<AslabLabFormInput, 'courseId'>[]) => {
       const created = await bulkCreateLabsInFirestore(aslabId, courseId, inputs);
@@ -452,6 +538,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<AslabContextValue>(
     () => ({
       courses,
+      rooms,
       labs,
       labMembers,
       users,
@@ -468,6 +555,9 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       createSession,
       updateLab,
       deleteLab,
+      createRoom,
+      updateRoom,
+      deleteRoom,
       bulkCreateLabs,
       assignMember,
       bulkAssignMembers,
@@ -478,6 +568,10 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     [
       createSession,
       courses,
+      rooms,
+      createRoom,
+      updateRoom,
+      deleteRoom,
       labs,
       labMembers,
       users,

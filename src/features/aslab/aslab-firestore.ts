@@ -32,16 +32,23 @@ import type {
   CourseDoc,
   LabDoc,
   LabMemberDoc,
+  RoomDoc,
   SprintSessionDoc,
   User,
 } from '@/types';
-import type { AslabLabFormInput, CourseFormInput, TransferMemberPayload } from './types';
+import type {
+  AslabLabFormInput,
+  CourseFormInput,
+  RoomFormInput,
+  TransferMemberPayload,
+} from './types';
 
 export const ASLAB_COLLECTIONS = {
   USERS: 'users',
   COURSES: 'courses',
   LABS: 'labs',
   LAB_MEMBERS: 'labMembers',
+  ROOMS: 'rooms',
   SESSIONS: 'sessions',
   ATTENDANCES: 'attendances',
   FINES: 'fines',
@@ -115,6 +122,7 @@ export function normalizeLabDoc(id: string, raw: Record<string, unknown>): LabDo
   return {
     id,
     courseId: typeof raw.courseId === 'string' ? raw.courseId : '',
+    roomId: typeof raw.roomId === 'string' && raw.roomId ? raw.roomId : undefined,
     name: typeof raw.name === 'string' ? raw.name : 'Laboratorium',
     aslabId: typeof raw.aslabId === 'string' ? raw.aslabId : '',
     location: {
@@ -135,6 +143,26 @@ export function normalizeLabDoc(id: string, raw: Record<string, unknown>): LabDo
     code: typeof raw.code === 'string' ? raw.code : undefined,
     capacity: typeof raw.capacity === 'number' ? raw.capacity : undefined,
     description: typeof raw.description === 'string' ? raw.description : undefined,
+    isActive: typeof raw.isActive === 'boolean' ? raw.isActive : true,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+  };
+}
+
+/** Mengubah dokumen rooms menjadi RoomDoc. Dokumen tanpa koordinat valid diabaikan (null). */
+export function normalizeRoomDoc(id: string, raw: Record<string, unknown>): RoomDoc | null {
+  const latitude = raw.latitude;
+  const longitude = raw.longitude;
+  if (typeof latitude !== 'number' || typeof longitude !== 'number') return null;
+  return {
+    id,
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name : 'Laboratorium',
+    building: typeof raw.building === 'string' ? raw.building : '',
+    address: typeof raw.address === 'string' && raw.address.trim() ? raw.address : undefined,
+    latitude,
+    longitude,
+    radiusMeters: typeof raw.radiusMeters === 'number' ? raw.radiusMeters : 30,
+    capacity: typeof raw.capacity === 'number' ? raw.capacity : undefined,
     isActive: typeof raw.isActive === 'boolean' ? raw.isActive : true,
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
@@ -312,6 +340,7 @@ function buildLabDocument(id: string, aslabId: string, input: AslabLabFormInput,
   return {
     id,
     courseId: input.courseId,
+    roomId: input.roomId || undefined,
     name: input.name.trim(),
     aslabId,
     location: {
@@ -424,6 +453,120 @@ export async function updateLabInFirestore(
     throw new Error('Firebase Firestore tidak tersedia.');
   }
   return labDoc;
+}
+
+// ============================================================
+// LABORATORIUM (rooms) — ruangan fisik tempat kelas dilaksanakan
+// ============================================================
+
+function buildRoomDocument(id: string, input: RoomFormInput, createdAt?: string): RoomDoc {
+  const now = new Date().toISOString();
+  return {
+    id,
+    name: input.name.trim(),
+    building: input.building.trim(),
+    address: input.address?.trim() || undefined,
+    latitude: input.latitude,
+    longitude: input.longitude,
+    radiusMeters: input.radiusMeters,
+    capacity: input.capacity,
+    isActive: true,
+    createdAt: createdAt ?? now,
+    updatedAt: now,
+  };
+}
+
+/**
+ * Field lokasi presensi kelas yang disalin dari ruangannya.
+ * Presensi praktikan & buka sesi asprak membaca lokasi dari dokumen kelas (labs),
+ * sehingga salinan ini harus selalu sama dengan data ruangan.
+ */
+export function roomLocationFields(room: RoomDoc) {
+  const address = room.address || room.name;
+  return {
+    roomId: room.id,
+    building: room.building,
+    location: {
+      name: room.building,
+      address,
+      latitude: room.latitude,
+      longitude: room.longitude,
+    },
+    latitude: room.latitude,
+    longitude: room.longitude,
+    radiusMeters: room.radiusMeters,
+    radius: room.radiusMeters,
+  };
+}
+
+export async function createRoomInFirestore(input: RoomFormInput): Promise<RoomDoc> {
+  const db = getFirestoreInstance();
+  const slug = input.name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 24);
+  const id = `room-${slug || 'baru'}-${Date.now().toString(36)}`;
+  const room = buildRoomDocument(id, input);
+
+  if (db) {
+    await setDoc(doc(db, ASLAB_COLLECTIONS.ROOMS, id), stripUndefined(room));
+  } else if (Platform.OS === 'web') {
+    await webSetDoc(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.ROOMS, id), stripUndefined(room));
+  } else {
+    throw new Error('Firebase Firestore tidak tersedia.');
+  }
+  return room;
+}
+
+/**
+ * Memperbarui ruangan sekaligus menyinkronkan lokasi presensi ke semua kelas
+ * yang memakai ruangan ini (satu batch, agar data tidak setengah berubah).
+ */
+export async function updateRoomInFirestore(
+  roomId: string,
+  input: RoomFormInput,
+  linkedLabIds: string[],
+  existingCreatedAt?: string
+): Promise<RoomDoc> {
+  const db = getFirestoreInstance();
+  const room = buildRoomDocument(roomId, input, existingCreatedAt);
+  const now = room.updatedAt;
+  const labPatch = { ...roomLocationFields(room), updatedAt: now };
+
+  if (db) {
+    const batch = writeBatch(db);
+    batch.set(doc(db, ASLAB_COLLECTIONS.ROOMS, roomId), stripUndefined(room), { merge: true });
+    for (const labId of linkedLabIds) {
+      batch.update(doc(db, ASLAB_COLLECTIONS.LABS, labId), labPatch);
+    }
+    await batch.commit();
+  } else if (Platform.OS === 'web') {
+    const webDb = requireWebFirestore();
+    const batch = webWriteBatch(webDb);
+    batch.set(webDoc(webDb, ASLAB_COLLECTIONS.ROOMS, roomId), stripUndefined(room), { merge: true });
+    for (const labId of linkedLabIds) {
+      batch.update(webDoc(webDb, ASLAB_COLLECTIONS.LABS, labId), labPatch);
+    }
+    await batch.commit();
+  } else {
+    throw new Error('Firebase Firestore tidak tersedia.');
+  }
+  return room;
+}
+
+/** Hapus ruangan secara soft delete (isActive: false); dokumen tetap ada untuk riwayat. */
+export async function deleteRoomInFirestore(roomId: string): Promise<void> {
+  const db = getFirestoreInstance();
+  const payload = { isActive: false, updatedAt: new Date().toISOString() };
+  if (db) {
+    await updateDoc(doc(db, ASLAB_COLLECTIONS.ROOMS, roomId), payload);
+  } else if (Platform.OS === 'web') {
+    await webUpdateDoc(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.ROOMS, roomId), payload);
+  } else {
+    throw new Error('Firebase Firestore tidak tersedia.');
+  }
 }
 
 export async function deleteLabInFirestore(labId: string): Promise<void> {

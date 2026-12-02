@@ -17,8 +17,21 @@ export interface CourseFormInput {
   lateFineAmount: number;
 }
 
+/** Form Tambah / Edit Laboratorium (ruangan). */
+export interface RoomFormInput {
+  name: string;
+  building: string;
+  address?: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  capacity?: number;
+}
+
 export interface AslabLabFormInput {
   courseId: string;
+  /** Ruangan (rooms) tempat kelas dilaksanakan */
+  roomId?: string;
   name: string;
   building: string;
   address: string;
