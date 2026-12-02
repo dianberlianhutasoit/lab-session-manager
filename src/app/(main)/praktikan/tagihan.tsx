@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Alert,
   Dimensions,
@@ -42,7 +42,9 @@ export default function PraktikanTagihanScreen() {
   const safeAreaInsets = useSafeAreaInsets();
   const { fines, payFine } = useSessionContext();
   const { profile } = useAuth();
-  const [activeTab, setActiveTab] = useState<TabType>('tagihan');
+  // ?tab=riwayat membuka tab Riwayat langsung (mis. dari halaman Status Pembayaran)
+  const { tab } = useLocalSearchParams<{ tab?: string }>();
+  const [activeTab, setActiveTab] = useState<TabType>(tab === 'riwayat' ? 'riwayat' : 'tagihan');
   const [selectedFineIds, setSelectedFineIds] = useState<string[]>([]);
   const [selectedDetailFine, setSelectedDetailFine] = useState<FineItem | null>(null);
   const [refreshing, setRefreshing] = useState(false);
