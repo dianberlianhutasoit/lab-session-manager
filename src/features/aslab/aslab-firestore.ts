@@ -3,10 +3,13 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   onSnapshot,
+  query,
   runTransaction,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from '@react-native-firebase/firestore';
 
@@ -16,10 +19,13 @@ import {
   collection as webCollection,
   deleteDoc as webDeleteDoc,
   doc as webDoc,
+  getDocs as webGetDocs,
   onSnapshot as webOnSnapshot,
+  query as webQuery,
   runTransaction as webRunTransaction,
   setDoc as webSetDoc,
   updateDoc as webUpdateDoc,
+  where as webWhere,
   writeBatch as webWriteBatch,
 } from 'firebase/firestore';
 import type {
@@ -564,8 +570,8 @@ export async function transferLabMemberInFirestore(
       const newRef = doc(db, ASLAB_COLLECTIONS.LAB_MEMBERS, newId);
       const oldSnap = await tx.get(oldRef);
       const newSnap = await tx.get(newRef);
-      if (!oldSnap.exists()) {
-        throw new Error('Keanggotaan lab asal tidak ditemukan.');
+      if (!oldSnap.exists() || oldSnap.data()?.isActive === false) {
+        throw new Error('Keanggotaan aktif pada lab asal tidak ditemukan.');
       }
       if (newSnap.exists() && newSnap.data()?.isActive !== false) {
         throw new Error('Anggota sudah terdaftar pada lab tujuan.');
@@ -579,8 +585,8 @@ export async function transferLabMemberInFirestore(
       const newRef = webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LAB_MEMBERS, newId);
       const oldSnap = await tx.get(oldRef);
       const newSnap = await tx.get(newRef);
-      if (!oldSnap.exists()) {
-        throw new Error('Keanggotaan lab asal tidak ditemukan.');
+      if (!oldSnap.exists() || oldSnap.data()?.isActive === false) {
+        throw new Error('Keanggotaan aktif pada lab asal tidak ditemukan.');
       }
       if (newSnap.exists() && newSnap.data()?.isActive !== false) {
         throw new Error('Anggota sudah terdaftar pada lab tujuan.');
@@ -593,6 +599,64 @@ export async function transferLabMemberInFirestore(
   }
 
   return nextMember;
+}
+
+/**
+ * Mengubah role user antara 'praktikan' dan 'asprak' serta menonaktifkan
+ * keanggotaan lab aktif yang masih memakai role lama.
+ */
+export async function updateUserRoleInFirestore(
+  userId: string,
+  nextRole: LabMemberDoc['role']
+): Promise<void> {
+  if (!userId) {
+    throw new Error('Pengguna tidak valid.');
+  }
+  const db = getFirestoreInstance();
+  const now = new Date().toISOString();
+
+  if (db) {
+    const activeMembersSnap = await getDocs(
+      query(
+        collection(db, ASLAB_COLLECTIONS.LAB_MEMBERS),
+        where('userId', '==', userId),
+        where('isActive', '==', true)
+      )
+    );
+    const batch = writeBatch(db);
+    batch.update(doc(db, ASLAB_COLLECTIONS.USERS, userId), {
+      role: nextRole,
+      updatedAt: now,
+    });
+    for (const memberDoc of activeMembersSnap.docs) {
+      if (memberDoc.data()?.role !== nextRole) {
+        batch.update(memberDoc.ref, { isActive: false, removedAt: now });
+      }
+    }
+    await batch.commit();
+  } else if (Platform.OS === 'web') {
+    const webDb = requireWebFirestore();
+    const activeMembersSnap = await webGetDocs(
+      webQuery(
+        webCollection(webDb, ASLAB_COLLECTIONS.LAB_MEMBERS),
+        webWhere('userId', '==', userId),
+        webWhere('isActive', '==', true)
+      )
+    );
+    const batch = webWriteBatch(webDb);
+    batch.update(webDoc(webDb, ASLAB_COLLECTIONS.USERS, userId), {
+      role: nextRole,
+      updatedAt: now,
+    });
+    for (const memberDoc of activeMembersSnap.docs) {
+      if (memberDoc.data()?.role !== nextRole) {
+        batch.update(memberDoc.ref, { isActive: false, removedAt: now });
+      }
+    }
+    await batch.commit();
+  } else {
+    throw new Error('Firebase Firestore tidak tersedia.');
+  }
 }
 
 // ============================================================

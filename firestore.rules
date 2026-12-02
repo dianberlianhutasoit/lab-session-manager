@@ -418,6 +418,12 @@ service cloud.firestore {
         isValidOptionalTimestampOrIso(data, 'updatedAt');
     }
 
+    function matchesLabMemberRole(data) {
+      let profile = get(/databases/$(database)/documents/users/$(data.userId));
+      let role = profile.data.get('role', '');
+      return role == data.role || (role == 'asisten' && data.role == 'asprak');
+    }
+
     function isValidLabMember(data, memberId) {
       return data.keys().hasAll(['labId', 'userId', 'role']) &&
         data.keys().hasOnly(['id', 'labId', 'userId', 'role', 'assignedAt', 'isActive', 'removedAt']) &&
@@ -699,7 +705,10 @@ service cloud.firestore {
         request.resource.data.aslabId == request.auth.uid &&
         isValidLab(request.resource.data, labId);
       allow update: if isAslabOwnerOfLab(labId) &&
-        request.resource.data.aslabId == resource.data.aslabId &&
+        (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['aslabId']) ||
+          (!('aslabId' in resource.data) && request.resource.data.aslabId == '')
+        ) &&
         isValidLab(request.resource.data, labId);
       allow delete: if false;
     }
@@ -707,9 +716,9 @@ service cloud.firestore {
     match /labMembers/{memberId} {
       allow read: if isStaff() ||
         (isPractitioner() && resource.data.userId == request.auth.uid);
-      allow create: if isAslabOwnerOfLab(request.resource.data.labId) &&
-        get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.role == request.resource.data.role &&
-        isValidLabMember(request.resource.data, memberId);
+      allow create: if isValidLabMember(request.resource.data, memberId) &&
+        isAslabOwnerOfLab(request.resource.data.labId) &&
+        matchesLabMemberRole(request.resource.data);
       allow update: if isAslabOwnerOfLab(resource.data.labId) &&
         request.resource.data.labId == resource.data.labId &&
         request.resource.data.userId == resource.data.userId &&

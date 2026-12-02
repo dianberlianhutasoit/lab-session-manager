@@ -414,12 +414,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const scopedSessionIds = useMemo(() => {
     if (!profileId || profileRole === "praktikan") return "";
-    const labIds = new Set(labs.filter((lab) => lab.aslabId === profileId).map((lab) => lab.id));
     return sessions.filter((session) => profileRole === "aslab"
-      ? labIds.has(session.labId ?? "")
+      ? true
       : isAsprakAssignedToSession(session, profileId))
       .map((session) => session.id).sort().join("\n");
-  }, [labs, profileId, profileRole, sessions]);
+  }, [profileId, profileRole, sessions]);
 
   useEffect(() => {
     if (!isFirebaseConfigured) return;
@@ -580,11 +579,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       }
       const room = input.room.trim().toLowerCase();
       const matches = labs.filter((lab) =>
-        lab.aslabId === profile.id && lab.isActive !== false &&
+        lab.isActive !== false &&
         [lab.id, lab.name, lab.code].some((value) => value?.trim().toLowerCase() === room)
       );
       if (matches.length !== 1) {
-        throw new Error('Pilih satu laboratorium aktif milik Aslab dari daftar lokasi.');
+        throw new Error('Pilih satu laboratorium aktif dari daftar lokasi.');
       }
       const [lab] = matches;
       if (!resolveSessionConfigSnapshotOptional(lab)) {
@@ -658,8 +657,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Hanya sesi berstatus Terjadwal yang dapat diedit.');
       }
       const lab = labs.find((item) => item.id === existingSession.labId);
-      if (!lab || lab.aslabId !== profile.id) {
-        throw new Error('Sesi harus terhubung ke laboratorium milik Aslab untuk dapat diedit.');
+      if (!lab || lab.isActive === false) {
+        throw new Error('Sesi harus terhubung ke laboratorium aktif untuk dapat diedit.');
       }
       const room = input.room.trim().toLowerCase();
       if (![lab.id, lab.name, lab.code].some((value) => value?.trim().toLowerCase() === room)) {

@@ -237,6 +237,44 @@ async function main() {
   })));
   await expectAccess('penghapusan fisik lab ditolak', 403, () => request(documentUrl('labs', labC), authorized(aslabA, 'DELETE')));
 
+  const legacyLab = `rules-lab-legacy-${aslabA.uid}`;
+  await putDocument('labs', legacyLab, { name: 'Lab Legacy', radius: 30 });
+  const patchLab = (lab, actor, field, fields) =>
+    request(documentUrl('labs', lab) + '?updateMask.fieldPaths=' + field,
+      authorized(actor, 'PATCH', { fields: toFields(fields) }));
+  await expectAccess('Aslab dapat memperbarui lab tanpa pembuat', 200,
+    () => patchLab(legacyLab, aslabA, 'name', { name: 'Lab Legacy Diperbarui' }));
+  await expectAccess('Asprak tidak dapat memperbarui lab legacy', 403,
+    () => patchLab(legacyLab, asprakA, 'name', { name: 'Edit tidak sah' }));
+  await expectAccess('Aslab tidak dapat mengarang pembuat lab legacy', 403,
+    () => patchLab(legacyLab, aslabA, 'aslabId', { aslabId: aslabA.uid }));
+  await expectAccess('Aslab dapat menyimpan penanda pembuat kosong dari klien legacy', 200,
+    () => patchLab(legacyLab, aslabA, 'aslabId', { aslabId: '' }));
+  await expectAccess('Penanda pembuat kosong tidak dapat diganti UID', 403,
+    () => patchLab(legacyLab, aslabA, 'aslabId', { aslabId: aslabA.uid }));
+  await expectAccess('Aslab tidak dapat menghapus pembuat lab modern', 403,
+    () => patchLab(labC, aslabA, 'aslabId', {}));
+
+  const legacyAssistant = await signUp('asisten-legacy');
+  await putDocument('users', legacyAssistant.uid, { role: 'asisten' });
+  const addMember = (actor, userId, role) => {
+    const id = `${legacyLab}_${userId}`;
+    return request(documentUrl('labMembers', id), authorized(actor, 'PATCH', {
+      fields: toFields({ labId: legacyLab, userId, role }),
+    }));
+  };
+  await expectAccess('Asisten legacy tidak dapat menambah membership', 403,
+    () => addMember(legacyAssistant, legacyAssistant.uid, 'asprak'));
+  await expectAccess('Praktikan tidak dapat ditugaskan sebagai Asprak', 403,
+    () => addMember(aslabA, praktikanA.uid, 'asprak'));
+  await expectAccess('Asisten tidak dapat ditugaskan sebagai Aslab', 403,
+    () => addMember(aslabA, legacyAssistant.uid, 'aslab'));
+  await expectAccess('Role membership harus memakai asprak kanonis', 403,
+    () => addMember(aslabA, legacyAssistant.uid, 'asisten'));
+  createdDocuments.push(['labMembers', `${legacyLab}_${legacyAssistant.uid}`]);
+  await expectAccess('Aslab dapat menugaskan asisten legacy sebagai Asprak', 200,
+    () => addMember(aslabA, legacyAssistant.uid, 'asprak'));
+
   const pilotSession = `rules-pilot-${asprakA.uid}`;
   const pilotSchedule = `rules-schedule-${asprakA.uid}`;
   const now = new Date().toISOString();
