@@ -55,8 +55,8 @@ function notify(title: string, message: string) {
 export default function AslabMembersScreen() {
   // Tampilan: sumber data yang sama dengan halaman Lab & Detail Lab (session-context)
   const { labs, labMembers, users } = useSessionContext();
-  // Aksi pemindahan & daftar lab tujuan (semua aslab boleh mengelola semua lab)
-  const { labs: aslabLabs, transferMember } = useAslab();
+  // Aksi pemindahan, penempatan, dan ubah role (semua aslab boleh mengelola semua lab)
+  const { labs: aslabLabs, transferMember, assignMember, updateUserRole } = useAslab();
 
   const listRef = useRef<FlatList<MemberRow>>(null);
   const [roleTab, setRoleTab] = useState<RoleTab>('praktikan');
@@ -69,6 +69,13 @@ export default function AslabMembersScreen() {
   const [moveFromLabId, setMoveFromLabId] = useState('');
   const [moveToLabId, setMoveToLabId] = useState('');
   const [moving, setMoving] = useState(false);
+
+  // Form penempatan anggota ke lab & ubah role Praktikan/Asprak
+  const [manageMode, setManageMode] = useState<'assign' | 'role'>('assign');
+  const [manageUserId, setManageUserId] = useState('');
+  const [assignLabId, setAssignLabId] = useState('');
+  const [targetRole, setTargetRole] = useState<RoleTab>('asprak');
+  const [managing, setManaging] = useState(false);
 
   const labMap = useMemo(() => new Map(labs.map((l) => [l.id, l])), [labs]);
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
@@ -151,6 +158,100 @@ export default function AslabMembersScreen() {
   );
 
   const canMove = Boolean(moveUserId && moveFromLabId && moveToLabId && !moving);
+
+  const manageableUsers = useMemo(
+    () =>
+      users
+        .filter((u) => u.role === 'praktikan' || u.role === 'asprak')
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [users]
+  );
+
+  const manageUserOptions = useMemo<SelectOption[]>(
+    () =>
+      manageableUsers.map((u) => ({
+        value: u.id,
+        label: u.nim ? `${u.name} (${u.nim})` : u.name,
+        subLabel: `${u.role === 'asprak' ? 'Asprak' : 'Praktikan'} · ${u.email}`,
+      })),
+    [manageableUsers]
+  );
+
+  const selectedManageUser = manageUserId ? userMap.get(manageUserId) : undefined;
+  const selectedManageUserActiveLabs = useMemo(
+    () => new Set(allRows.filter((r) => r.userId === manageUserId).map((r) => r.labId)),
+    [allRows, manageUserId]
+  );
+
+  const assignLabOptions = useMemo<SelectOption[]>(
+    () =>
+      aslabLabs
+        .filter((l) => l.isActive !== false && !selectedManageUserActiveLabs.has(l.id))
+        .map((l) => ({ value: l.id, label: l.name })),
+    [aslabLabs, selectedManageUserActiveLabs]
+  );
+
+  const canAssign = Boolean(
+    manageMode === 'assign' &&
+      selectedManageUser &&
+      (selectedManageUser.role === 'praktikan' || selectedManageUser.role === 'asprak') &&
+      assignLabId &&
+      !managing
+  );
+
+  const canChangeRole = Boolean(
+    manageMode === 'role' &&
+      selectedManageUser &&
+      selectedManageUser.role !== targetRole &&
+      !managing
+  );
+
+  const handleSelectManageUser = (userId: string) => {
+    setManageUserId(userId);
+    setAssignLabId('');
+    const picked = userMap.get(userId);
+    if (picked?.role === 'praktikan') {
+      setTargetRole('asprak');
+    } else if (picked?.role === 'asprak') {
+      setTargetRole('praktikan');
+    }
+  };
+
+  const handleAssignToLab = async () => {
+    if (!canAssign || !selectedManageUser) return;
+    const memberRole = selectedManageUser.role === 'asprak' ? 'asprak' : 'praktikan';
+    const labName = labMap.get(assignLabId)?.name ?? assignLabId;
+    setManaging(true);
+    try {
+      await assignMember(assignLabId, selectedManageUser.id, memberRole);
+      notify(
+        'Penempatan Berhasil',
+        `${selectedManageUser.name} (${memberRole === 'asprak' ? 'Asprak' : 'Praktikan'}) berhasil ditempatkan ke ${labName}.`
+      );
+      setAssignLabId('');
+    } catch (err) {
+      notify('Gagal Menempatkan', err instanceof Error ? err.message : String(err));
+    } finally {
+      setManaging(false);
+    }
+  };
+
+  const handleUpdateRole = async () => {
+    if (!canChangeRole || !selectedManageUser) return;
+    setManaging(true);
+    try {
+      await updateUserRole(selectedManageUser.id, targetRole);
+      notify(
+        'Role Diperbarui',
+        `Role ${selectedManageUser.name} berhasil diubah menjadi ${targetRole === 'asprak' ? 'Asprak' : 'Praktikan'}.`
+      );
+      setManageUserId('');
+    } catch (err) {
+      notify('Gagal Mengubah Role', err instanceof Error ? err.message : String(err));
+    } finally {
+      setManaging(false);
+    }
+  };
 
   const selectMemberForMove = (row: MemberRow) => {
     setMoveUserId(row.userId);
@@ -276,6 +377,111 @@ export default function AslabMembersScreen() {
     </View>
   );
 
+  const manageCard = (
+    <View style={styles.transferCard}>
+      <View style={styles.transferHeader}>
+        <View style={styles.transferIcon}>
+          <Ionicons
+            name={manageMode === 'assign' ? 'person-add-outline' : 'shield-checkmark-outline'}
+            size={22}
+            color={COLOR_MAROON}
+          />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.transferTitle}>Penempatan & Ubah Role</Text>
+          <Text style={styles.transferSub}>
+            Tempatkan anggota ke lab atau ubah role Praktikan/Asprak.
+          </Text>
+        </View>
+      </View>
+
+      <View style={[styles.segment, { marginTop: s(12) }]}>
+        {(['assign', 'role'] as const).map((mode) => {
+          const active = manageMode === mode;
+          return (
+            <TouchableOpacity
+              key={mode}
+              style={[styles.segmentItem, active && styles.segmentItemActive]}
+              onPress={() => setManageMode(mode)}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
+                {mode === 'assign' ? 'Tempatkan ke Lab' : 'Ubah Role'}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      <View style={styles.fieldList}>
+        <AslabSelectField
+          icon="person-outline"
+          label="Pengguna"
+          value={manageUserId}
+          placeholder="Pilih Praktikan atau Asprak"
+          options={manageUserOptions}
+          onChange={handleSelectManageUser}
+          searchable
+        />
+        {manageMode === 'assign' ? (
+          <AslabSelectField
+            icon="flask-outline"
+            label="Lab Tujuan"
+            value={assignLabId}
+            placeholder={assignLabOptions.length > 0 ? 'Pilih lab tujuan' : 'Tidak ada lab tersedia'}
+            options={assignLabOptions}
+            onChange={setAssignLabId}
+            disabled={!manageUserId || assignLabOptions.length === 0}
+          />
+        ) : (
+          <AslabSelectField
+            icon="swap-vertical-outline"
+            label="Role Baru"
+            value={targetRole}
+            placeholder="Pilih role baru"
+            options={[
+              { value: 'praktikan', label: 'Praktikan' },
+              { value: 'asprak', label: 'Asprak' },
+            ]}
+            onChange={(v) => setTargetRole(v === 'asprak' ? 'asprak' : 'praktikan')}
+            disabled={!manageUserId}
+          />
+        )}
+      </View>
+
+      {manageMode === 'role' && selectedManageUserActiveLabs.size > 0 ? (
+        <Text style={styles.transferNote}>
+          Mengubah role akan menonaktifkan keanggotaan lab aktif pengguna pada role sebelumnya.
+        </Text>
+      ) : null}
+
+      <TouchableOpacity
+        style={[
+          styles.moveBtn,
+          !(manageMode === 'assign' ? canAssign : canChangeRole) && styles.moveBtnDisabled,
+        ]}
+        onPress={() => void (manageMode === 'assign' ? handleAssignToLab() : handleUpdateRole())}
+        disabled={!(manageMode === 'assign' ? canAssign : canChangeRole)}
+        activeOpacity={0.85}
+      >
+        {managing ? (
+          <ActivityIndicator color="#FFFFFF" />
+        ) : (
+          <>
+            <Ionicons
+              name={manageMode === 'assign' ? 'person-add' : 'checkmark-circle-outline'}
+              size={20}
+              color="#FFFFFF"
+            />
+            <Text style={styles.moveBtnText}>
+              {manageMode === 'assign' ? 'Tempatkan ke Lab' : 'Simpan Perubahan Role'}
+            </Text>
+          </>
+        )}
+      </TouchableOpacity>
+    </View>
+  );
+
   const listHeader = (
     <View style={styles.headerBlock}>
       <View style={styles.segment}>
@@ -298,6 +504,7 @@ export default function AslabMembersScreen() {
 
       {/* Kartu pemindahan berada di atas daftar anggota */}
       {transferCard}
+      {manageCard}
 
       <View style={styles.searchRow}>
         <View style={[styles.searchBox, { flex: 1 }]}>
