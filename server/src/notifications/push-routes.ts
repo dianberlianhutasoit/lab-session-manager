@@ -28,7 +28,7 @@ pushRouter.post('/event', requireFirebaseUser, async (req, res) => {
     const session = isSchedule ? source : (await db.collection('sessions').doc(sessionId).get()).data();
     const labId = session?.labId;
     const role = (await db.collection('users').doc(uid).get()).data()?.role;
-    const assigned = ['asprak', 'asisten'].includes(role) &&
+    const assigned = role === 'asprak' &&
       (session?.asprakId === uid || session?.assistantId === uid);
     if (!session || typeof labId !== 'string' || !labId || labId.includes('/')) {
       res.sendStatus(404);
