@@ -12,6 +12,11 @@ import {
   View,
 } from 'react-native';
 
+import {
+  AslabDatePickerModal,
+  formatDateIndo,
+  toLocalDateStr,
+} from '@/components/aslab/aslab-date-picker-modal';
 import { LaboraColors } from '@/constants/theme';
 
 /** Ruangan lab yang sudah pernah dipakai kelas (nama + titik geofence). */
@@ -66,25 +71,10 @@ export function AslabSessionFormModal(props: AslabSessionFormModalProps) {
   );
 }
 
-function todayIso(): string {
-  const d = new Date();
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${d.getFullYear()}-${mm}-${dd}`;
-}
-
 /** Mengetik "1300" otomatis menjadi "13:00". */
 function formatTimeInput(text: string): string {
   const digits = text.replace(/[^0-9]/g, '').slice(0, 4);
   return digits.length <= 2 ? digits : `${digits.slice(0, 2)}:${digits.slice(2)}`;
-}
-
-/** Mengetik "20261208" otomatis menjadi "2026-12-08". */
-function formatDateInput(text: string): string {
-  const digits = text.replace(/[^0-9]/g, '').slice(0, 8);
-  if (digits.length <= 4) return digits;
-  if (digits.length <= 6) return `${digits.slice(0, 4)}-${digits.slice(4)}`;
-  return `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6)}`;
 }
 
 function isValidTime(value: string): boolean {
@@ -117,7 +107,8 @@ function SessionFormContent({
   // Lab: kolom teks dengan rekomendasi dari daftar lab yang sudah ada
   const [labQuery, setLabQuery] = useState('');
   const [labFocused, setLabFocused] = useState(false);
-  const [date, setDate] = useState(todayIso());
+  const [date, setDate] = useState(() => toLocalDateStr(new Date()));
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
 
@@ -198,7 +189,7 @@ function SessionFormContent({
     }
 
     if (!isValidDate(date)) {
-      setError('Tanggal belum valid. Gunakan format TTTT-BB-HH, mis. 2026-12-08.');
+      setError('Pilih tanggal pertemuan.');
       return;
     }
     if (!isValidTime(startTime) || !isValidTime(endTime)) {
@@ -370,18 +361,18 @@ function SessionFormContent({
 
         </View>
 
-        {/* Tanggal */}
+        {/* Tanggal: dipilih lewat kalender (sama seperti filter di halaman Jadwal) */}
         <View style={styles.fieldGroup}>
           <Text style={styles.label}>Tanggal *</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="TTTT-BB-HH"
-            placeholderTextColor={LaboraColors.textMuted}
-            keyboardType="number-pad"
-            value={date}
-            onChangeText={(t) => setDate(formatDateInput(t))}
-            maxLength={10}
-          />
+          <TouchableOpacity
+            style={styles.dateField}
+            onPress={() => setDatePickerOpen(true)}
+            activeOpacity={0.7}
+          >
+            <Feather name="calendar" size={16} color={LaboraColors.primary} />
+            <Text style={styles.dateFieldText}>{formatDateIndo(date)}</Text>
+            <Feather name="chevron-down" size={16} color={LaboraColors.textSecondary} />
+          </TouchableOpacity>
         </View>
 
         {/* Jam */}
@@ -429,6 +420,16 @@ function SessionFormContent({
           )}
         </TouchableOpacity>
       </View>
+
+      <AslabDatePickerModal
+        visible={datePickerOpen}
+        value={date}
+        onSelect={(picked) => {
+          setDate(picked);
+          setError(null);
+        }}
+        onClose={() => setDatePickerOpen(false)}
+      />
     </View>
   );
 }
@@ -538,6 +539,22 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 12,
     backgroundColor: LaboraColors.background,
+  },
+  dateField: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderColor: LaboraColors.inputBorder,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    backgroundColor: LaboraColors.background,
+  },
+  dateFieldText: {
+    flex: 1,
+    fontSize: 14,
+    color: LaboraColors.textPrimary,
   },
   suffixInput: {
     flex: 1,
