@@ -56,6 +56,11 @@ interface AslabSessionFormModalProps {
   rooms: RoomOption[];
   /** Pertemuan yang sudah dijadwalkan, untuk mencegah duplikat & menyarankan nomor berikutnya. */
   takenSessions: { labId: string; sessionNumber: number }[];
+  /**
+   * Mode "Tambah Sesi" dari halaman Detail Kelas: kelas & lab sudah pasti,
+   * sehingga kolom Kelas dan Lab disembunyikan.
+   */
+  lockedClass?: ClassOption;
   onClose: () => void;
   onSubmit: (values: SessionFormValues) => Promise<void>;
 }
@@ -92,12 +97,13 @@ function SessionFormContent({
   classes,
   rooms,
   takenSessions,
+  lockedClass,
   onClose,
   onSubmit,
 }: AslabSessionFormModalProps) {
   const maxMeetings = totalMeetings && totalMeetings > 0 ? totalMeetings : 50;
 
-  const [className, setClassName] = useState('');
+  const [className, setClassName] = useState(lockedClass?.label ?? '');
   // Lab: kolom teks dengan rekomendasi dari daftar lab yang sudah ada
   const [labQuery, setLabQuery] = useState('');
   const [labFocused, setLabFocused] = useState(false);
@@ -110,9 +116,9 @@ function SessionFormContent({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const matchedClass = classes.find(
-    (c) => c.label.trim().toLowerCase() === className.trim().toLowerCase()
-  );
+  const matchedClass =
+    lockedClass ??
+    classes.find((c) => c.label.trim().toLowerCase() === className.trim().toLowerCase());
 
   const normalizedLab = labQuery.trim().toLowerCase();
   // Lab dianggap "ditemukan" bila namanya sama persis (tanpa beda huruf besar/kecil)
@@ -213,9 +219,13 @@ function SessionFormContent({
     <View style={styles.dialog}>
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.title}>Tambah Kelas Praktikum</Text>
+          <Text style={styles.title}>{lockedClass ? 'Tambah Sesi' : 'Tambah Kelas Praktikum'}</Text>
           <Text style={styles.subtitle}>
-            Jadwalkan satu pertemuan: kelas, lab, tanggal, dan jam pelaksanaan.
+            {lockedClass
+              ? `Jadwalkan pertemuan berikutnya untuk kelas ${lockedClass.label}${
+                  lockedClass.room ? ` di ${lockedClass.room.name}` : ''
+                }.`
+              : 'Jadwalkan satu pertemuan: kelas, lab, tanggal, dan jam pelaksanaan.'}
           </Text>
         </View>
         <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -236,6 +246,22 @@ function SessionFormContent({
           </View>
         ) : null}
 
+        {lockedClass ? (
+          <View style={styles.lockedRoom}>
+            <Text style={styles.lockedRoomName}>
+              {(() => {
+                const next = nextNumberFor(lockedClass.labId);
+                return next === null
+                  ? `Semua ${maxMeetings} pertemuan sudah dijadwalkan`
+                  : `Pertemuan ke-${next} dari ${maxMeetings}`;
+              })()}
+            </Text>
+            <Text style={styles.hint}>Nomor pertemuan ditentukan otomatis.</Text>
+          </View>
+        ) : null}
+
+        {lockedClass ? null : (
+        <>
         {/* Kelas */}
         <View style={styles.fieldGroup}>
           <Text style={styles.label}>Kelas *</Text>
@@ -314,6 +340,8 @@ function SessionFormContent({
           )}
 
         </View>
+        </>
+        )}
 
         {/* Tanggal: dipilih lewat kalender (sama seperti filter di halaman Jadwal) */}
         <View style={styles.fieldGroup}>
