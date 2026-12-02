@@ -527,7 +527,7 @@ service cloud.firestore {
           'classId', 'asprakId', 'assistantId', 'title', 'startAt', 'endAt',
           'sessionNumber', 'configSnapshot', 'lastUpdatedBy', 'updatedAt'
         ]) &&
-        (!changed.hasAny(['lastUpdatedBy']) || data.get('lastUpdatedBy', '') == request.auth.uid) &&
+        data.get('lastUpdatedBy', '') == request.auth.uid &&
         (!changed.hasAny(['asprakId', 'assistantId']) || (
           asprakId != '' && asprakId == data.get('assistantId', '') &&
           get(/databases/$(database)/documents/users/$(asprakId)).data.role in ['asprak', 'asisten']
@@ -980,22 +980,25 @@ service cloud.firestore {
       );
 
       allow create: if isAuthenticated() &&
-        isValidPermission(request.resource.data, permissionId) && (
-          (
-            request.resource.data.userId == request.auth.uid &&
-            request.resource.data.status == 'PENDING' &&
-            !('reviewedBy' in request.resource.data) &&
-            !('reviewedAt' in request.resource.data) &&
-            !('reviewerNote' in request.resource.data)
-          )
-        );
+        isValidPermission(request.resource.data, permissionId) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == 'PENDING' &&
+        isPractitionerEnrolledInSessionLab(request.resource.data.sessionId, request.auth.uid) &&
+        !('reviewedBy' in request.resource.data) &&
+        !('reviewedAt' in request.resource.data) &&
+        !('reviewerNote' in request.resource.data);
 
       allow update: if isAssignedAsprakToSession(resource.data.sessionId) &&
         isValidPermission(request.resource.data, permissionId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'reviewedBy', 'reviewedAt', 'reviewerNote'
+        ]) &&
         request.resource.data.userId == resource.data.userId &&
         request.resource.data.sessionId == resource.data.sessionId &&
         resource.data.status == 'PENDING' &&
-        request.resource.data.status in ['APPROVED', 'REJECTED'];
+        request.resource.data.status in ['APPROVED', 'REJECTED'] &&
+        request.resource.data.reviewedBy == request.auth.uid &&
+        isValidTimestampOrIso(request.resource.data.reviewedAt);
 
       allow delete: if false;
     }
