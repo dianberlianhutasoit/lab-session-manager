@@ -18,13 +18,7 @@ const TAB_ITEMS: { name: string; label: string; icon: IconName; iconActive: Icon
 ];
 
 /** Rute (aslab) yang merupakan sub-halaman: navbar disembunyikan, sama seperti sub-halaman asprak. */
-const HIDDEN_ON_ROUTES = new Set([
-  'notifikasi',
-  'keuangan',
-  'lab/[id]',
-  'jadwal',
-  'kelas-anggota/[id]',
-]);
+const HIDDEN_ON_ROUTES = new Set(['notifikasi', 'keuangan', 'lab/[id]', 'jadwal']);
 
 /**
  * Sub-halaman yang navbar-nya tetap tampil, dengan tab induk tetap ditandai aktif
