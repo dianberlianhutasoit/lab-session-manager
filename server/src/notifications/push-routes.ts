@@ -38,7 +38,7 @@ pushRouter.post('/event', requireFirebaseUser, async (req, res) => {
     const recent = typeof stamp === 'string' && Math.abs(Date.now() - Date.parse(stamp)) < 10 * 60_000;
     const lab = (await db.collection('labs').doc(labId).get()).data();
     const allowed = isSchedule
-      ? role === 'aslab' && lab?.aslabId === uid
+      ? role === 'aslab' && Boolean(lab) && session.lastUpdatedBy === uid
       : assigned && (isLeave
         ? source.reviewedBy === uid && ['APPROVED', 'REJECTED'].includes(source.status)
         : source.changedBy === uid && source.newStatus === 'OPEN' &&

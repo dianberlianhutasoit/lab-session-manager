@@ -86,17 +86,24 @@ async function post(path, data, actor) {
 }
 
 try {
-  const [asprak, student, outsider] = await Promise.all([user('asprak'), user('praktikan'), user('praktikan')]);
+  const [asprak, student, outsider, aslabCreator, aslabOperator] = await Promise.all([
+    user('asprak'), user('praktikan'), user('praktikan'), user('aslab'), user('aslab'),
+  ]);
   const labId = `lab-${suffix}`;
   const sessionId = `session-${suffix}`;
   const fineId = `${sessionId}_${student.uid}`;
   const changedAt = new Date().toISOString();
   await Promise.all([
-    put('labs', labId, { location: { latitude: -7, longitude: 110 }, radiusMeters: 50 }),
+    put('labs', labId, {
+      aslabId: aslabCreator.uid,
+      location: { latitude: -7, longitude: 110 },
+      radiusMeters: 50,
+    }),
     put('sessions', sessionId, {
       labId, asprakId: asprak.uid, status: 'OPEN', openedAt: changedAt,
       startAt: new Date(Date.now() - 20 * 60_000).toISOString(),
       configSnapshot: { gracePeriodMinutes: 5, lateFineAmount: 10000 },
+      lastUpdatedBy: aslabOperator.uid, updatedAt: changedAt,
     }),
     put('session_status_logs', sessionId, { sessionId, changedBy: asprak.uid, previousStatus: 'SCHEDULED', newStatus: 'OPEN', changedAt }),
     put('labMembers', `${labId}_${student.uid}`, { labId, role: 'praktikan', userId: student.uid, isActive: true }),
@@ -115,6 +122,13 @@ try {
   const listJobs = async (uid) => (await jobs.where('userId', '==', uid).get()).docs;
   assert.equal((await listJobs(student.uid)).length, 1);
   assert.equal((await listJobs(outsider.uid)).length, 0);
+
+  const scheduleEvent = { type: 'schedule_updated', sourceId: sessionId };
+  assert.equal((await post('/api/push/event', scheduleEvent, aslabCreator)).status, 403);
+  for (let i = 0; i < 2; i += 1) {
+    assert.equal((await post('/api/push/event', scheduleEvent, aslabOperator)).status, 204);
+  }
+  assert.equal((await listJobs(student.uid)).length, 2);
 
   const coords = { sessionId, latitude: -7, longitude: 110 };
   assert.equal((await post('/api/attendance/check-in', coords, outsider)).status, 403);
@@ -159,16 +173,18 @@ try {
   assert.equal(await notification(second.orderId, '200', 'settlement'), 'success');
   refs.push(db.collection('notifications').doc(`payment-${second.orderId}-success`));
   assert.equal((await db.collection('fines').doc(fineId).get()).data().status, 'paid');
-  assert.equal((await listJobs(student.uid)).length, 4);
+  assert.equal((await listJobs(student.uid)).length, 5);
   // Process only this fixture's jobs, so other emulator work is unaffected.
   const scopedDb = Object.create(db);
   scopedDb.collection = (name) => name === 'push_jobs' ? jobs.where('userId', '==', student.uid) : db.collection(name);
   await drainPushQueue(scopedDb, Date.now() + 1000);
-  assert.equal(pushMessages.length, 4);
+  assert.equal(pushMessages.length, 5);
   assert.ok(pushMessages.every(({ to }) => to === activeToken));
   await drainPushQueue(scopedDb, Date.now() + 16 * 60_000);
-  assert.ok((await listJobs(student.uid)).every((job) => job.data().state === 'delivered'));
-  console.log('PASS: presensi, denda, checkout dilanjutkan, pembayaran kedaluwarsa, webhook berulang, dan antrean push');
+  const deliveredJobs = await listJobs(student.uid);
+  assert.ok(deliveredJobs.every((job) => job.data().state === 'delivered'));
+  assert.ok(deliveredJobs.every((job) => job.data().sentToken === undefined));
+  console.log('PASS: otorisasi Aslab lintas lab, presensi, pembayaran, dan antrean push');
 } finally {
   for (const uid of users) {
     const queued = await db.collection('push_jobs').where('userId', '==', uid).get();

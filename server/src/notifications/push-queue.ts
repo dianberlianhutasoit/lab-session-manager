@@ -1,4 +1,4 @@
-import type { Firestore, Transaction } from 'firebase-admin/firestore';
+import { FieldValue, type Firestore, type Transaction } from 'firebase-admin/firestore';
 
 interface PushMessage {
   userId: string;
@@ -57,7 +57,7 @@ export async function drainPushQueue(db: Firestore, now = Date.now()) {
     if (!job) return;
     const device = db.collection('push_devices').doc(job.userId);
     const finish = (state: string, error?: string) => entry.ref.update({
-      state, nextAt: null, ...(error ? { error } : {}),
+      state, nextAt: null, sentToken: FieldValue.delete(), ...(error ? { error } : {}),
     });
     const disableToken = async (token: string) => db.runTransaction(async (tx) => {
       const current = (await tx.get(device)).data();
@@ -108,7 +108,7 @@ export async function drainPushQueue(db: Firestore, now = Date.now()) {
   }));
 }
 
-export function startPushWorker(db: Firestore) {
+export function startPushWorker(db: Firestore): () => void {
   let running = false;
   const tick = async () => {
     if (running) return;
@@ -122,5 +122,7 @@ export function startPushWorker(db: Firestore) {
     }
   };
   void tick();
-  setInterval(() => void tick(), 15_000).unref();
+  const interval = setInterval(() => void tick(), 15_000);
+  interval.unref();
+  return () => clearInterval(interval);
 }
