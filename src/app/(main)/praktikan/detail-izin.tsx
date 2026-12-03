@@ -18,10 +18,7 @@ import { useAuth } from "@/context/auth-context";
 import { useSessionContext } from "@/context/session-context";
 import type { LeaveCategory, LeaveStatus } from "@/types";
 import { BatikBackground } from "@/components/common/batik-background";
-import {
-  evaluateLeaveActionState,
-  isAsprakAssignedToSession,
-} from "@/features/asprak/asprak-dashboard-helpers";
+import { isAsprakAssignedToSession } from "@/features/asprak/asprak-dashboard-helpers";
 import { formatClassTitle } from "@/utils/class-title";
 
 // Palette warna desain Labora
@@ -39,15 +36,12 @@ interface LeaveDetailData {
   studentNim: string;
   classTitle: string;
   sessionLabel: string;
-  timeStr: string;
+  sessionDate: string;
   submittedLabel: string;
   reason: string;
   attachmentName?: string;
   categoryLabel: string;
-  aiAnalysis?: string;
   status: LeaveStatus;
-  attendanceLabel: string;
-  fineLabel: string;
   reviewerNote: string;
   reviewedLabel?: string;
 }
@@ -59,16 +53,8 @@ const CATEGORY_LABEL: Partial<Record<LeaveCategory, string>> = {
   LAINNYA: "Lainnya",
 };
 
-const FINE_STATUS_LABEL: Record<string, string> = {
-  unpaid: "belum dibayar",
-  pending: "pembayaran diproses",
-  paid: "lunas",
-  waived: "dibebaskan",
-};
-
-function formatRupiah(amount: number): string {
-  return `Rp${amount.toLocaleString("id-ID")}`;
-}
+// Keterangan mode baca untuk asprak yang bukan pengampu sesi
+const READ_ONLY_MESSAGE = "Anda tidak memiliki kewenangan untuk meninjau izin pada sesi milik Asprak lain.";
 
 // "Sen, 12 Mei 2026 · 09.15"
 function formatDateTime(iso?: string): string {
@@ -95,11 +81,6 @@ function formatDateIndo(dateStr?: string): string {
   return `${dayName}, ${dayNum} ${monthName} ${year}`;
 }
 
-function formatTime(timeStr?: string): string {
-  if (!timeStr) return "-";
-  return timeStr.replace(":", ".");
-}
-
 export default function DetailPengajuanIzinScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
@@ -111,51 +92,17 @@ export default function DetailPengajuanIzinScreen() {
     schedules,
     sessions,
     users,
-    fines,
-    getSessionRoster,
     actionError,
   } = useSessionContext();
 
   const leave = leaveRequests.find((l) => l.id === id);
   const session = leave ? sessions.find((s) => s.id === leave.sessionId) : undefined;
 
-  // Status presensi & denda praktikan pada sesi ini, sama dengan monitoring asprak
-  const rosterItem = useMemo(() => {
-    if (!leave) return undefined;
-    return getSessionRoster(leave.sessionId).find((item) => item.studentId === leave.userId);
-  }, [leave, getSessionRoster]);
-  const relatedFine = rosterItem?.fine ??
-    (leave ? fines.find((f) => f.sessionId === leave.sessionId && f.studentId === leave.userId) : undefined) ??
-    null;
-
   const initialLeaveData = useMemo<LeaveDetailData | null>(() => {
     if (!leave) return null;
 
     const userMatch = users.find((u) => u.id === leave.userId);
     const schedule = schedules.find((sch) => sch.id === session?.scheduleId);
-
-    // Status presensi dari data server (attendances), bukan hitungan lokal
-    let attendanceLabel = "Belum presensi";
-    switch (rosterItem?.attendanceStatus) {
-      case "PRESENT":
-        attendanceLabel = rosterItem.isLate
-          ? `Hadir, terlambat ${rosterItem.lateMinutes} menit`
-          : "Hadir tepat waktu";
-        break;
-      case "EXCUSED":
-        attendanceLabel = "Izin (disetujui)";
-        break;
-      case "ABSENT":
-        attendanceLabel = "Tidak hadir";
-        break;
-    }
-
-    // Tidak hadir tidak didenda; denda hanya dari presensi terlambat (fines)
-    const fineLabel = relatedFine
-      ? `${formatRupiah(relatedFine.amount)} (${FINE_STATUS_LABEL[relatedFine.status] ?? relatedFine.status})`
-      : "Tidak ada denda";
-
-    const sessionDate = schedule?.date ? formatDateIndo(schedule.date) : "";
     const sessionNumber = schedule?.sessionNumber ?? session?.sessionNumber;
 
     return {
@@ -164,27 +111,20 @@ export default function DetailPengajuanIzinScreen() {
       studentName: leave.userName || userMatch?.name || "-",
       studentNim: userMatch?.nim || "-",
       classTitle: schedule ? formatClassTitle(schedule.courseName, schedule.className, schedule.title) : "-",
-      sessionLabel: [sessionNumber != null ? `Pertemuan ${sessionNumber}` : "", sessionDate]
-        .filter(Boolean)
-        .join(" · ") || "-",
-      timeStr:
-        schedule?.startTime && schedule?.endTime
-          ? `${formatTime(schedule.startTime)} – ${formatTime(schedule.endTime)}`
-          : "-",
+      // Baris 1: "Pertemuan N", baris 2: tanggal sesi
+      sessionLabel: sessionNumber != null ? `Pertemuan ${sessionNumber}` : "-",
+      sessionDate: schedule?.date ? formatDateIndo(schedule.date) : "-",
       submittedLabel: formatDateTime(leave.submittedAt),
       reason: leave.reason || "-",
       attachmentName: leave.attachmentName?.trim() || undefined,
       categoryLabel: CATEGORY_LABEL[leave.category] ?? "Lainnya",
-      aiAnalysis: leave.aiAnalysis?.trim() || undefined,
       status: leave.status,
-      attendanceLabel,
-      fineLabel,
       reviewerNote: leave.reviewNote || leave.reviewerNote || "",
       reviewedLabel: leave.status !== "PENDING" && leave.reviewedAt
         ? `${leave.reviewedByName || "Asisten"} · ${formatDateTime(leave.reviewedAt)}`
         : undefined,
     };
-  }, [leave, session, users, schedules, rosterItem, relatedFine]);
+  }, [leave, session, users, schedules]);
 
   // Status mengikuti data realtime; catatan diedit lokal sampai keputusan dikirim
   const currentStatus: LeaveStatus = initialLeaveData?.status ?? "PENDING";
@@ -200,13 +140,6 @@ export default function DetailPengajuanIzinScreen() {
 
   // Hanya asprak/pengganti sesi ini yang boleh memutuskan
   const isAuthorized = Boolean(session && profile && isAsprakAssignedToSession(session, profile.id));
-  const actionState = evaluateLeaveActionState({
-    request: { status: currentStatus },
-    relatedFine,
-    isAuthorized,
-    isOnline: true,
-    isSubmitting,
-  });
 
   const canEditNote = currentStatus === "PENDING" && isAuthorized;
 
@@ -383,7 +316,7 @@ export default function DetailPengajuanIzinScreen() {
                   {initialLeaveData.sessionLabel}
                 </Text>
                 <Text style={styles.specValueMuted}>
-                  {initialLeaveData.timeStr}
+                  {initialLeaveData.sessionDate}
                 </Text>
               </View>
             </View>
@@ -414,14 +347,14 @@ export default function DetailPengajuanIzinScreen() {
               </View>
             </View>
 
-            {/* 3. Bukti Lampiran: hanya bila praktikan benar-benar melampirkan file */}
-            {initialLeaveData.attachmentName ? (
-              <View style={styles.specRow}>
-                <View style={styles.specLabelCol}>
-                  <Ionicons name="attach-outline" size={18} color="#64748B" />
-                  <Text style={styles.specLabelText}>Bukti</Text>
-                </View>
-                <View style={styles.specValueCol}>
+            {/* 3. Bukti Lampiran: selalu tampil; kosong ditandai "Tidak ada lampiran" */}
+            <View style={styles.specRow}>
+              <View style={styles.specLabelCol}>
+                <Ionicons name="attach-outline" size={18} color="#64748B" />
+                <Text style={styles.specLabelText}>Bukti</Text>
+              </View>
+              <View style={styles.specValueCol}>
+                {initialLeaveData.attachmentName ? (
                   <View style={styles.attachmentBox}>
                     <View style={styles.attachmentIconBox}>
                       <Ionicons name="document-text-outline" size={20} color="#64748B" />
@@ -432,9 +365,11 @@ export default function DetailPengajuanIzinScreen() {
                       </Text>
                     </View>
                   </View>
-                </View>
+                ) : (
+                  <Text style={styles.attachmentEmptyText}>Tidak ada lampiran</Text>
+                )}
               </View>
-            ) : null}
+            </View>
 
             {/* 4. Kategori (hasil klasifikasi AI saat pengajuan) */}
             <View style={styles.specRow}>
@@ -449,47 +384,9 @@ export default function DetailPengajuanIzinScreen() {
                     {initialLeaveData.categoryLabel}
                   </Text>
                 </View>
-                {initialLeaveData.aiAnalysis ? (
-                  <Text style={styles.specValueMuted}>{initialLeaveData.aiAnalysis}</Text>
-                ) : null}
               </View>
             </View>
           </View>
-        </View>
-
-        {/* ================= 2. KARTU INFO PRESENSI & DENDA ================= */}
-        <View style={styles.infoPresensiCard}>
-          <View style={styles.infoPresensiHeaderRow}>
-            <Ionicons name="information-circle-outline" size={20} color={COLOR_MAROON} />
-            <Text style={styles.infoPresensiTitle}>Info Presensi & Denda</Text>
-          </View>
-          <View style={styles.infoPresensiContentCol}>
-            <Text style={styles.infoPresensiRowText}>
-              Status presensi:{" "}
-              <Text style={styles.infoPresensiBold}>
-                {initialLeaveData.attendanceLabel}
-              </Text>
-            </Text>
-            <Text style={styles.infoPresensiRowText}>
-              Denda tercatat:{" "}
-              <Text style={styles.infoPresensiBold}>
-                {initialLeaveData.fineLabel}
-              </Text>
-            </Text>
-            {currentStatus === "PENDING" ? (
-              <Text style={styles.infoPresensiMuted}>
-                Jika disetujui, presensi dicatat Izin dan denda yang belum dibayar dibebaskan.
-                Tidak hadir tanpa izin tidak dikenai denda.
-              </Text>
-            ) : null}
-          </View>
-          {/* Peringatan denda dari evaluasi status denda (pending/lunas) */}
-          {actionState.fineNoticeType === "warning" && actionState.fineNoticeMessage ? (
-            <View style={styles.fineWarningBox}>
-              <Ionicons name="alert-circle-outline" size={16} color="#B45309" />
-              <Text style={styles.fineWarningText}>{actionState.fineNoticeMessage}</Text>
-            </View>
-          ) : null}
         </View>
 
         {/* Info peninjau bila sudah diputuskan */}
@@ -527,10 +424,10 @@ export default function DetailPengajuanIzinScreen() {
         ) : null}
 
         {/* Mode baca untuk asprak yang bukan pengampu sesi ini */}
-        {currentStatus === "PENDING" && !isAuthorized && actionState.blockReason ? (
+        {currentStatus === "PENDING" && !isAuthorized ? (
           <View style={styles.readOnlyBanner}>
             <Ionicons name="lock-closed-outline" size={16} color={COLOR_TEXT_SECONDARY} />
-            <Text style={styles.readOnlyBannerText}>{actionState.blockReason}</Text>
+            <Text style={styles.readOnlyBannerText}>{READ_ONLY_MESSAGE}</Text>
           </View>
         ) : null}
 
@@ -829,6 +726,11 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: "700",
     color: COLOR_TEXT_PRIMARY,
+  },
+  attachmentEmptyText: {
+    fontSize: 13,
+    fontStyle: "italic",
+    color: "#94A3B8",
   },
   attachmentSizeText: {
     fontSize: 10.5,
