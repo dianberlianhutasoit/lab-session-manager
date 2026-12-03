@@ -23,6 +23,7 @@ import { isAsprakRole } from '@/features/asprak/role-utils';
 import type { RoomDoc, Schedule, Session, SessionStatus } from '@/types';
 import { BatikBackground } from '@/components/common/batik-background';
 import { getLeaveBlockReason } from '@/utils/leave-eligibility';
+import { formatClassTitle } from '@/utils/class-title';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -103,14 +104,6 @@ function formatPlaceLabel(place: SessionPlace): string {
     .join(' · ');
 }
 
-// "Sistem Operasi A1": praktikum + kelas, tanpa dobel bila nama kelas sudah memuat nama praktikum
-function formatClassTitle(schedule: Schedule): string {
-  const courseName = schedule.courseName?.trim();
-  const className = schedule.className?.trim() ?? '';
-  if (!courseName) return className || schedule.title;
-  if (!className || className.toLowerCase().startsWith(courseName.toLowerCase())) return className || courseName;
-  return `${courseName} ${className}`;
-}
 
 export default function SessionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -231,7 +224,7 @@ export default function SessionDetailScreen() {
   const place = getSessionPlace(session, schedule, rooms);
   const placeLabel = formatPlaceLabel(place) || 'Lokasi belum diatur';
   const radiusLabel = place.radiusMeters != null ? `${place.radiusMeters} m` : undefined;
-  const classTitle = formatClassTitle(schedule);
+  const classTitle = formatClassTitle(schedule.courseName, schedule.className, schedule.title);
 
   // ==========================================
   // HANDLERS UNTUK ASISTEN PRAKTIKUM

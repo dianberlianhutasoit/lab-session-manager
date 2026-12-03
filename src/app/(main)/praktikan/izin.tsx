@@ -20,6 +20,7 @@ import { useSessionContext } from '@/context/session-context';
 import type { PermissionCategory } from '@/types';
 import { BatikBackground } from '@/components/common/batik-background';
 import { getLeaveBlockReason } from '@/utils/leave-eligibility';
+import { formatClassTitle } from '@/utils/class-title';
 
 // Palette warna desain Labora
 const COLOR_MAROON = '#64102A';
@@ -64,11 +65,8 @@ export default function IzinScreen() {
       const sch = schedules.find(item => item.id === sess.scheduleId);
       if (!sch) return [];
       // "Sistem Operasi A1": nama praktikum + nama kelas (tanpa dobel bila nama kelas sudah memuatnya)
-      const courseName = sch.courseName?.trim();
       const labName = sch.className?.trim() ?? '';
-      const classTitle = !courseName ? labName || sch.title
-        : !labName || labName.toLowerCase().startsWith(courseName.toLowerCase()) ? labName || courseName
-          : `${courseName} ${labName}`;
+      const classTitle = formatClassTitle(sch.courseName, sch.className, sch.title);
       const place = [sch.roomName, sch.building && sch.building !== sch.roomName ? sch.building : undefined]
         .filter(Boolean).join(' · ');
       return [{ id: sess.id, courseTitle: classTitle, sessionNumber: sch.sessionNumber ?? 0,
