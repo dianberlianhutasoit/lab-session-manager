@@ -81,8 +81,17 @@ function pickCourseIcon(name: string): IconName {
 
 export default function AslabPraktikumDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { courses, rooms, labs, labMembers, sessions, createLab, deleteLab, updateCourse } =
-    useAslab();
+  const {
+    courses,
+    rooms,
+    labs,
+    labMembers,
+    sessions,
+    createLab,
+    deleteLab,
+    updateCourse,
+    deleteCourse,
+  } = useAslab();
 
   const [addClassOpen, setAddClassOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -236,6 +245,34 @@ export default function AslabPraktikumDetailScreen() {
     await updateCourse(course.id, input);
   };
 
+  /** Hapus praktikum (soft delete). Hanya bila tidak ada kelas aktif. */
+  const confirmDeleteCourse = () => {
+    if (classRows.length > 0) {
+      notify(
+        'Praktikum masih memiliki kelas',
+        `Ada ${classRows.length} kelas pada praktikum ini. Hapus kelas tersebut terlebih dahulu.`
+      );
+      return;
+    }
+    const message = `Praktikum "${course.name}" akan dihapus dan tidak bisa dipilih lagi. Riwayat sesi, presensi, dan denda tetap tersimpan.`;
+    const run = async () => {
+      try {
+        await deleteCourse(course.id);
+        goBack();
+      } catch (err) {
+        notify('Gagal menghapus praktikum', err instanceof Error ? err.message : 'Coba lagi beberapa saat.');
+      }
+    };
+    if (Platform.OS === 'web') {
+      if (window.confirm(`Hapus Praktikum\n\n${message}`)) void run();
+      return;
+    }
+    Alert.alert('Hapus Praktikum', message, [
+      { text: 'Batal', style: 'cancel' },
+      { text: 'Hapus', style: 'destructive', onPress: () => void run() },
+    ]);
+  };
+
   return (
     <View style={styles.screen}>
       <StatusBar style="light" />
@@ -299,6 +336,15 @@ export default function AslabPraktikumDetailScreen() {
               </Text>
             </TouchableOpacity>
           ))}
+          <TouchableOpacity
+            style={[styles.actionBtn, styles.deleteActionBtn]}
+            onPress={confirmDeleteCourse}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel={`Hapus praktikum ${course.name}`}
+          >
+            <Ionicons name="trash-outline" size={18} color="#B91C1C" />
+          </TouchableOpacity>
         </View>
 
         {/* ================= KELAS PRAKTIKUM ================= */}
@@ -547,6 +593,16 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 6,
     elevation: 3,
+  },
+  // Tombol hapus praktikum: ringkas (ikon saja) agar dua tombol utama tetap lega
+  deleteActionBtn: {
+    flex: 0,
+    paddingHorizontal: s(14),
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    shadowOpacity: 0,
+    elevation: 0,
   },
   actionText: {
     flexShrink: 1,

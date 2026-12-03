@@ -321,12 +321,25 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     }
   }, [courses, labs, sessions]);
 
+  /**
+   * Soft delete praktikum (isActive: false). Ditolak bila masih ada kelas aktif, karena Rules
+   * mewajibkan praktikum aktif untuk membuat/mengedit kelas, atau bila ada sesi yang sedang berlangsung.
+   */
   const deleteCourse = useCallback(async (courseId: string) => {
+    const activeClasses = labs.filter((lab) => lab.courseId === courseId && lab.isActive !== false);
+    if (activeClasses.length > 0) {
+      throw new Error(
+        `Praktikum ini masih memiliki ${activeClasses.length} kelas aktif. Hapus kelas tersebut terlebih dahulu.`
+      );
+    }
+    if (sessions.some((session) => session.courseId === courseId && session.status === 'OPEN')) {
+      throw new Error('Masih ada sesi praktikum yang sedang berlangsung. Tutup sesi tersebut terlebih dahulu.');
+    }
     await deleteCourseInFirestore(courseId);
     if (Platform.OS === 'web') {
       setCourses((prev) => prev.filter((c) => c.id !== courseId));
     }
-  }, []);
+  }, [labs, sessions]);
 
   const createLab = useCallback(
     async (input: AslabLabFormInput) => {
