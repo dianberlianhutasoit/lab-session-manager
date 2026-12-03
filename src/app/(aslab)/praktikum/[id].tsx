@@ -81,12 +81,14 @@ function pickCourseIcon(name: string): IconName {
 
 export default function AslabPraktikumDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { courses, labs, labMembers, sessions, createLab, deleteLab, updateCourse } = useAslab();
+  const { courses, rooms, labs, labMembers, sessions, createLab, deleteLab, updateCourse } =
+    useAslab();
 
   const [addClassOpen, setAddClassOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
 
   const course = useMemo(() => courses.find((c) => c.id === id), [courses, id]);
+  const roomsById = useMemo(() => new Map(rooms.map((room) => [room.id, room])), [rooms]);
 
   const classRows = useMemo<ClassRow[]>(() => {
     const activeMembers = labMembers.filter((m) => m.isActive !== false);
@@ -109,13 +111,13 @@ export default function AslabPraktikumDetailScreen() {
 
         return {
           lab,
-          ...getLabPlace(lab),
+          ...getLabPlace(lab, roomsById),
           praktikanCount,
           asprakCount,
           status,
         };
       });
-  }, [labs, labMembers, id]);
+  }, [labs, labMembers, id, roomsById]);
 
   const totals = useMemo(() => {
     const classIds = new Set(classRows.map((r) => r.lab.id));
@@ -126,8 +128,8 @@ export default function AslabPraktikumDetailScreen() {
     };
   }, [classRows, labMembers]);
 
-  // Daftar lab terdaftar (unik per nama lab) untuk rekomendasi kolom Lab.
-  const roomOptions = useMemo(() => buildRoomOptions(labs), [labs]);
+  // Laboratorium aktif (halaman Laboratorium) untuk rekomendasi kolom Lab.
+  const roomOptions = useMemo(() => buildRoomOptions(rooms), [rooms]);
 
   // Kelas yang sudah ada pada praktikum ini (untuk mencegah nama kelas ganda).
   const classOptions = useMemo<ClassOption[]>(() => {
@@ -135,9 +137,9 @@ export default function AslabPraktikumDetailScreen() {
     return classRows.map((row) => {
       const label =
         prefix && row.lab.name.startsWith(prefix) ? row.lab.name.slice(prefix.length) : row.lab.name;
-      return { labId: row.lab.id, label, room: toRoomOption(row.lab) };
+      return { labId: row.lab.id, label, room: toRoomOption(row.lab, roomsById) };
     });
-  }, [classRows, course]);
+  }, [classRows, course, roomsById]);
 
   const goBack = () => {
     if (router.canGoBack()) router.back();
@@ -158,14 +160,14 @@ export default function AslabPraktikumDetailScreen() {
     );
   }
 
-  const rooms = Array.from(new Set(classRows.map((r) => r.labName).filter(Boolean)));
+  const labNames = Array.from(new Set(classRows.map((r) => r.labName).filter(Boolean)));
   // Ruangan berasal dari kelas; baris ini disembunyikan selama belum ada kelas berruangan.
   const roomLabel =
-    rooms.length === 0
+    labNames.length === 0
       ? null
-      : rooms.length <= 2
-        ? rooms.join(', ')
-        : `${rooms.slice(0, 2).join(', ')} +${rooms.length - 2}`;
+      : labNames.length <= 2
+        ? labNames.join(', ')
+        : `${labNames.slice(0, 2).join(', ')} +${labNames.length - 2}`;
 
   const grace = course.attendanceConfig?.gracePeriodMinutes;
   const fine = course.attendanceConfig?.lateFineAmount;
@@ -190,15 +192,16 @@ export default function AslabPraktikumDetailScreen() {
   ];
 
   /**
-   * Tambah Kelas = membuat dokumen `labs` untuk kelas baru:
-   * gedung (building), lab (location.address) beserta titik geofence lab terpilih,
-   * dan aturan keterlambatan praktikum. Jadwal pertemuan dibuat lewat Tambah Sesi.
+   * Tambah Kelas = membuat dokumen `labs` untuk kelas baru yang ditempatkan di satu
+   * laboratorium (roomId). Gedung, nama lab, dan titik geofence disalin dari laboratorium
+   * tersebut, ditambah aturan keterlambatan praktikum. Jadwal dibuat lewat Tambah Sesi.
    */
   const handleAddClass = async (values: ClassFormValues) => {
     await createLab({
       courseId: course.id,
+      roomId: values.room.key,
       name: `${course.name} - ${values.className}`,
-      building: values.building,
+      building: values.room.building,
       address: values.room.name,
       latitude: values.room.latitude,
       longitude: values.room.longitude,

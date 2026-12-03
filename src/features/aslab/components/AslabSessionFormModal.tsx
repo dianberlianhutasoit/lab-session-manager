@@ -22,11 +22,14 @@ import { LaboraColors } from '@/constants/theme';
 
 /** Lab (ruangan) yang sudah terdaftar: nama lab, gedungnya, dan titik geofence. */
 export interface RoomOption {
+  /** ID ruangan (koleksi rooms); data lama memakai awalan "legacy:" */
   key: string;
-  /** Nama lab/ruang, mis. "Lab Komputer 1" */
+  /** Nama lab, mis. "Lab A" */
   name: string;
   /** Gedung tempat lab berada, mis. "Gedung A" */
   building: string;
+  /** Lantai / ruang (opsional) */
+  address?: string;
   latitude: number;
   longitude: number;
   radiusMeters: number;
@@ -42,7 +45,7 @@ export interface ClassOption {
 /** Hasil form "Tambah Kelas": hanya data kelas (jadwal dibuat lewat Tambah Sesi). */
 export interface ClassFormValues {
   className: string;
-  building: string;
+  /** Laboratorium tempat kelas dilaksanakan; gedung mengikuti laboratorium ini. */
   room: RoomOption;
 }
 
@@ -68,6 +71,16 @@ interface AslabSessionFormModalProps {
    * hanya tanggal & jam yang diisi. Bila kosong, form berada dalam mode "Tambah Kelas".
    */
   lockedClass?: ClassOption;
+  /**
+   * Bila diisi (tanpa lockedClass), form berada dalam mode "Edit Kelas":
+   * nama kelas & lab terisi dari kelas ini.
+   */
+  editingClass?: ClassOption;
+  /**
+   * Alasan lab tidak boleh diganti (mode Edit Kelas), mis. kelas sudah punya sesi
+   * yang dibuka/ditutup. Bila diisi, kolom Lab dikunci ke lab saat ini.
+   */
+  roomLockedReason?: string;
   onSubmitClass?: (values: ClassFormValues) => Promise<void>;
   onSubmitSession?: (values: SessionFormValues) => Promise<void>;
   onClose: () => void;
@@ -106,17 +119,22 @@ function SessionFormContent({
   rooms,
   takenSessions,
   lockedClass,
+  editingClass,
+  roomLockedReason,
   onSubmitClass,
   onSubmitSession,
   onClose,
 }: AslabSessionFormModalProps) {
   const isSessionMode = Boolean(lockedClass);
+  const isEditMode = !isSessionMode && Boolean(editingClass);
+  const roomLocked = isEditMode && Boolean(roomLockedReason);
   const maxMeetings = totalMeetings && totalMeetings > 0 ? totalMeetings : 50;
 
-  // Mode Tambah Kelas
-  const [className, setClassName] = useState('');
-  const [building, setBuilding] = useState('');
-  const [labQuery, setLabQuery] = useState('');
+  // Mode Tambah / Edit Kelas
+  const [className, setClassName] = useState(() => (isEditMode ? editingClass?.label ?? '' : ''));
+  const [labQuery, setLabQuery] = useState(() =>
+    isEditMode ? editingClass?.room?.name ?? '' : ''
+  );
   const [labFocused, setLabFocused] = useState(false);
 
   // Mode Tambah Sesi
@@ -130,7 +148,9 @@ function SessionFormContent({
   const [busy, setBusy] = useState(false);
 
   const existingClass = classes.find(
-    (c) => c.label.trim().toLowerCase() === className.trim().toLowerCase()
+    (c) =>
+      c.labId !== editingClass?.labId &&
+      c.label.trim().toLowerCase() === className.trim().toLowerCase()
   );
 
   const normalizedLab = labQuery.trim().toLowerCase();
@@ -168,8 +188,6 @@ function SessionFormContent({
 
   const handleSelectRoom = (room: RoomOption) => {
     setLabQuery(room.name);
-    // Gedung otomatis terisi dari lab terpilih bila masih kosong
-    if (!building.trim() && room.building) setBuilding(room.building);
     setError(null);
   };
 
@@ -195,12 +213,11 @@ function SessionFormContent({
       setError(`Kelas ${existingClass.label} sudah ada pada praktikum ini.`);
       return;
     }
-    if (!building.trim()) {
-      setError('Nama gedung wajib diisi.');
-      return;
-    }
-    // Lab hanya dipilih dari daftar yang sudah ada (lab baru ditambahkan di halaman lain)
-    if (!matchedRoom) {
+    // Lab terkunci (Edit Kelas dengan sesi berjalan/selesai): tetap di lab saat ini
+    const lockedRoom = roomLocked ? editingClass?.room ?? null : null;
+    // Lab hanya dipilih dari daftar yang sudah ada (lab baru ditambahkan di halaman Laboratorium)
+    const room = lockedRoom ?? matchedRoom;
+    if (!room) {
       setError(
         rooms.length === 0
           ? 'Belum ada lab terdaftar. Tambahkan lab terlebih dahulu.'
@@ -209,9 +226,8 @@ function SessionFormContent({
       return;
     }
     if (!onSubmitClass) return;
-    const room = matchedRoom;
     await submit(
-      () => onSubmitClass({ className: className.trim(), building: building.trim(), room }),
+      () => onSubmitClass({ className: className.trim(), room }),
       'Gagal menyimpan kelas.'
     );
   };
@@ -249,13 +265,17 @@ function SessionFormContent({
     <View style={styles.dialog}>
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.title}>{isSessionMode ? 'Tambah Sesi' : 'Tambah Kelas Praktikum'}</Text>
+          <Text style={styles.title}>
+            {isSessionMode ? 'Tambah Sesi' : isEditMode ? 'Edit Kelas' : 'Tambah Kelas Praktikum'}
+          </Text>
           <Text style={styles.subtitle}>
             {isSessionMode
               ? `Jadwalkan pertemuan berikutnya untuk kelas ${lockedClass?.label ?? ''}${
                   lockedRoomLabel ? ` di ${lockedRoomLabel}` : ''
                 }.`
-              : 'Isi nama kelas, gedung, dan lab yang digunakan.'}
+              : isEditMode
+                ? 'Ubah nama kelas atau pindahkan kelas ke lab lain.'
+                : 'Isi nama kelas dan pilih lab. Gedung mengikuti lab yang dipilih.'}
           </Text>
         </View>
         <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -341,21 +361,20 @@ function SessionFormContent({
               {existingClass ? <Text style={styles.hint}>Kelas ini sudah ada.</Text> : null}
             </View>
 
-            {/* Gedung */}
-            <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Gedung *</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Contoh: Gedung A"
-                placeholderTextColor={LaboraColors.textMuted}
-                value={building}
-                onChangeText={setBuilding}
-              />
-            </View>
-
-            {/* Lab: teks dengan rekomendasi dari daftar lab terdaftar */}
+            {/* Lab: teks dengan rekomendasi dari halaman Laboratorium; gedung mengikuti lab */}
             <View style={styles.fieldGroup}>
               <Text style={styles.label}>Lab *</Text>
+              {roomLocked ? (
+                <View style={styles.lockedRoom}>
+                  <Text style={styles.lockedRoomName}>
+                    {[editingClass?.room?.building, editingClass?.room?.name]
+                      .filter(Boolean)
+                      .join(' · ') || '-'}
+                  </Text>
+                  <Text style={styles.hint}>{roomLockedReason}</Text>
+                </View>
+              ) : (
+              <>
               <View style={[styles.labInputWrap, labFocused && styles.labInputWrapFocused]}>
                 <TextInput
                   style={styles.labInput}
@@ -389,14 +408,29 @@ function SessionFormContent({
                     >
                       <Text style={styles.roomName} numberOfLines={1}>
                         {room.name}
+                        {room.building ? (
+                          <Text style={styles.suggestionMeta}>{`  ·  ${room.building}`}</Text>
+                        ) : null}
                       </Text>
                     </TouchableOpacity>
                   ))}
                 </View>
               ) : null}
 
-              {matchedRoom ? <Text style={styles.hint}>Lab ditemukan</Text> : null}
-              {labNotFound ? <Text style={styles.hint}>Lab tidak ditemukan</Text> : null}
+              {matchedRoom ? (
+                <Text style={styles.hint}>
+                  {matchedRoom.building
+                    ? `Lab ditemukan · ${matchedRoom.building}`
+                    : 'Lab ditemukan'}
+                </Text>
+              ) : null}
+              {labNotFound ? (
+                <Text style={styles.hint}>
+                  Lab tidak ditemukan. Tambahkan dulu di halaman Laboratorium.
+                </Text>
+              ) : null}
+              </>
+              )}
             </View>
           </>
         )}
@@ -625,6 +659,11 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontWeight: '500',
     color: LaboraColors.textPrimary,
+  },
+  suggestionMeta: {
+    fontSize: 12,
+    fontWeight: '400',
+    color: LaboraColors.textSecondary,
   },
   footer: {
     flexDirection: 'row',

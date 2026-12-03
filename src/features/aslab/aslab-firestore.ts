@@ -482,7 +482,9 @@ function buildRoomDocument(id: string, input: RoomFormInput, createdAt?: string)
  * sehingga salinan ini harus selalu sama dengan data ruangan.
  */
 export function roomLocationFields(room: RoomDoc) {
-  const address = room.address || room.name;
+  // Konvensi dokumen kelas: location.name = gedung, location.address = nama lab
+  // (dibaca halaman lama yang belum memakai koleksi rooms).
+  const address = room.name;
   return {
     roomId: room.id,
     building: room.building,
