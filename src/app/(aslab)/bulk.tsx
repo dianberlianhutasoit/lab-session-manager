@@ -469,6 +469,9 @@ export default function AslabBulkInsertScreen() {
               <Text style={styles.stepTitle}>Unduh Template</Text>
               <Text style={styles.stepDesc}>Gunakan template sesuai jenis data yang dipilih.</Text>
             </View>
+          </View>
+          {/* Tombol di kanan bawah agar keterangan tidak terpotong */}
+          <View style={styles.downloadRow}>
             <TouchableOpacity
               style={styles.downloadBtn}
               onPress={() => void handleDownloadTemplate('xlsx')}
@@ -847,6 +850,11 @@ const styles = StyleSheet.create({
     fontSize: s(11.5),
     color: COLOR_TEXT_MUTED,
     marginTop: s(2),
+  },
+  downloadRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: s(10),
   },
   downloadBtn: {
     flexDirection: 'row',
