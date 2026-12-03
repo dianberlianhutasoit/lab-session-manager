@@ -45,6 +45,7 @@ export interface AslabLabFormInput {
 }
 
 export interface BulkLabRow {
+  roomId?: string;
   rowId: string;
   rowNumber: number;
   decision: BulkRowDecision;

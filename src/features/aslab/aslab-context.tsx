@@ -2,6 +2,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { Platform } from 'react-native';
 
 import { useAuth } from '@/context/auth-context';
+import { useSessionContext } from '@/context/session-context';
+import { resolveActiveRoom, roomMirror } from '@/utils/attendance-location';
 import type {
   CourseDoc,
   FineDoc,
@@ -22,14 +24,13 @@ import {
   createRoomInFirestore,
   createSessionInFirestore,
   deleteCourseInFirestore,
+  generateCourseCode,
   type AslabSessionInput,
   deleteLabInFirestore,
   deleteRoomInFirestore,
   normalizeLabDoc,
   normalizeLabMemberDoc,
-  normalizeRoomDoc,
   normalizeUserDoc,
-  roomLocationFields,
   updateRoomInFirestore,
   removeLabMemberInFirestore,
   subscribeAslabCollection,
@@ -38,7 +39,6 @@ import {
   updateLabInFirestore,
   updateUserRoleInFirestore,
 } from './aslab-firestore';
-import { planLegacyRoomMigration, roomToFormInput } from './lab-place';
 import type {
   AslabLabFormInput,
   CourseFormInput,
@@ -76,15 +76,10 @@ interface AslabContextValue {
   updateLab: (labId: string, input: AslabLabFormInput) => Promise<LabDoc>;
   deleteLab: (labId: string) => Promise<void>;
   createRoom: (input: RoomFormInput) => Promise<RoomDoc>;
-  /** Mengubah ruangan sekaligus menyinkronkan lokasi presensi ke kelas-kelas di ruangan ini. */
+  /** Mengubah ruangan; kelas tidak ikut ditulis karena lokasinya dibaca dari rooms. */
   updateRoom: (roomId: string, input: RoomFormInput) => Promise<RoomDoc>;
   /** Soft delete; ditolak bila masih ada kelas aktif di ruangan ini. */
   deleteRoom: (roomId: string) => Promise<void>;
-  /**
-   * Menempatkan kelas lama (tanpa roomId) ke laboratorium: memakai laboratorium dengan
-   * nama sama bila ada, atau membuat laboratorium baru dari data lokasi kelas.
-   */
-  migrateLegacyClasses: () => Promise<{ createdRooms: number; linkedClasses: number }>;
   bulkCreateLabs: (
     courseId: string,
     inputs: Omit<AslabLabFormInput, 'courseId'>[]
@@ -104,9 +99,14 @@ const AslabContext = createContext<AslabContextValue | undefined>(undefined);
 
 export function AslabProvider({ children }: { children: React.ReactNode }) {
   const { profile } = useAuth();
+  const { rooms } = useSessionContext();
   const [courses, setCourses] = useState<CourseDoc[]>([]);
-  const [rooms, setRooms] = useState<RoomDoc[]>([]);
-  const [labs, setLabs] = useState<LabDoc[]>([]);
+  const [labRecords, setLabs] = useState<LabDoc[]>([]);
+  // Lokasi kelas selalu diambil dari rooms (single source of truth)
+  const labs = useMemo(() => labRecords.map(lab => {
+    const room = resolveActiveRoom(rooms, lab.roomId);
+    return room ? { ...lab, ...roomMirror(room) } : lab;
+  }), [labRecords, rooms]);
   const [labMembers, setLabMembers] = useState<LabMemberDoc[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [sessions, setSessions] = useState<SprintSessionDoc[]>([]);
@@ -136,28 +136,13 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
           code: typeof data.code === 'string' ? data.code : 'MK',
           name: typeof data.name === 'string' ? data.name : 'Mata Kuliah',
           totalMeetings: typeof data.totalMeetings === 'number' ? data.totalMeetings : undefined,
+          isActive: data.isActive !== false,
           attendanceConfig: parseCourseAttendanceConfig(data.attendanceConfig),
           createdAt: typeof data.createdAt === 'string' ? data.createdAt : undefined,
           updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
         }),
         (items) => {
-          setCourses(items);
-          onConnected();
-        },
-        onErr
-      )
-    );
-
-    unsubs.push(
-      subscribeAslabCollection<RoomDoc | null>(
-        ASLAB_COLLECTIONS.ROOMS,
-        normalizeRoomDoc,
-        (items) => {
-          setRooms(
-            items
-              .filter((room): room is RoomDoc => room !== null)
-              .sort((a, b) => a.name.localeCompare(b.name))
-          );
+          setCourses(items.filter(course => course.isActive !== false));
           onConnected();
         },
         onErr
@@ -177,11 +162,11 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     );
 
     unsubs.push(
-      subscribeAslabCollection<LabMemberDoc>(
+      subscribeAslabCollection<LabMemberDoc | null>(
         ASLAB_COLLECTIONS.LAB_MEMBERS,
         normalizeLabMemberDoc,
         (items) => {
-          setLabMembers(items);
+          setLabMembers(items.filter((member): member is LabMemberDoc => member !== null));
           onConnected();
         },
         onErr
@@ -202,46 +187,20 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     );
 
     unsubs.push(
-      subscribeAslabCollection<SprintSessionDoc>(
+      subscribeAslabCollection<SprintSessionDoc | null>(
         ASLAB_COLLECTIONS.SESSIONS,
-        (id, data) => ({
-          id,
-          labId: typeof data.labId === 'string' ? data.labId : '',
-          courseId: typeof data.courseId === 'string' ? data.courseId : '',
-          asprakId:
-            typeof data.asprakId === 'string'
-              ? data.asprakId
-              : typeof data.assistantId === 'string'
-              ? data.assistantId
-              : '',
-          title: typeof data.title === 'string' ? data.title : `Sesi ${id}`,
-          sessionNumber: typeof data.sessionNumber === 'number' ? data.sessionNumber : 1,
-          startAt:
-            typeof data.startAt === 'string'
-              ? data.startAt
-              : typeof data.openedAt === 'string'
-              ? data.openedAt
-              : typeof data.createdAt === 'string'
-              ? data.createdAt
-              : new Date().toISOString(),
-          endAt:
-            typeof data.endAt === 'string'
-              ? data.endAt
-              : typeof data.closedAt === 'string'
-              ? data.closedAt
-              : new Date().toISOString(),
-          status:
-            data.status === 'OPEN' || data.status === 'CLOSED' || data.status === 'SCHEDULED'
-              ? data.status
-              : 'SCHEDULED',
-          openedAt: typeof data.openedAt === 'string' ? data.openedAt : undefined,
-          closedAt: typeof data.closedAt === 'string' ? data.closedAt : undefined,
-          configSnapshot: data.configSnapshot as SprintSessionDoc['configSnapshot'],
-          scheduleId: typeof data.scheduleId === 'string' ? data.scheduleId : undefined,
-          assistantId: typeof data.assistantId === 'string' ? data.assistantId : undefined,
-        }),
+        (id, data) => {
+          if (typeof data.labId !== 'string' || typeof data.courseId !== 'string' ||
+              typeof data.roomId !== 'string' || typeof data.asprakId !== 'string' ||
+              typeof data.startAt !== 'string' || typeof data.endAt !== 'string' ||
+              typeof data.sessionNumber !== 'number' ||
+              !['SCHEDULED', 'OPEN', 'CLOSED'].includes(String(data.status))) return null;
+          return {
+            ...data, id, title: typeof data.title === 'string' ? data.title : `Sesi ${id}`,
+          } as SprintSessionDoc;
+        },
         (items) => {
-          setSessions(items);
+          setSessions(items.filter((item): item is SprintSessionDoc => item !== null));
           onConnected();
         },
         onErr
@@ -317,14 +276,27 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
   const aslabId = profile?.id ?? '';
 
   const createCourse = useCallback(async (input: CourseFormInput) => {
+    const code = (input.code?.trim() || generateCourseCode(input.name)).toUpperCase();
+    if (courses.some(course => course.code.toUpperCase() === code)) {
+      throw new Error('Kode praktikum sudah digunakan.');
+    }
     const created = await createCourseInFirestore(input);
     if (Platform.OS === 'web') {
       setCourses((prev) => [created, ...prev]);
     }
     return created;
-  }, []);
+  }, [courses]);
 
   const updateCourse = useCallback(async (courseId: string, input: CourseFormInput) => {
+    const code = input.code?.trim().toUpperCase();
+    if (code && courses.some(course => course.id !== courseId && course.code.toUpperCase() === code)) {
+      throw new Error('Kode praktikum sudah digunakan.');
+    }
+    const classIds = new Set(labs.filter(lab => lab.courseId === courseId).map(lab => lab.id));
+    if (sessions.some(session => (session.courseId === courseId || classIds.has(session.labId)) &&
+        session.sessionNumber > input.totalMeetings)) {
+      throw new Error('Jumlah pertemuan tidak boleh kurang dari nomor sesi yang sudah digunakan.');
+    }
     await updateCourseInFirestore(courseId, input);
     if (Platform.OS === 'web') {
       setCourses((prev) =>
@@ -344,7 +316,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
         )
       );
     }
-  }, []);
+  }, [courses, labs, sessions]);
 
   const deleteCourse = useCallback(async (courseId: string) => {
     await deleteCourseInFirestore(courseId);
@@ -403,37 +375,17 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
 
   // ============ LABORATORIUM (ruangan) ============
 
-  const createRoom = useCallback(async (input: RoomFormInput) => {
-    const created = await createRoomInFirestore(input);
-    if (Platform.OS === 'web') {
-      setRooms((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
-    }
-    return created;
-  }, []);
+  // Daftar rooms didengarkan oleh session-context (satu listener untuk semua role).
+  const createRoom = useCallback((input: RoomFormInput) => createRoomInFirestore(input), []);
 
   const updateRoom = useCallback(
     async (roomId: string, input: RoomFormInput) => {
       const existing = rooms.find((r) => r.id === roomId);
-      // Kelas aktif di ruangan ini ikut diperbarui lokasi presensinya
-      const linkedLabIds = labs
-        .filter((lab) => lab.roomId === roomId && lab.isActive !== false)
-        .map((lab) => lab.id);
-      const updated = await updateRoomInFirestore(
-        roomId,
-        input,
-        linkedLabIds,
-        existing?.createdAt
-      );
-      if (Platform.OS === 'web') {
-        const patch = roomLocationFields(updated);
-        setRooms((prev) => prev.map((r) => (r.id === roomId ? updated : r)));
-        setLabs((prev) =>
-          prev.map((lab) => (linkedLabIds.includes(lab.id) ? { ...lab, ...patch } : lab))
-        );
-      }
-      return updated;
+      if (!existing) throw new Error('Laboratorium tidak ditemukan.');
+      // Kelas tidak perlu ikut diubah: lokasinya dibaca dari rooms (roomMirror)
+      return updateRoomInFirestore(existing, input);
     },
-    [rooms, labs]
+    [rooms]
   );
 
   const deleteRoom = useCallback(
@@ -444,48 +396,11 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
           `Laboratorium ini masih dipakai ${usedBy.length} kelas. Pindahkan atau hapus kelas tersebut terlebih dahulu.`
         );
       }
-      await deleteRoomInFirestore(roomId);
-      if (Platform.OS === 'web') {
-        setRooms((prev) => prev.map((r) => (r.id === roomId ? { ...r, isActive: false } : r)));
-      }
+      const existing = rooms.find((r) => r.id === roomId);
+      if (existing) await deleteRoomInFirestore(existing);
     },
-    [labs]
+    [labs, rooms]
   );
-
-  const migrateLegacyClasses = useCallback(async () => {
-    const plan = planLegacyRoomMigration(labs, rooms);
-    let createdRooms = 0;
-    let linkedClasses = 0;
-
-    for (const group of plan.groups) {
-      let room = group.existingRoom;
-      if (!room) {
-        room = await createRoomInFirestore(group.input);
-        createdRooms += 1;
-      }
-      // Simpan ulang ruangan tanpa perubahan sekaligus menyalin lokasinya ke kelas-kelas lama
-      const saved = await updateRoomInFirestore(
-        room.id,
-        roomToFormInput(room),
-        group.labIds,
-        room.createdAt
-      );
-      linkedClasses += group.labIds.length;
-
-      if (Platform.OS === 'web') {
-        const patch = roomLocationFields(saved);
-        setRooms((prev) =>
-          [...prev.filter((r) => r.id !== saved.id), saved].sort((a, b) =>
-            a.name.localeCompare(b.name)
-          )
-        );
-        setLabs((prev) =>
-          prev.map((lab) => (group.labIds.includes(lab.id) ? { ...lab, ...patch } : lab))
-        );
-      }
-    }
-    return { createdRooms, linkedClasses };
-  }, [labs, rooms]);
 
   const bulkCreateLabs = useCallback(
     async (courseId: string, inputs: Omit<AslabLabFormInput, 'courseId'>[]) => {
@@ -599,7 +514,6 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       createRoom,
       updateRoom,
       deleteRoom,
-      migrateLegacyClasses,
       bulkCreateLabs,
       assignMember,
       bulkAssignMembers,
@@ -614,7 +528,6 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       createRoom,
       updateRoom,
       deleteRoom,
-      migrateLegacyClasses,
       labs,
       labMembers,
       users,

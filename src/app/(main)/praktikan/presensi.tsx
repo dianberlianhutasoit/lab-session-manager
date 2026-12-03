@@ -154,15 +154,20 @@ export default function ScanPresensiScreen() {
   }, [session, practitioner, attendance]);
 
   // Validasi Lokasi Lab & Radius
-  const lab = useMemo(() => findLabForRoom(labs, schedule?.room), [labs, schedule?.room]);
+  const sessionLabId = session?.labId;
+  const lab = useMemo(() => sessionLabId
+    ? labs.find(item => item.id === sessionLabId)
+    : findLabForRoom(labs, schedule?.room), [labs, schedule?.room, sessionLabId]);
+  const pinned = session?.snapshot;
   const labConfig = useMemo(() => getLabLocationForRoom(schedule?.room), [schedule?.room]);
 
   const targetCoords = useMemo(() => {
+    if (pinned) return { latitude: pinned.latitude, longitude: pinned.longitude };
     if (lab) return { latitude: lab.latitude, longitude: lab.longitude };
     return { latitude: labConfig.latitude, longitude: labConfig.longitude };
-  }, [lab, labConfig]);
+  }, [lab, labConfig, pinned]);
 
-  const maxRadius = lab?.radius || labConfig.radiusMeters || 30;
+  const maxRadius = pinned?.radiusMeters ?? (lab?.radius || labConfig.radiusMeters || 30);
 
   // Inisialisasi pengambilan lokasi real dari GPS
   useEffect(() => {
@@ -244,11 +249,13 @@ export default function ScanPresensiScreen() {
       currentCoords.latitude,
       currentCoords.longitude,
       targetCoords.latitude,
-      targetCoords.longitude
+      targetCoords.longitude,
+      false
     );
   }, [currentCoords, targetCoords]);
 
-  const isWithinRadius = distance !== null && distance <= maxRadius;
+  const isWithinRadius = (!session?.labId || Boolean(pinned || (lab && !lab.roomId))) &&
+    distance !== null && distance <= maxRadius;
   const isOpen = session?.status === "OPEN";
   const hasAttended = attendanceRecord !== undefined;
 
@@ -267,7 +274,7 @@ export default function ScanPresensiScreen() {
       return;
     }
 
-    if (!isGpsActive) {
+    if (!isGpsActive || !currentCoords) {
       Alert.alert(
         "GPS Belum Aktif",
         "Aktifkan GPS dan izinkan akses lokasi perangkat untuk memvalidasi presensi.",
@@ -306,8 +313,7 @@ export default function ScanPresensiScreen() {
                   practitioner.id,
                   new Date().toISOString(),
                   {
-                    latitude: currentCoords?.latitude || targetCoords.latitude,
-                    longitude: currentCoords?.longitude || targetCoords.longitude,
+                    ...currentCoords,
                     distanceMeters: distance || 0,
                     method: "QR",
                     qrCodeToken: `QR-${session.id}`,
@@ -373,14 +379,14 @@ export default function ScanPresensiScreen() {
 
     try {
       if (!session || !practitioner) return;
+      if (!isGpsActive || !currentCoords) throw new Error("Aktifkan GPS dan ambil lokasi perangkat.");
 
       const success = await recordAttendance(
         session.id,
         practitioner.id,
         new Date().toISOString(),
         {
-          latitude: currentCoords?.latitude || targetCoords.latitude,
-          longitude: currentCoords?.longitude || targetCoords.longitude,
+          ...currentCoords,
           distanceMeters: distance || 0,
           method: "QR",
           qrCodeToken: data || `QR-${session.id}`,
@@ -425,13 +431,13 @@ export default function ScanPresensiScreen() {
 
     setSubmittingManual(true);
     try {
+      if (!isGpsActive || !currentCoords) throw new Error("Aktifkan GPS dan ambil lokasi perangkat.");
       const success = await recordAttendance(
         session.id,
         practitioner.id,
         new Date().toISOString(),
         {
-          latitude: currentCoords?.latitude || targetCoords.latitude,
-          longitude: currentCoords?.longitude || targetCoords.longitude,
+          ...currentCoords,
           distanceMeters: distance || 0,
           method: "MANUAL",
           qrCodeToken: trimmed,

@@ -85,38 +85,125 @@ async function post(path, data, actor) {
   });
 }
 
+const fsRoot = 'projects/demo-labora/databases/(default)/documents';
+const fsUrl = 'http://127.0.0.1:8080/v1/' + fsRoot;
+function field(value) {
+  if (typeof value === 'string') return { stringValue: value };
+  if (typeof value === 'boolean') return { booleanValue: value };
+  if (Number.isInteger(value)) return { integerValue: String(value) };
+  if (typeof value === 'number') return { doubleValue: value };
+  return { mapValue: { fields: Object.fromEntries(Object.entries(value).map(([k, v]) => [k, field(v)])) } };
+}
+function write(collection, id, data, edit = false) {
+  const ref = db.collection(collection).doc(id);
+  refs.push(ref);
+  return { update: { name: fsRoot + '/' + ref.path, fields: field(data).mapValue.fields },
+    ...(edit ? { updateMask: { fieldPaths: Object.keys(data) } } : { currentDocument: { exists: false } }) };
+}
+async function asClient(actor, endpoint, body) {
+  return realFetch(fsUrl + endpoint, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: `Bearer ${actor.idToken}`, 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body),
+  });
+}
+async function commit(actor, ...writes) {
+  const response = await asClient(actor, ':commit', { writes });
+  assert.equal(response.status, 200, await response.text());
+}
+async function querySessions(actor, key, value) {
+  const response = await asClient(actor, ':runQuery', { structuredQuery: {
+    from: [{ collectionId: 'sessions' }],
+    ...(key ? { where: { fieldFilter: { field: { fieldPath: key }, op: 'EQUAL', value: field(value) } } } : {}),
+  } });
+  assert.equal(response.status, 200, await response.clone().text());
+  return (await response.json()).filter(row => row.document).length;
+}
+
 try {
-  const [asprak, student, outsider, aslabCreator, aslabOperator] = await Promise.all([
-    user('asprak'), user('praktikan'), user('praktikan'), user('aslab'), user('aslab'),
+  const [asprak, student, outsider, aslabCreator, aslabOperator, substitute, absentStudent] = await Promise.all([
+    user('asprak'), user('praktikan'), user('praktikan'), user('aslab'), user('aslab'), user('asprak'), user('praktikan'),
   ]);
+  assert.deepEqual((await db.listCollections()).map(col => col.id), ['users']);
+  assert.equal(await querySessions(aslabCreator), 0);
+  assert.equal(await querySessions(asprak, 'asprakId', asprak.uid), 0);
   const labId = `lab-${suffix}`;
-  const sessionId = `session-${suffix}`;
+  const roomId = `room-${suffix}`;
+  const courseId = `course-${suffix}`;
+  const sessionId = `${labId}_p1`;
   const fineId = `${sessionId}_${student.uid}`;
   const changedAt = new Date().toISOString();
+  const geo = { latitude: -7, longitude: 110, radiusMeters: 50 };
+  const attendanceConfig = { gracePeriodMinutes: 5, lateFineAmount: 10000 };
+  await commit(aslabCreator,
+    write('courses', courseId, { code: 'E2E', name: 'Praktikum Uji', totalMeetings: 3, isActive: true, createdAt: changedAt }),
+    write('rooms', roomId, { name: 'Master Ruangan', building: 'Gedung Uji', ...geo, isActive: true, createdAt: changedAt }));
+  await commit(aslabCreator, write('labs', labId, {
+    aslabId: aslabCreator.uid, name: 'A1', courseId, roomId, attendanceConfig, isActive: true, createdAt: changedAt,
+  }));
+  await commit(aslabCreator,
+    write('labMembers', `${labId}_${asprak.uid}`, { labId, userId: asprak.uid, role: 'asprak', isActive: true, assignedAt: changedAt }),
+    write('labMembers', `${labId}_${student.uid}`, { labId, userId: student.uid, role: 'praktikan', isActive: true, assignedAt: changedAt }));
+  const membership = (actor, role) => ({ labId, userId: actor.uid, role, isActive: true, assignedAt: changedAt });
+  await commit(aslabCreator,
+    write('labMembers', `${labId}_${substitute.uid}`, membership(substitute, 'asprak')),
+    write('labMembers', `${labId}_${absentStudent.uid}`, membership(absentStudent, 'praktikan')));
+  const schedule = {
+    labId, roomId, courseId, sessionNumber: 1, asprakId: asprak.uid, substituteAsprakId: substitute.uid,
+    startAt: new Date(Date.now() - 20 * 60_000).toISOString(),
+    endAt: new Date(Date.now() + 20 * 60_000).toISOString(), edit: false,
+  };
+  const save = (input, actor = aslabCreator) => post('/api/sessions/schedule', input, actor);
+  const change = (status, actor) => post('/api/sessions/transition', { sessionId, status }, actor);
+  const duplicate = await Promise.all([save(schedule), save(schedule)]);
+  assert.deepEqual(duplicate.map(response => response.status).sort(), [200, 409]);
+  assert.equal(await querySessions(asprak, 'asprakId', asprak.uid), 1);
+  assert.equal(await querySessions(substitute, 'substituteAsprakId', substitute.uid), 1);
+  assert.equal(await querySessions(student, 'labId', labId), 1);
+  assert.equal((await asClient(outsider, '/sessions/' + sessionId)).status, 403);
+  assert.equal((await save({ ...schedule, edit: true }, aslabOperator)).status, 200);
+  assert.equal((await save({ ...schedule, substituteAsprakId: outsider.uid, edit: true })).status, 403);
+  assert.equal((await save({ ...schedule, sessionNumber: 2 })).status, 409);
+  const next = { ...schedule, sessionNumber: 2, startAt: schedule.endAt,
+    endAt: new Date(Date.parse(schedule.endAt) + 60_000).toISOString() };
+  const competing = await Promise.all([save(next), save({ ...next, sessionNumber: 3 })]);
+  assert.deepEqual(competing.map(response => response.status).sort(), [200, 409]);
+  const secondId = (await competing.find(response => response.ok).json()).id;
+  const destination = `${roomId}-two`;
+  await commit(aslabCreator, write('rooms', destination, {
+    name: 'Ruangan Pindah', building: 'Gedung Uji', ...geo, isActive: true, createdAt: changedAt,
+  }));
+  const move = () => post('/api/sessions/move-lab', { labId, roomId: destination }, aslabOperator);
+  const reservedId = `reserved-${suffix}`;
+  const reserved = await put('sessions', reservedId, {
+    roomId: destination, startAt: schedule.startAt, endAt: schedule.endAt, status: 'CLOSED',
+  });
+  assert.equal((await move()).status, 409);
+  assert.equal((await db.collection('sessions').doc(sessionId).get()).data().roomId, roomId);
+  await reserved.delete();
+  assert.equal((await move()).status, 200);
+  assert.equal((await db.collection('sessions').doc(secondId).get()).data().roomId, destination);
+  assert.equal((await change('OPEN', outsider)).status, 403);
+  const opening = await change('OPEN', substitute);
+  assert.equal(opening.status, 200, await opening.clone().text());
+  const opened = await opening.json();
+  assert.equal(opened.session.asprakId, asprak.uid);
+  assert.equal(opened.session.openedBy, substitute.uid);
+  assert.equal(opened.log.isSubstitute, true);
+  assert.deepEqual(opened.session.rosterSnapshot, [student.uid, absentStudent.uid].sort());
+  assert.equal((await save({ ...schedule, roomId: destination, edit: true })).status, 409);
+  assert.equal((await asClient(substitute, '/sessions/' + sessionId)).status, 200);
+  const openingLog = sessionId + '_open';
   await Promise.all([
-    put('labs', labId, {
-      aslabId: aslabCreator.uid,
-      location: { latitude: -7, longitude: 110 },
-      radiusMeters: 50,
-    }),
-    put('sessions', sessionId, {
-      labId, asprakId: asprak.uid, status: 'OPEN', openedAt: changedAt,
-      startAt: new Date(Date.now() - 20 * 60_000).toISOString(),
-      configSnapshot: { gracePeriodMinutes: 5, lateFineAmount: 10000 },
-      lastUpdatedBy: aslabOperator.uid, updatedAt: changedAt,
-    }),
-    put('session_status_logs', sessionId, { sessionId, changedBy: asprak.uid, previousStatus: 'SCHEDULED', newStatus: 'OPEN', changedAt }),
-    put('labMembers', `${labId}_${student.uid}`, { labId, role: 'praktikan', userId: student.uid, isActive: true }),
-    put('labMembers', `${labId}_${outsider.uid}`, { labId, role: 'praktikan', userId: outsider.uid, isActive: false }),
     put('push_devices', student.uid, { token: activeToken }),
     put('push_devices', outsider.uid, { token: `ExpoPushToken[other-${suffix}]` }),
   ]);
 
-  const pushEvent = { type: 'session_opened', sourceId: sessionId };
+  const pushEvent = { type: 'session_opened', sourceId: openingLog };
   assert.equal((await post('/api/push/event', pushEvent)).status, 401);
   assert.equal((await post('/api/push/event', pushEvent, outsider)).status, 403);
   for (let i = 0; i < 2; i += 1) {
-    assert.equal((await post('/api/push/event', pushEvent, asprak)).status, 204);
+    assert.equal((await post('/api/push/event', pushEvent, substitute)).status, 204);
   }
   const jobs = db.collection('push_jobs');
   const listJobs = async (uid) => (await jobs.where('userId', '==', uid).get()).docs;
@@ -132,13 +219,64 @@ try {
 
   const coords = { sessionId, latitude: -7, longitude: 110 };
   assert.equal((await post('/api/attendance/check-in', coords, outsider)).status, 403);
-  assert.equal((await post('/api/attendance/check-in', { ...coords, longitude: 111 }, student)).status, 403);
+  await commit(aslabCreator, write('rooms', destination, { latitude: -8, longitude: 111, radiusMeters: 10 }, true));
+  assert.equal((await post('/api/attendance/check-in', { ...coords, latitude: -8, longitude: 111 }, student)).status, 403);
+  const onTimeSession = `session-on-time-${suffix}`;
+  const onTimeId = `${onTimeSession}_${student.uid}`;
+  await put('sessions', onTimeSession, {
+    labId, roomId, asprakId: asprak.uid, status: 'OPEN',
+    startAt: new Date(Date.now() - 60_000).toISOString(),
+    rosterSnapshot: [student.uid],
+    snapshot: { latitude: -7, longitude: 110, radiusMeters: 50, gracePeriodMinutes: 5, lateFineAmount: 10000 },
+  });
+  const onTime = await post('/api/attendance/check-in', { ...coords, sessionId: onTimeSession }, student);
+  assert.equal(onTime.status, 201);
+  const onTimeResult = await onTime.json();
+  refs.push(db.collection('attendances').doc(onTimeId));
+  assert.equal(onTimeResult.attendanceDoc.isLate, false);
+  assert.equal(onTimeResult.attendanceDoc.lateMinutes, 0);
+  assert.equal(onTimeResult.fineDoc, null);
+  assert.equal((await db.collection('fines').doc(onTimeId).get()).exists, false);
+  const leaveId = `leave-${suffix}`;
+  await put('leave_requests', leaveId, {
+    sessionId: onTimeSession, labId, userId: student.uid, status: 'REJECTED',
+    reviewedBy: asprak.uid, reviewedAt: new Date().toISOString(), reviewNote: 'Fixture emulator',
+  });
+  const leaveEvent = { type: 'leave_decision', sourceId: leaveId };
+  assert.equal((await post('/api/push/event', leaveEvent, outsider)).status, 403);
+  assert.equal((await post('/api/push/event', leaveEvent, asprak)).status, 204);
+  assert.equal((await post('/api/push/event', leaveEvent, asprak)).status, 204);
+  assert.equal((await listJobs(student.uid)).length, 3);
   assert.equal((await post('/api/attendance/check-in', coords, student)).status, 201);
+  assert.equal((await db.collection('attendance').doc(`attendance-${sessionId}-${student.uid}`).get()).exists, false);
   for (const [collection, id] of [
-    ['attendances', fineId], ['attendance', `attendance-${sessionId}-${student.uid}`],
+    ['attendances', fineId],
     ['fines', fineId], ['notifications', `fine_${fineId}`],
   ]) refs.push(db.collection(collection).doc(id));
   assert.equal((await post('/api/attendance/check-in', coords, student)).status, 409);
+
+  await commit(aslabCreator,
+    write('labMembers', `${labId}_${outsider.uid}`, membership(outsider, 'praktikan')),
+    write('labMembers', `${labId}_${absentStudent.uid}`, { isActive: false, removedAt: changedAt }, true));
+  assert.equal((await post('/api/attendance/check-in', coords, outsider)).status, 403);
+  assert.equal((await post('/api/attendance/check-in', coords, absentStudent)).status, 403);
+  assert.equal((await change('CLOSED', asprak)).status, 200);
+  assert.equal((await change('CLOSED', asprak)).status, 200);
+  const absentId = `${sessionId}_${absentStudent.uid}`;
+  const absentRef = db.collection('attendances').doc(absentId);
+  refs.push(absentRef);
+  assert.equal((await absentRef.get()).data().status, 'ABSENT');
+  assert.equal((await db.collection('attendances').doc(fineId).get()).data().status, 'PRESENT');
+  const absentLeaveId = `absent-leave-${suffix}`;
+  await put('leave_requests', absentLeaveId, {
+    sessionId, labId, userId: absentStudent.uid, status: 'PENDING',
+    reason: 'Sakit', category: 'SAKIT', submittedAt: changedAt,
+  });
+  await commit(asprak,
+    write('leave_requests', absentLeaveId, { status: 'APPROVED', reviewedBy: asprak.uid,
+      reviewedAt: new Date().toISOString(), reviewNote: 'Uji izin ABSENT' }, true),
+    write('attendances', absentId, { status: 'EXCUSED', leaveRequestId: absentLeaveId }, true));
+  assert.equal((await absentRef.get()).data().status, 'EXCUSED');
 
   assert.equal((await post('/api/payment/charge', { fineId }, outsider)).status, 403);
   const charge = async () => {
@@ -173,12 +311,14 @@ try {
   assert.equal(await notification(second.orderId, '200', 'settlement'), 'success');
   refs.push(db.collection('notifications').doc(`payment-${second.orderId}-success`));
   assert.equal((await db.collection('fines').doc(fineId).get()).data().status, 'paid');
-  assert.equal((await listJobs(student.uid)).length, 5);
+  assert.equal((await db.collection('payments').doc(second.orderId).get()).data().provider, 'midtrans');
+  assert.equal((await post('/api/payment/charge', { fineId }, student)).status, 409);
+  assert.equal((await listJobs(student.uid)).length, 6);
   // Process only this fixture's jobs, so other emulator work is unaffected.
   const scopedDb = Object.create(db);
   scopedDb.collection = (name) => name === 'push_jobs' ? jobs.where('userId', '==', student.uid) : db.collection(name);
   await drainPushQueue(scopedDb, Date.now() + 1000);
-  assert.equal(pushMessages.length, 5);
+  assert.equal(pushMessages.length, 6);
   assert.ok(pushMessages.every(({ to }) => to === activeToken));
   await drainPushQueue(scopedDb, Date.now() + 16 * 60_000);
   const deliveredJobs = await listJobs(student.uid);

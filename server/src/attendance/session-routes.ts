@@ -1,0 +1,194 @@
+import { Router } from 'express';
+import { FieldValue, getFirestore, type DocumentData, type Transaction } from 'firebase-admin/firestore';
+import { requireFirebaseUser } from '../payments/firebase-auth-middleware.js';
+import { validateCoordinates } from './attendance-helpers.js';
+
+export const sessionRouter = Router();
+const validId = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= 128 && !value.includes('/');
+const nonnegativeInt = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const canonicalTime = (value: unknown): value is string =>
+  typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+const validDate = (value: unknown): value is string =>
+  typeof value === 'string' && Number.isFinite(Date.parse(value));
+
+class SessionError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
+const overlap = (first: DocumentData, second: DocumentData) =>
+  first.startAt < second.endAt && first.endAt > second.startAt;
+
+async function requireFreeRoom(tx: Transaction, roomId: string, candidates: { id: string; data: DocumentData }[]) {
+  const db = getFirestore();
+  const room = await tx.get(db.collection('rooms').doc(roomId));
+  if (!room.exists || room.data()?.isActive !== true || !validDate(room.data()?.createdAt)) {
+    throw new SessionError('Ruangan tidak aktif atau belum memenuhi skema V2.', 409);
+  }
+  const reserved = await tx.get(db.collection('sessions').where('roomId', '==', roomId));
+  const moving = new Set(candidates.map(item => item.id));
+  for (const [index, candidate] of candidates.entries()) {
+    if (reserved.docs.some(doc => !moving.has(doc.id) && overlap(doc.data(), candidate.data)) ||
+        candidates.slice(0, index).some(item => overlap(item.data, candidate.data))) {
+      throw new SessionError('Jadwal bertabrakan dengan sesi lain di ruangan ini.', 409);
+    }
+  }
+  return room;
+}
+
+async function requireAsprakMember(tx: Transaction, labId: string, uid: string) {
+  const db = getFirestore();
+  const [profile, member] = await tx.getAll(db.collection('users').doc(uid),
+    db.collection('labMembers').doc(`${labId}_${uid}`));
+  const data = member.data();
+  if (profile.data()?.role !== 'asprak' || data?.role !== 'asprak' ||
+      data.userId !== uid || data.labId !== labId || data.isActive !== true || !validDate(data.assignedAt)) {
+    throw new SessionError('Asprak harus menjadi anggota aktif kelas.', 403);
+  }
+}
+
+async function changeSchedule(actor: string, input: DocumentData) {
+  const { labId, courseId, roomId, asprakId, substituteAsprakId, sessionNumber, startAt, endAt, title, edit } = input;
+  if (![labId, courseId, roomId, asprakId].every(validId) || !nonnegativeInt(sessionNumber) ||
+      sessionNumber < 1 || sessionNumber > 50 || !canonicalTime(startAt) || !canonicalTime(endAt) ||
+      startAt >= endAt || (title !== undefined && (typeof title !== 'string' || !title.trim() || title.length > 200)) ||
+      (substituteAsprakId != null && (!validId(substituteAsprakId) || substituteAsprakId === asprakId)) ||
+      typeof edit !== 'boolean') throw new SessionError('Jadwal sesi tidak valid.', 400);
+  const db = getFirestore();
+  const id = `${labId}_p${sessionNumber}`;
+  const ref = db.collection('sessions').doc(id);
+  await db.runTransaction(async tx => {
+    const [user, lab, course, previous] = await tx.getAll(db.collection('users').doc(actor),
+      db.collection('labs').doc(labId), db.collection('courses').doc(courseId), ref);
+    if (user.data()?.role !== 'aslab') throw new SessionError('Hanya Aslab yang dapat mengatur jadwal.', 403);
+    if (lab.data()?.isActive !== true || lab.data()?.courseId !== courseId || lab.data()?.roomId !== roomId ||
+        course.data()?.isActive !== true || !nonnegativeInt(course.data()?.totalMeetings) ||
+        sessionNumber > course.data()!.totalMeetings) throw new SessionError('Relasi kelas, ruangan, atau praktikum tidak valid.', 409);
+    if (edit ? previous.data()?.status !== 'SCHEDULED' : previous.exists) {
+      throw new SessionError('Jadwal sudah ada atau sudah berjalan.', 409);
+    }
+    await requireAsprakMember(tx, labId, asprakId);
+    if (substituteAsprakId) await requireAsprakMember(tx, labId, substituteAsprakId);
+    const room = await requireFreeRoom(tx, roomId, [{ id, data: { startAt, endAt } }]);
+    const now = new Date().toISOString();
+    const schedule = { labId, courseId, roomId, asprakId, substituteAsprakId: substituteAsprakId ?? null,
+      sessionNumber, startAt, endAt, ...(title === undefined ? {} : { title }), status: 'SCHEDULED',
+      updatedAt: now, lastUpdatedBy: actor };
+    if (edit) tx.update(ref, schedule);
+    else tx.create(ref, { ...schedule, createdAt: now });
+    // All writers for this room update the same document, serializing competing reservations.
+    tx.update(room.ref, { scheduleRevision: FieldValue.increment(1) });
+  });
+  return { id };
+}
+
+async function moveLab(actor: string, input: DocumentData) {
+  const { labId, roomId, courseId } = input;
+  if (!validId(labId) || !validId(roomId) || (courseId !== undefined && !validId(courseId))) {
+    throw new SessionError('Kelas, ruangan, atau praktikum tidak valid.', 400);
+  }
+  const db = getFirestore();
+  return db.runTransaction(async tx => {
+    const [user, lab] = await tx.getAll(db.collection('users').doc(actor), db.collection('labs').doc(labId));
+    if (user.data()?.role !== 'aslab') throw new SessionError('Hanya Aslab yang dapat memindahkan kelas.', 403);
+    if (!lab.exists) throw new SessionError('Kelas tidak ditemukan.', 404);
+    const courseChanged = courseId !== undefined && courseId !== lab.data()?.courseId;
+    if (lab.data()?.roomId === roomId && !courseChanged) return { roomId };
+    const sessions = await tx.get(db.collection('sessions').where('labId', '==', labId));
+    if (courseChanged && (!sessions.empty ||
+        (await tx.get(db.collection('courses').doc(courseId))).data()?.isActive !== true)) {
+      throw new SessionError('Praktikum hanya dapat diganti untuk kelas tanpa sesi dan dengan praktikum aktif.', 409);
+    }
+    const scheduled = sessions.docs.filter(doc => doc.data().status === 'SCHEDULED');
+    const room = await requireFreeRoom(tx, roomId, scheduled.map(doc => ({ id: doc.id, data: doc.data() })));
+    const now = new Date().toISOString();
+    tx.update(lab.ref, { roomId, ...(courseChanged ? { courseId } : {}), updatedAt: now });
+    for (const doc of scheduled) tx.update(doc.ref, { roomId, updatedAt: now, lastUpdatedBy: actor });
+    tx.update(room.ref, { scheduleRevision: FieldValue.increment(1) });
+    return { roomId };
+  });
+}
+
+async function transition(actor: string, input: DocumentData) {
+  const { sessionId, status } = input;
+  if (!validId(sessionId) || !['OPEN', 'CLOSED'].includes(status)) throw new SessionError('Transisi sesi tidak valid.', 400);
+  const db = getFirestore();
+  const sessionRef = db.collection('sessions').doc(sessionId);
+  return db.runTransaction(async tx => {
+    const [session, user] = await tx.getAll(sessionRef, db.collection('users').doc(actor));
+    const data = session.data();
+    if (!data) throw new SessionError('Sesi tidak ditemukan.', 404);
+    const isSubstitute = actor !== data.asprakId;
+    if (user.data()?.role !== 'asprak' || (isSubstitute && actor !== data.substituteAsprakId)) {
+      throw new SessionError('Asprak tidak ditugaskan untuk sesi ini.', 403);
+    }
+    await requireAsprakMember(tx, data.labId, actor);
+    const previousStatus = status === 'OPEN' ? 'SCHEDULED' : 'OPEN';
+    const logRef = db.collection('session_status_logs').doc(`${sessionId}_${status === 'OPEN' ? 'open' : 'close'}`);
+    if (data.status !== previousStatus) {
+      const previousLog = (await tx.get(logRef)).data();
+      if (data.status === status && previousLog?.changedBy === actor) return { session: data, log: previousLog };
+      throw new SessionError('Status sesi tidak dapat diubah.', 409);
+    }
+    const now = new Date().toISOString();
+    let patch: DocumentData;
+    if (status === 'OPEN') {
+      const [lab, room, course] = await tx.getAll(db.collection('labs').doc(data.labId),
+        db.collection('rooms').doc(data.roomId), db.collection('courses').doc(data.courseId));
+      const location = room.data();
+      const cfg = lab.data()?.attendanceConfig;
+      const radiusMeters = location?.radiusMeters;
+      if (lab.data()?.isActive !== true || lab.data()?.roomId !== data.roomId || location?.isActive !== true ||
+          lab.data()?.courseId !== data.courseId || course.data()?.isActive !== true || !validDate(location.createdAt) ||
+          !validateCoordinates(location) || typeof radiusMeters !== 'number' ||
+          !Number.isFinite(radiusMeters) || radiusMeters <= 0 || radiusMeters > 100000 ||
+          !nonnegativeInt(cfg?.gracePeriodMinutes) || !nonnegativeInt(cfg?.lateFineAmount)) {
+        throw new SessionError('Konfigurasi presensi kelas belum valid.', 409);
+      }
+      const memberships = await tx.get(db.collection('labMembers').where('labId', '==', data.labId));
+      const candidates = memberships.docs.flatMap(doc => {
+        const member = doc.data();
+        return member.role === 'praktikan' && member.isActive === true && validId(member.userId) && validDate(member.assignedAt) &&
+          doc.id === `${data.labId}_${member.userId}` ? [member.userId] : [];
+      });
+      const profiles = candidates.length ? await tx.getAll(...candidates.map(uid => db.collection('users').doc(uid))) : [];
+      const rosterSnapshot = profiles.filter(profile => profile.data()?.role === 'praktikan').map(profile => profile.id).sort();
+      if (rosterSnapshot.length > 450) throw new SessionError('Roster melebihi batas finalisasi presensi atomik (450).', 409);
+      patch = { status, openedAt: now, openedBy: actor, rosterSnapshot,
+        snapshot: { latitude: location.latitude, longitude: location.longitude, radiusMeters,
+          gracePeriodMinutes: cfg.gracePeriodMinutes, lateFineAmount: cfg.lateFineAmount } };
+    } else {
+      if (!Array.isArray(data.rosterSnapshot) || !data.rosterSnapshot.every(validId)) {
+        throw new SessionError('Sesi OPEN lama tidak memiliki roster historis yang dapat diverifikasi.', 409);
+      }
+      const roster = [...new Set<string>(data.rosterSnapshot)];
+      const records = roster.length ? await tx.getAll(...roster.map(uid =>
+        db.collection('attendances').doc(`${sessionId}_${uid}`))) : [];
+      for (const [index, record] of records.entries()) {
+        if (!record.exists) tx.create(record.ref, { id: record.id, sessionId, labId: data.labId,
+          studentId: roster[index], status: 'ABSENT', isLate: false, lateMinutes: 0 });
+      }
+      patch = { status, closedAt: now, closedBy: actor };
+    }
+    const log = { id: logRef.id, sessionId, previousStatus, newStatus: status, changedAt: now, changedBy: actor,
+      changedByName: typeof user.data()?.name === 'string' ? user.data()!.name : actor, isSubstitute };
+    patch.updatedAt = now;
+    tx.update(sessionRef, patch);
+    tx.create(logRef, log);
+    return { session: { ...data, ...patch }, log };
+  });
+}
+
+for (const [path, handler] of [['/schedule', changeSchedule], ['/move-lab', moveLab], ['/transition', transition]] as const) {
+  sessionRouter.post(path, requireFirebaseUser, async (req, res) => {
+    try {
+      res.json(await handler(res.locals.authenticatedUserId as string, req.body ?? {}));
+    } catch (error) {
+      if (!(error instanceof SessionError)) console.error('[Session]', error);
+      res.status(error instanceof SessionError ? error.status : 500).json({
+        error: error instanceof SessionError ? error.message : 'Sesi tidak dapat disimpan. Coba kembali.',
+      });
+    }
+  });
+}

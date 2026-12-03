@@ -3,11 +3,8 @@ import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
   Dimensions,
   FlatList,
-  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -19,7 +16,6 @@ import { AslabHeader } from '@/components/aslab/aslab-header';
 import { useAslab } from '@/features/aslab/aslab-context';
 import { AslabLabSchedule } from '@/features/aslab/components/AslabLabSchedule';
 import { AslabRoomFormModal } from '@/features/aslab/components/AslabRoomFormModal';
-import { planLegacyRoomMigration } from '@/features/aslab/lab-place';
 import type { RoomFormInput } from '@/features/aslab/types';
 import type { RoomDoc } from '@/types';
 
@@ -50,25 +46,9 @@ interface RoomRow {
   classCount: number;
 }
 
-function notify(title: string, message: string) {
-  if (Platform.OS === 'web') window.alert(`${title}\n\n${message}`);
-  else Alert.alert(title, message);
-}
-
-function confirmAction(title: string, message: string, confirmLabel: string, onConfirm: () => void) {
-  if (Platform.OS === 'web') {
-    if (window.confirm(`${title}\n\n${message}`)) onConfirm();
-    return;
-  }
-  Alert.alert(title, message, [
-    { text: 'Batal', style: 'cancel' },
-    { text: confirmLabel, onPress: onConfirm },
-  ]);
-}
-
 export default function AslabLaboratoriumScreen() {
   const { tab } = useLocalSearchParams<{ tab?: string }>();
-  const { rooms, labs, loading, createRoom, migrateLegacyClasses } = useAslab();
+  const { rooms, labs, createRoom } = useAslab();
 
   // Tab aktif disimpan di parameter URL (?tab=jadwal) agar bisa dibuka langsung dari halaman lain
   const activeTab: TabKey = tab === 'jadwal' ? 'jadwal' : 'daftar';
@@ -102,49 +82,6 @@ export default function AslabLaboratoriumScreen() {
     await createRoom(input);
   };
 
-  // Kelas lama (dibuat sebelum ada halaman Laboratorium) yang belum ditempatkan di lab
-  const migration = useMemo(() => planLegacyRoomMigration(labs, rooms), [labs, rooms]);
-  const [migrating, setMigrating] = useState(false);
-  const migratableCount = migration.groups.reduce((sum, g) => sum + g.labIds.length, 0);
-  const newRoomCount = migration.groups.filter((g) => !g.existingRoom).length;
-
-  const runMigration = () => {
-    const parts = [
-      newRoomCount > 0 ? `membuat ${newRoomCount} laboratorium baru dari data kelas` : null,
-      `menempatkan ${migratableCount} kelas ke laboratoriumnya`,
-    ].filter(Boolean);
-    const skippedNote =
-      migration.skippedLabIds.length > 0
-        ? `\n\n${migration.skippedLabIds.length} kelas tidak memiliki nama lab atau titik lokasi yang valid; tempatkan lewat Edit Kelas.`
-        : '';
-    confirmAction(
-      'Buat Lab dari Data Kelas',
-      `Proses ini akan ${parts.join(' dan ')}.${skippedNote}`,
-      'Lanjutkan',
-      () => {
-        setMigrating(true);
-        migrateLegacyClasses()
-          .then(({ createdRooms, linkedClasses }) =>
-            notify(
-              'Berhasil',
-              `${linkedClasses} kelas sudah ditempatkan di laboratorium${
-                createdRooms > 0 ? ` (${createdRooms} laboratorium baru dibuat)` : ''
-              }.`
-            )
-          )
-          .catch((err) =>
-            notify(
-              'Gagal memindahkan data',
-              err instanceof Error ? err.message : 'Coba lagi beberapa saat.'
-            )
-          )
-          .finally(() => setMigrating(false));
-      }
-    );
-  };
-
-  const showMigrationBanner = !loading && migration.legacyCount > 0;
-
   const listHeader = (
     <View style={styles.listHeader}>
       <View style={styles.searchBox}>
@@ -168,35 +105,6 @@ export default function AslabLaboratoriumScreen() {
         <Ionicons name="add-circle-outline" size={20} color="#FFFFFF" />
         <Text style={styles.addBtnText}>Tambah Laboratorium</Text>
       </TouchableOpacity>
-
-      {showMigrationBanner ? (
-        <View style={styles.banner}>
-          <View style={styles.bannerTextWrap}>
-            <Text style={styles.bannerTitle}>
-              {migration.legacyCount} kelas belum ditempatkan di laboratorium
-            </Text>
-            <Text style={styles.bannerSub}>
-              {migratableCount > 0
-                ? 'Kelas lama masih menyimpan lab sebagai teks. Buat laboratorium dari data tersebut agar muncul di daftar dan jadwal.'
-                : 'Data lab kelas tidak lengkap. Tempatkan kelas lewat Edit Kelas di halaman Detail Kelas.'}
-            </Text>
-          </View>
-          {migratableCount > 0 ? (
-            <TouchableOpacity
-              style={[styles.bannerBtn, migrating && { opacity: 0.7 }]}
-              onPress={runMigration}
-              disabled={migrating}
-              activeOpacity={0.85}
-            >
-              {migrating ? (
-                <ActivityIndicator size="small" color={COLOR_MAROON} />
-              ) : (
-                <Text style={styles.bannerBtnText}>Buat lab dari data kelas</Text>
-              )}
-            </TouchableOpacity>
-          ) : null}
-        </View>
-      ) : null}
 
       <View style={styles.sectionTitleRow}>
         <Ionicons name="business-outline" size={18} color={COLOR_MAROON} />
@@ -399,43 +307,6 @@ const styles = StyleSheet.create({
     fontSize: s(14),
     fontWeight: '700',
     color: '#FFFFFF',
-  },
-  banner: {
-    backgroundColor: COLOR_MAROON_SOFT,
-    borderRadius: s(14),
-    borderWidth: 1,
-    borderColor: '#F5D9DF',
-    padding: s(12),
-    gap: s(10),
-  },
-  bannerTextWrap: {
-    gap: s(3),
-  },
-  bannerTitle: {
-    fontSize: s(13.5),
-    fontWeight: '700',
-    color: COLOR_MAROON,
-  },
-  bannerSub: {
-    fontSize: s(12),
-    lineHeight: s(17),
-    color: COLOR_TEXT_MUTED,
-  },
-  bannerBtn: {
-    alignSelf: 'flex-start',
-    minWidth: s(150),
-    alignItems: 'center',
-    paddingVertical: s(8),
-    paddingHorizontal: s(14),
-    borderRadius: s(10),
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: COLOR_MAROON,
-  },
-  bannerBtnText: {
-    fontSize: s(12.5),
-    fontWeight: '700',
-    color: COLOR_MAROON,
   },
   sectionTitleRow: {
     flexDirection: 'row',

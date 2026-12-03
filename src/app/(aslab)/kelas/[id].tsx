@@ -147,7 +147,7 @@ export default function AslabKelasDetailScreen() {
   const { building, labName } = getLabPlace(lab, roomsById);
   const roomName = labName || '-';
 
-  // Label kelas tanpa awalan nama praktikum, mis. "Basis Data - A1" -> "A1"
+  // Label kelas: kontrak V2 menyimpan "A1"; awalan nama praktikum dipotong bila ada (data lama)
   const prefix = course ? `${course.name} - ` : '';
   const classLabel = prefix && lab.name.startsWith(prefix) ? lab.name.slice(prefix.length) : lab.name;
 
@@ -179,24 +179,18 @@ export default function AslabKelasDetailScreen() {
     room: toRoomOption(lab, roomsById),
   };
 
-  // Kelas boleh pindah lab hanya selama belum ada sesi yang dibuka atau ditutup
-  const hasStartedSession = classSessions.some(
-    (sess) => sess.status === 'OPEN' || sess.status === 'CLOSED' || Boolean(sess.closedAt)
-  );
-  const roomLockedReason = hasStartedSession
-    ? 'Lab tidak dapat diganti karena kelas ini sudah memiliki sesi yang dibuka atau selesai.'
-    : undefined;
-
-  /** Edit Kelas: ubah nama kelas dan/atau pindahkan ke laboratorium lain. */
+  /**
+   * Edit Kelas: ubah nama kelas dan/atau pindahkan ke laboratorium lain.
+   * Kontrak V2: hanya sesi SCHEDULED yang ikut pindah; sesi OPEN/CLOSED tetap memakai
+   * lokasi pada snapshot-nya. Backend (move-lab) memvalidasi ulang secara atomik.
+   */
   const handleEditClass = async (values: ClassFormValues) => {
     const room = values.room;
-    // Data lama tanpa roomId yang tidak dipindah: pertahankan salinan lokasi saat ini
-    const isLegacyRoom = room.key.startsWith('legacy:');
 
-    // Pindah lab: semua sesi kelas ini tidak boleh bentrok dengan sesi di lab tujuan
-    if (!isLegacyRoom && room.key !== lab.roomId) {
+    // Pindah lab: sesi terjadwal kelas ini tidak boleh bentrok dengan sesi di lab tujuan
+    if (room.key !== lab.roomId) {
       const ownSessionIds = new Set(classSessions.map((sess) => sess.id));
-      for (const sess of classSessions) {
+      for (const sess of classSessions.filter((item) => item.status === 'SCHEDULED')) {
         const clash = findSessionClash({
           labId: lab.id,
           roomId: room.key,
@@ -216,8 +210,9 @@ export default function AslabKelasDetailScreen() {
 
     await updateLab(lab.id, {
       courseId: lab.courseId,
-      roomId: isLegacyRoom ? lab.roomId : room.key,
-      name: `${prefix}${values.className}`,
+      roomId: room.key,
+      // Kontrak V2: labs.name hanya nama kelas (mis. "A1")
+      name: values.className.trim(),
       building: room.building,
       address: room.name,
       latitude: room.latitude,
@@ -256,13 +251,15 @@ export default function AslabKelasDetailScreen() {
     const asprakId = labMembers.find(
       (m) => m.labId === lab.id && m.role === 'asprak' && m.isActive !== false
     )?.userId;
-    const [year, month, day] = values.date.split('-').map(Number);
-    const [startH, startM] = values.startTime.split(':').map(Number);
-    const [endH, endM] = values.endTime.split(':').map(Number);
-    const startAt = new Date(year, month - 1, day, startH, startM);
-    const endAt = new Date(year, month - 1, day, endH, endM);
+    // Kontrak V2: setiap sesi wajib punya asprak yang ditugaskan
+    if (!asprakId) {
+      throw new Error('Tambahkan asprak ke kelas ini lewat Kelola Anggota sebelum membuat sesi.');
+    }
+    // Waktu dimasukkan dalam WIB, disimpan sebagai ISO UTC
+    const startAt = new Date(`${values.date}T${values.startTime}:00+07:00`);
+    const endAt = new Date(`${values.date}T${values.endTime}:00+07:00`);
 
-    // Tolak sesi yang bentrok dengan sesi lain di lab yang sama atau di kelas ini sendiri
+    // Cek awal agar pesannya jelas; backend tetap memvalidasi bentrok ruangan secara atomik
     const clash = findSessionClash({
       labId: lab.id,
       roomId: lab.roomId,
@@ -276,6 +273,7 @@ export default function AslabKelasDetailScreen() {
     await createSession({
       labId: lab.id,
       courseId: lab.courseId,
+      roomId: lab.roomId,
       asprakId,
       title: `Pertemuan ${values.sessionNumber}`,
       sessionNumber: values.sessionNumber,
@@ -315,7 +313,7 @@ export default function AslabKelasDetailScreen() {
             <View style={styles.heroText}>
               <Text style={styles.heroCaption}>Kelas Praktikum</Text>
               <Text style={styles.heroTitle} numberOfLines={2}>
-                {lab.name}
+                {course ? `${course.name} - ${classLabel}` : classLabel}
               </Text>
             </View>
           </View>
@@ -461,7 +459,6 @@ export default function AslabKelasDetailScreen() {
         rooms={roomOptions}
         takenSessions={[]}
         editingClass={lockedClass}
-        roomLockedReason={roomLockedReason}
         onClose={() => setEditClassOpen(false)}
         onSubmitClass={handleEditClass}
       />

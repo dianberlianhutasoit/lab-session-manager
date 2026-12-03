@@ -25,7 +25,7 @@ export async function handleCheckIn(req: Request, res: Response) {
     const accuracy = req.body?.accuracy;
 
     if (!studentId) throw new CheckInError('Autentikasi praktikan wajib.', 401);
-    if (!sessionId || sessionId.length > 128) throw new CheckInError('Sesi tidak valid.', 400);
+    if (!sessionId || sessionId.length > 128 || sessionId.includes('/')) throw new CheckInError('Sesi tidak valid.', 400);
     if (!validateCoordinates(coordinates)) throw new CheckInError('Koordinat GPS tidak valid.', 400);
     if (accuracy != null && (typeof accuracy !== 'number' || !Number.isFinite(accuracy) || accuracy < 0 || accuracy > 100)) {
       throw new CheckInError('Akurasi GPS terlalu rendah untuk memverifikasi presensi.', 400);
@@ -54,13 +54,11 @@ export async function handleCheckIn(req: Request, res: Response) {
       const membershipRef = db.collection('labMembers').doc(`${labId}_${studentId}`);
       const attendanceId = `${sessionId}_${studentId}`;
       const attendanceRef = db.collection('attendances').doc(attendanceId);
-      const legacyAttendanceRef = db.collection('attendance').doc(`attendance-${sessionId}-${studentId}`);
       const fineRef = db.collection('fines').doc(attendanceId);
-      const [labSnap, membershipSnap, attendanceSnap, legacyAttendanceSnap, fineSnap] = await Promise.all([
+      const [labSnap, membershipSnap, attendanceSnap, fineSnap] = await Promise.all([
         transaction.get(labRef),
         transaction.get(membershipRef),
         transaction.get(attendanceRef),
-        transaction.get(legacyAttendanceRef),
         transaction.get(fineRef),
       ]);
 
@@ -68,19 +66,26 @@ export async function handleCheckIn(req: Request, res: Response) {
         throw new CheckInError('Laboratorium sesi tidak aktif atau tidak ditemukan.', 409);
       }
       const member = membershipSnap.data();
-      if (!membershipSnap.exists || member?.role !== 'praktikan' || member?.isActive === false || member?.userId !== studentId) {
+      if (!membershipSnap.exists || member?.role !== 'praktikan' || member?.isActive !== true ||
+          member?.labId !== labId || member?.userId !== studentId ||
+          typeof member.assignedAt !== 'string' || !Number.isFinite(Date.parse(member.assignedAt)) ||
+          !Array.isArray(session.rosterSnapshot) ||
+          !session.rosterSnapshot.includes(studentId)) {
         throw new CheckInError('Anda bukan anggota aktif laboratorium sesi ini.', 403);
       }
-      if (attendanceSnap.exists || legacyAttendanceSnap.exists || fineSnap.exists) {
+      if (attendanceSnap.exists || fineSnap.exists) {
         throw new CheckInError('Presensi atau izin sesi ini sudah tercatat.', 409);
       }
 
-      const lab = labSnap.data()!;
+      const snapshot = session.snapshot;
+      if (!session.roomId || !snapshot) {
+        throw new CheckInError('Sesi belum memiliki snapshot geofence ruangan. Hubungi Asprak.', 409);
+      }
       const labCoordinates = {
-        latitude: lab.location?.latitude ?? lab.latitude,
-        longitude: lab.location?.longitude ?? lab.longitude,
+        latitude: snapshot.latitude,
+        longitude: snapshot.longitude,
       };
-      const radius = lab.radiusMeters ?? lab.radius;
+      const radius = snapshot.radiusMeters;
       if (!validateCoordinates(labCoordinates) || typeof radius !== 'number' || !Number.isFinite(radius) || radius <= 0) {
         throw new CheckInError('Koordinat atau radius laboratorium belum dikonfigurasi dengan benar.', 409);
       }
@@ -89,7 +94,6 @@ export async function handleCheckIn(req: Request, res: Response) {
         throw new CheckInError(`Presensi ditolak: jarak Anda ${distanceMeters} m, sedangkan radius lab ${radius} m.`, 403);
       }
 
-      const snapshot = session.configSnapshot;
       const startAt = session.startAt;
       if (!snapshot || typeof snapshot.gracePeriodMinutes !== 'number' || typeof snapshot.lateFineAmount !== 'number' || typeof startAt !== 'string') {
         throw new CheckInError('Snapshot konfigurasi dan waktu mulai sesi belum tersedia.', 409);
@@ -124,21 +128,7 @@ export async function handleCheckIn(req: Request, res: Response) {
             createdAt: checkedInAt,
           }
         : null;
-      const legacyAttendance = {
-        id: `attendance-${sessionId}-${studentId}`,
-        sessionId,
-        userId: studentId,
-        userName: userSnap.data()?.name ?? 'Praktikan',
-        userEmail: userSnap.data()?.email ?? '',
-        recordedAt: checkedInAt,
-        latitude: coordinates.latitude,
-        longitude: coordinates.longitude,
-        distanceMeters,
-        method: 'LOCATION',
-      };
-
       transaction.create(attendanceRef, attendance);
-      transaction.create(legacyAttendanceRef, legacyAttendance);
       if (fine) {
         transaction.create(fineRef, fine);
         enqueuePush(db, transaction, `fine_${attendanceId}`, {
@@ -156,13 +146,12 @@ export async function handleCheckIn(req: Request, res: Response) {
           createdAt: checkedInAt,
         });
       }
-      return { attendance, fine, legacyAttendance };
+      return { attendance, fine };
     });
 
     res.status(201).json({
       attendanceDoc: result.attendance,
       fineDoc: result.fine,
-      legacyRecord: result.legacyAttendance,
     });
   } catch (error) {
     console.error('[Attendance Check-in Error]', error);

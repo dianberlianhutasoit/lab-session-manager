@@ -322,13 +322,12 @@ const rulesContent = fs.readFileSync(path.join(__dirname, '..', 'firestore.rules
 
 const expectedCollections = [
   'users',
-  'classes',
-  'schedules',
   'sessions',
-  'status_logs',
-  'attendance',
   'leave_requests',
-  'permissions',
+  'rooms',
+  'session_status_logs',
+  'push_devices',
+  'push_jobs',
   'labs',
   'courses',
   'labMembers',
@@ -343,13 +342,22 @@ for (const col of expectedCollections) {
   assert(hasRule, `firestore.rules defines security match for collection '${col}'`);
 }
 
+const definedCollections = [...rulesContent.matchAll(/match \/(\w+)\/\{\w+\}/g)]
+  .map(([, collection]) => collection)
+  .filter((collection) => collection !== 'databases');
+assert(
+  definedCollections.length === expectedCollections.length &&
+    definedCollections.every((collection) => expectedCollections.includes(collection)),
+  'firestore.rules exposes only the 14 V2 collections'
+);
+
 const hasAssistantCheck = rulesContent.includes('function isAssistant()');
 const hasAsprakCheck = rulesContent.includes('function isAsprak()');
 const hasAslabCheck = rulesContent.includes('function isAslab()');
 assert(hasAssistantCheck && hasAsprakCheck && hasAslabCheck, 'firestore.rules enforces role-based assistant/asprak/aslab authorization check');
 assert(
   rulesContent.includes("request.resource.data.role == 'praktikan'") &&
-    rulesContent.includes('function isPractitionerInOpenSessionLab') &&
+    rulesContent.includes('function isPractitionerEnrolledInSessionLab') &&
     rulesContent.includes("data.get('isActive', true) == true"),
   'firestore.rules restricts self-registration and validates session lab membership'
 );
@@ -368,13 +376,12 @@ assert(
   'user profile reads are limited to the owner and staff'
 );
 const attendanceRuleStart = rulesContent.indexOf('match /attendances/{attendanceId}');
-const legacyAttendanceRuleStart = rulesContent.indexOf('match /attendance/{attendanceId}', attendanceRuleStart);
-const fineRuleStart = rulesContent.indexOf('match /fines/{fineId}', legacyAttendanceRuleStart);
+const fineRuleStart = rulesContent.indexOf('match /fines/{fineId}', attendanceRuleStart);
 const attendanceRuleBlocks = rulesContent.slice(attendanceRuleStart, fineRuleStart);
 assert(
-  attendanceRuleBlocks.includes('allow create: if false;') &&
+  attendanceRuleBlocks.includes("request.resource.data.status == 'EXCUSED'") &&
     !attendanceRuleBlocks.includes("request.resource.data.status == 'PRESENT'"),
-  'client cannot create attendance records directly'
+  'client cannot create PRESENT attendance records directly'
 );
 
 // ----------------------------------------------------
@@ -899,9 +906,9 @@ assert(
 const exploreSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', '(main)', 'explore.tsx'), 'utf-8');
 const contextSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'context', 'session-context.tsx'), 'utf-8');
 assert(
-  contextSource.includes('...watch<Attendance>(COLLECTIONS.ATTENDANCE, setAttendance)') &&
+  contextSource.includes("...watch<AttendanceDoc>(COLLECTIONS.ATTENDANCES, setAttendances, 'studentId')") &&
     contextSource.includes('unsubscribe.forEach((remove) => remove?.())') &&
-    contextSource.includes('unsubAttendances?.()') &&
+    !contextSource.includes('...watch<Attendance>(COLLECTIONS.ATTENDANCE,') &&
     contextSource.includes('unsubFines?.()') &&
     contextSource.includes("profile?.role === 'praktikan'") &&
     contextSource.includes('practitionerFilter') &&
@@ -1036,6 +1043,22 @@ assert(
 );
 
 // ----------------------------------------------------
+const { normalizeRoomDoc, resolveActiveRoom, resolveImportedRoom, roomMirror } =
+  require('../src/utils/attendance-location.ts');
+const roomInput = { name: 'Lab Fisik', building: 'Gedung A', latitude: -7, longitude: 110, radiusMeters: 30,
+  isActive: true, createdAt: '2026-12-03T00:00:00.000Z' };
+const testRoom = normalizeRoomDoc('room-uji', roomInput);
+assert(testRoom && roomMirror(testRoom).radius === 30 &&
+  roomMirror(testRoom).location.latitude === -7, 'Room master supplies lab geofence mirrors');
+assert(normalizeRoomDoc('room-invalid', { ...roomInput, radiusMeters: 0 }) === null &&
+  !resolveActiveRoom([{ ...testRoom, isActive: false }], testRoom.id) &&
+  !resolveActiveRoom([testRoom], 'room-hilang'), 'Invalid, missing and inactive rooms are rejected');
+assert(resolveImportedRoom([testRoom], 'room-uji')?.id === testRoom.id &&
+  resolveImportedRoom([testRoom], '', 'lab fisik', 'gedung a')?.id === testRoom.id &&
+  !resolveImportedRoom([testRoom, { ...testRoom, id: 'second' }], '', 'lab fisik', 'gedung a') &&
+  !resolveImportedRoom([testRoom], 'room-hilang', 'lab fisik', 'gedung a'),
+  'Bulk resolves an explicit room ID or an unambiguous name and building');
+
 // Summary
 // ----------------------------------------------------
 console.log(`\n${bold}${cyan}====================================================${reset}`);

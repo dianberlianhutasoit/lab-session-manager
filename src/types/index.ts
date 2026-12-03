@@ -21,13 +21,13 @@ export interface User {
   role: Role;
   nim?: string;
   createdAt?: string;
-  expoPushToken?: string | null;
 }
 
 /**
  * Sprint 4 Contract — courses/{courseId} (Owned by Dev A)
  */
 export interface CourseDoc {
+  isActive?: boolean;
   id: string;
   code: string;
   name: string;
@@ -57,6 +57,7 @@ export interface LabAttendanceConfig {
  */
 export interface Lab {
   id: string;
+  roomId?: string;
   courseId?: string;
   name: string;
   aslabId?: string;
@@ -71,30 +72,6 @@ export interface Lab {
   capacity?: number;
   description?: string;
   isActive?: boolean;
-  createdAt?: string;
-  updatedAt?: string;
-}
-
-/**
- * rooms/{roomId} — Laboratorium sebagai ruangan fisik (mis. "Lab A").
- * Kelas praktikum (labs) ditempatkan di satu ruangan lewat `roomId`;
- * semua sesi kelas otomatis berada di ruangan tersebut.
- */
-export interface RoomDoc {
-  id: string;
-  /** Nama lab, mis. "Lab A" */
-  name: string;
-  /** Gedung tempat lab berada */
-  building: string;
-  /** Lantai / nomor ruang (opsional) */
-  address?: string;
-  /** Titik geofence presensi */
-  latitude: number;
-  longitude: number;
-  radiusMeters: number;
-  capacity?: number;
-  /** false = lab sudah dihapus (soft delete) */
-  isActive: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -122,6 +99,48 @@ export interface LabDoc {
   updatedAt?: string;
 }
 
+export interface GeofenceSnapshot {
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+}
+
+export type SessionSnapshot = SessionConfigSnapshot & GeofenceSnapshot;
+
+/** Persisted V2 record; legacy aliases are derived only for existing readers. */
+export interface CanonicalSession {
+  labId: string;
+  courseId: string;
+  roomId: string;
+  asprakId: string;
+  substituteAsprakId?: string | null;
+  rosterSnapshot?: string[];
+  sessionNumber: number;
+  title?: string;
+  startAt: string;
+  endAt: string;
+  status: SessionStatus;
+  snapshot?: SessionSnapshot;
+  openedAt?: string;
+  openedBy?: string;
+  closedAt?: string;
+  closedBy?: string;
+  createdAt: string;
+  updatedAt?: string;
+  lastUpdatedBy?: string;
+}
+
+export interface RoomDoc extends GeofenceSnapshot {
+  id: string;
+  name: string;
+  building: string;
+  address?: string;
+  capacity?: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 /**
  * Sprint 4 Contract — labMembers/{labId_userId} (Owned by Dev A)
  */
@@ -138,22 +157,10 @@ export interface LabMemberDoc {
 /**
  * Sprint 4 Contract — sessions/{sessionId} (Read by Dev A, Owned by Dev B)
  */
-export interface SprintSessionDoc {
+export interface SprintSessionDoc extends CanonicalSession {
   id: string;
-  labId: string;
-  courseId: string;
-  asprakId: string;
   title: string;
-  sessionNumber: number;
-  startAt: string;
-  endAt: string;
   status: SprintSessionStatus;
-  openedAt?: string;
-  closedAt?: string;
-  configSnapshot?: LabAttendanceConfig;
-  // Legacy compatibility fields
-  scheduleId?: string;
-  assistantId?: string;
 }
 
 /**
@@ -261,6 +268,14 @@ export interface Schedule {
  * SRS-07 & SRS-08: Representasi Sesi Praktikum (collection: sessions)
  */
 export interface Session {
+  substituteAsprakId?: string | null;
+  rosterSnapshot?: string[];
+  title?: string;
+  sessionNumber?: number;
+  roomId?: string;
+  snapshot?: SessionSnapshot;
+  openedBy?: string;
+  closedBy?: string;
   id: string;
   classId?: string;
   labId?: string;
@@ -270,7 +285,6 @@ export interface Session {
   assistantId: string;
   startAt?: string;
   endAt?: string;
-  configSnapshot?: SessionConfigSnapshot;
   status: SessionStatus;
   openedAt?: string;
   closedAt?: string;
@@ -389,6 +403,8 @@ export interface Permission {
  * SRS-10: Representasi Pengajuan Izin Praktikan (collection: leave_requests)
  */
 export interface LeaveRequest {
+  labId?: string;
+  reviewNote?: string;
   id: string;
   sessionId: string;
   userId: string;
@@ -424,6 +440,7 @@ export interface LabClassFormInput {
  * Payload Form untuk CRUD Jadwal & Sesi Praktikum (SRS-07)
  */
 export interface SessionScheduleFormInput {
+  substituteAsprakId?: string | null;
   classId?: string;
   courseCode: string;
   title: string;
@@ -465,6 +482,7 @@ export interface UserDoc {
 }
 
 export interface SessionDoc {
+  geofenceSnapshot?: GeofenceSnapshot;
   id: string;
   labId: string;
   courseId: string;
@@ -480,6 +498,11 @@ export interface SessionDoc {
 }
 
 export interface AttendanceDoc {
+  latitude?: number;
+  longitude?: number;
+  accuracy?: number | null;
+  distanceMeters?: number;
+  method?: AttendanceMethod;
   id: string;
   sessionId: string;
   labId: string;

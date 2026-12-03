@@ -6,6 +6,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 
 import { paymentRouter } from './payments/payment-routes.js';
 import { attendanceRouter } from './attendance/attendance-routes.js';
+import { sessionRouter } from './attendance/session-routes.js';
 import { pushRouter } from './notifications/push-routes.js';
 import { startPushWorker } from './notifications/push-queue.js';
 
@@ -13,6 +14,17 @@ const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
 const clientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim();
 const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n');
 const explicitCredentialParts = [clientEmail, privateKey].filter(Boolean).length;
+if (process.env.LABORA_COLD_START === '1' && (
+  projectId !== 'demo-labora' || explicitCredentialParts !== 0 ||
+  process.env.GOOGLE_APPLICATION_CREDENTIALS || process.env.FIREBASE_CONFIG ||
+  process.env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:8080' ||
+  process.env.FIREBASE_AUTH_EMULATOR_HOST !== '127.0.0.1:9099' ||
+  process.env.HOST !== '127.0.0.1' || process.env.PORT !== '4002' ||
+  process.env.PUSH_NOTIFICATIONS_ENABLED !== 'false' ||
+  process.env.MIDTRANS_SERVER_KEY || process.env.MIDTRANS_SIGNATURE_SECRET_KEY
+)) {
+  throw new Error('Cold start hanya dapat dijalankan dengan backend lokal demo-labora tanpa kredensial.');
+}
 if (explicitCredentialParts === 1 || (explicitCredentialParts > 0 && !projectId)) {
   throw new Error(
     'FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, dan FIREBASE_PRIVATE_KEY harus diisi bersama.',
@@ -41,6 +53,7 @@ app.get('/health', (_req, res) => {
 
 app.use('/api/payment', paymentRouter);
 app.use('/api/attendance', attendanceRouter);
+app.use('/api/sessions', sessionRouter);
 app.use('/api/push', pushRouter);
 
 const pushSetting = process.env.PUSH_NOTIFICATIONS_ENABLED?.trim().toLowerCase() || 'false';

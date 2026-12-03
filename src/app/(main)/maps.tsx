@@ -96,7 +96,7 @@ export default function MapsScreen() {
   }, [labs, searchQuery, filterBuilding]);
 
   // Current active lab for sheet (falls back to selectedLab or first lab)
-  const activeLab = selectedLab ?? filteredLabs[0] ?? labs[0] ?? null;
+  const activeLab = labs.find(lab => lab.id === selectedLab?.id) ?? filteredLabs[0] ?? labs[0] ?? null;
 
   // Initial map region (centered around selectedLab or first lab)
   const defaultRegion: Region = useMemo(() => {
@@ -447,7 +447,7 @@ export default function MapsScreen() {
                   assistants={assistants}
                   onClose={() => setSelectedLab(null)}
                   onNavigateToPresensi={handleNavigateToPresensi}
-                  onManageLab={handleManageLab}
+                  onManageLab={activeLab.roomId ? undefined : handleManageLab}
                 />
               </View>
             ) : null}

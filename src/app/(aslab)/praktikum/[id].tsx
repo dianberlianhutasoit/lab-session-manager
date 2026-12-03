@@ -200,7 +200,8 @@ export default function AslabPraktikumDetailScreen() {
     await createLab({
       courseId: course.id,
       roomId: values.room.key,
-      name: `${course.name} - ${values.className}`,
+      // Kontrak V2: labs.name hanya nama kelas (mis. "A1"); label lengkap dibentuk di UI
+      name: values.className.trim(),
       building: values.room.building,
       address: values.room.name,
       latitude: values.room.latitude,

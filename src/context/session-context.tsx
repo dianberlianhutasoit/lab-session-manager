@@ -4,29 +4,12 @@ import React, {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState
 } from 'react';
 
 import type { LabClassWithDetails } from "@/components/asisten/class-card";
 import { isFirebaseConfigured } from "@/config/firebase";
-import {
-  formatDistance,
-  LAB_ROOM_LOCATIONS,
-  validateLabRadius,
-} from "@/constants/lab-location";
 import { useAuth } from "@/context/auth-context";
-import {
-  attendance as initialAttendance,
-  classes as initialClasses,
-  labs as initialLabs,
-  leaveRequests as initialLeaveRequests,
-  permissions as initialPermissions,
-  schedules as initialSchedules,
-  sessions as initialSessions,
-  statusLogs as initialStatusLogs,
-  users as initialUsers,
-} from '@/data/dummy';
 import { isAsprakRole } from "@/features/asprak/role-utils";
 import {
   buildSessionAttendanceRoster,
@@ -35,38 +18,21 @@ import {
 } from "@/features/asprak/asprak-dashboard-helpers";
 import {
   resolveSessionConfigSnapshotOptional,
-  resolveSessionStartAt,
 } from "@/features/asprak/services/session-snapshot-helpers";
-import { firestoreOpenSessionWithSnapshot } from "@/features/asprak/services/session-snapshot-service";
-import { buildAttendanceId, buildFineId } from "@/features/presensi/fine-rules";
+import { changeCanonicalSessionStatus, firestoreSaveCanonicalSession } from "@/features/asprak/services/session-api";
+import { adaptSession, sessionScheduleView } from "@/features/asprak/services/canonical-session";
+import { buildFineId } from "@/features/presensi/fine-rules";
 import {
-  sprint4SeedCourses,
-  sprint4SeedFines,
-  sprint4SeedLabMembers,
-} from "@/features/presensi/seed-sprint4";
-import {
-  prepareCheckInWithFine,
-  prepareLeaveApprovalEffects,
-} from "@/features/presensi/services/attendance-fine-helpers";
-import {
-  firestoreCheckInWithFineTransaction,
   firestoreReviewLeaveAndWaiveFineTransaction,
 } from "@/features/presensi/services/attendance-fine-service";
+import { submitVerifiedCheckIn } from "@/features/presensi/services/attendance-api";
 import {
   COLLECTIONS,
-  firestoreBatchCloseSessions,
-  firestoreCreateClass,
   firestoreCreateLab,
-  firestoreCreateSessionAndSchedule,
-  firestoreDeleteClass,
   firestoreDeleteLab,
-  firestoreDeleteSessionAndSchedule,
   firestorePayFine,
   firestoreSubmitLeaveRequest,
-  firestoreUpdateClass,
   firestoreUpdateLab,
-  firestoreUpdateSessionAndSchedule,
-  firestoreUpdateSessionStatus,
   subscribeToCollection,
 } from '@/services/firestore-service';
 import { queuePushEvent } from "@/features/notifications/push-event-api";
@@ -76,18 +42,17 @@ import type {
   AttendanceLocationPayload,
   AttendanceRecord,
   CourseDoc,
+  CanonicalSession,
   FineDoc,
   Lab,
   LabClass,
-  LabClassFormInput,
   LabFormInput,
   LabMemberDoc,
-  LeaveCategory,
+  RoomDoc,
   LeaveRequest,
   LeaveStatus,
   Permission,
   PermissionCategory,
-  PermissionStatus,
   Schedule,
   SentimentLabel,
   Session,
@@ -96,7 +61,7 @@ import type {
   SessionStatusLog,
   User,
 } from '@/types';
-import { distanceInMeters, findLabForRoom } from "@/utils/attendance-location";
+import { normalizeRoomDoc, resolveActiveRoom, roomMirror } from "@/utils/attendance-location";
 
 function getSessionScheduleTimes(input: SessionScheduleFormInput) {
   const date = input.date.trim();
@@ -146,9 +111,6 @@ interface SessionContextValue {
   currentAssistantId: string;
   setCurrentAssistantId: (id: string) => void;
   // SRS-07: CRUD Kelas Praktikum (classes)
-  createClass: (input: LabClassFormInput) => Promise<LabClass>;
-  updateClass: (classId: string, input: LabClassFormInput) => Promise<boolean>;
-  deleteClass: (classId: string) => Promise<{ success: boolean; message?: string }>;
   // SRS-07: CRUD Jadwal & Sesi Praktikum (schedules & sessions)
   createSessionSchedule: (input: SessionScheduleFormInput) => Promise<SessionWithDetails>;
   updateSessionSchedule: (
@@ -199,11 +161,11 @@ interface SessionContextValue {
     sentiment?: SentimentLabel;
     category?: PermissionCategory;
     aiAnalysis?: string;
-  }) => Permission;
+  }) => Promise<Permission>;
   getPermissionsByUser: (userId: string) => Permission[];
-  updatePermissionStatus: (permissionId: string, status: PermissionStatus) => void;
   // SRS-07 & SRS-10 Sprint 3: Lokasi & Aktivitas Laboratorium
   labs: Lab[];
+  rooms: RoomDoc[];
   createLab: (input: LabFormInput) => Promise<Lab>;
   updateLab: (labId: string, input: Partial<LabFormInput>) => Promise<boolean>;
   deleteLab: (labId: string) => Promise<boolean>;
@@ -235,26 +197,40 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const profileId = profile?.id;
   const profileRole = profile?.role;
 
-  const [classes, setClasses] = useState<LabClass[]>(initialClasses);
-  const [sessions, setSessions] = useState<Session[]>(initialSessions);
-  const [schedules, setSchedules] = useState<Schedule[]>(initialSchedules);
-  const [statusLogs, setStatusLogs] = useState<SessionStatusLog[]>(initialStatusLogs);
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [statusLogs, setStatusLogs] = useState<SessionStatusLog[]>([]);
   const [updatingSessionIds, setUpdatingSessionIds] = useState<string[]>([]);
-  const [users, setUsers] = useState<User[]>(initialUsers);
-  const [attendance, setAttendance] = useState<Attendance[]>(initialAttendance);
+  const [users, setUsers] = useState<User[]>([]);
   const [attendances, setAttendances] = useState<AttendanceDoc[]>([]);
-  const [fines, setFines] = useState<FineDoc[]>(() =>
-    isFirebaseConfigured ? [] : sprint4SeedFines
-  );
-  const [courses, setCourses] = useState<CourseDoc[]>(() =>
-    isFirebaseConfigured ? [] : sprint4SeedCourses
-  );
-  const [labMembers, setLabMembers] = useState<LabMemberDoc[]>(() =>
-    isFirebaseConfigured ? [] : sprint4SeedLabMembers
-  );
+  // Adaptasi bentuk untuk layar yang masih memakai userId/recordedAt.
+  const attendance = useMemo<Attendance[]>(() => attendances.flatMap(item => item.checkedInAt ? [{
+    id: item.id, sessionId: item.sessionId, userId: item.studentId, recordedAt: item.checkedInAt,
+    latitude: item.latitude, longitude: item.longitude, distanceMeters: item.distanceMeters, method: item.method,
+  }] : []), [attendances]);
+  const [fines, setFines] = useState<FineDoc[]>([]);
+  const [courses, setCourses] = useState<CourseDoc[]>([]);
+  const [labMembers, setLabMembers] = useState<LabMemberDoc[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [labs, setLabs] = useState<Lab[]>(initialLabs);
-  const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>(initialLeaveRequests);
+  const [labRecords, setLabs] = useState<Lab[]>([]);
+  const [rooms, setRooms] = useState<RoomDoc[]>([]);
+  const labs = useMemo(() => labRecords.flatMap(lab => {
+    if (!lab.roomId) return [lab];
+    const room = resolveActiveRoom(rooms, lab.roomId);
+    return room ? [{ ...lab, ...roomMirror(room) }] : [];
+  }), [labRecords, rooms]);
+  const classes = useMemo<LabClass[]>(() => labs.map(lab => {
+    const course = courses.find(item => item.id === lab.courseId);
+    const assigned = labMembers.find(item => item.labId === lab.id && item.role === 'asprak' && item.isActive !== false);
+    return { id: lab.id, courseCode: course?.code ?? '', title: course?.name ?? lab.name,
+      className: lab.name, room: lab.id, assistantId: assigned?.userId ?? '', capacity: lab.capacity };
+  }), [labs, courses, labMembers]);
+  const schedules = useMemo(() => sessions.flatMap(session => {
+    const course = courses.find(value => value.id === session.courseId);
+    const lab = labRecords.find(value => value.id === session.labId);
+    const view = sessionScheduleView(session, course?.code ?? '', lab?.name ?? 'Kelas');
+    return view ? [view] : [];
+  }), [sessions, courses, labRecords]);
+  const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
   const [reviewingLeaveIds, setReviewingLeaveIds] = useState<string[]>([]);
   const [lastRealtimeSyncAt, setLastRealtimeSyncAt] = useState<string>(
     () => new Date().toISOString()
@@ -264,10 +240,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState<boolean>(() => isFirebaseConfigured);
   const [error, setError] = useState<string | null>(null);
 
-  const attendanceRef = useRef<Attendance[]>(initialAttendance);
-  const [currentAssistantId, setCurrentAssistantId] = useState<string>('user-asisten-001');
-  const [permissions, setPermissions] = useState<Permission[]>(initialPermissions);
-  const [currentStudentId, setCurrentStudentId] = useState<string>('user-praktikan-001');
+  const [currentAssistantId, setCurrentAssistantId] = useState<string>('');
+  const [permissions, setPermissions] = useState<Permission[]>([]);
+  const [currentStudentId, setCurrentStudentId] = useState<string>('');
 
   // Sinkronisasi dengan user profile yang login jika ada
   useEffect(() => {
@@ -280,10 +255,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       }
     });
   }, [profile]);
-
-  useEffect(() => {
-    attendanceRef.current = attendance;
-  }, [attendance]);
 
   const markRealtimeSync = useCallback(() => {
     setLastRealtimeSyncAt(new Date().toISOString());
@@ -298,20 +269,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
     if (!profile?.id) return;
 
-    const unsubClasses = subscribeToCollection<LabClass>(COLLECTIONS.CLASSES, (items) => {
-      setClasses(items);
-    });
-
-    const unsubSchedules = subscribeToCollection<Schedule>(COLLECTIONS.SCHEDULES, (items) => {
-      setSchedules(items);
-    });
-
-    const unsubSessions = subscribeToCollection<Session>(COLLECTIONS.SESSIONS, (items) => {
-      setSessions(items);
-      setIsFirestoreConnected(true);
-      setLoading(false);
-      markRealtimeSync();
-    });
 
     const unsubUsers = profile.role !== "praktikan"
       ? subscribeToCollection<User>(COLLECTIONS.USERS, setUsers)
@@ -320,34 +277,26 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     const unsubLabs = subscribeToCollection<Lab>(COLLECTIONS.LABS, (items) => {
       // Pastikan koordinat lab selalu disinkronkan jika di cloud Firestore masih menyimpan koordinat lama atau field name belum lengkap
       const sanitized = items.map((item) => {
-        const itemName = (item?.name || '').toLowerCase().trim();
-        const match = initialLabs.find(
-          (l) => l.id === item?.id || (Boolean(l?.name && itemName) && l.name.toLowerCase().trim() === itemName)
-        );
-        if (match) {
-          const itemLat = typeof item?.latitude === 'number' ? item.latitude : match.latitude;
-          const isFar = Math.abs(itemLat - match.latitude) > 0.5;
-          return {
-            ...item,
-            name: item?.name || match.name,
-            code: item?.code || match.code,
-            building: item?.building || match.building,
-            latitude: isFar ? match.latitude : itemLat,
-            longitude: isFar ? match.longitude : (typeof item?.longitude === 'number' ? item.longitude : match.longitude),
-            radius: match.radius || item?.radius || 30,
-          };
+        if (item.roomId) return item;
+        const latitude = item.location?.latitude ?? item.latitude;
+        const longitude = item.location?.longitude ?? item.longitude;
+        const radius = item.radiusMeters ?? item.radius;
+        if (Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
+            Number.isFinite(longitude) && Math.abs(longitude) <= 180 &&
+            Number.isFinite(radius) && radius > 0) {
+          return { ...item, latitude, longitude, radius };
         }
-        return {
-          ...item,
-          name: item?.name || 'Laboratorium',
-          latitude: typeof item?.latitude === 'number' ? item.latitude : -7.048253449091173,
-          longitude: typeof item?.longitude === 'number' ? item.longitude : 110.4408429769738,
-          radius: item?.radius || 30,
-        };
+        return null;
       });
-      setLabs(sanitized);
+      setLabs(sanitized.filter((lab): lab is Lab => lab !== null));
       markRealtimeSync();
     });
+    const unsubRooms = subscribeToCollection<RoomDoc>(COLLECTIONS.ROOMS, (items) => {
+      setRooms(items.flatMap(item => {
+        const room = normalizeRoomDoc(item.id, { ...item });
+        return room ? [room] : [];
+      }));
+    }, () => setRooms([]));
 
     const handleListenerError = (err: Error) => {
       setError(err.message);
@@ -356,17 +305,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     const practitionerFilter = profile?.role === 'praktikan'
       ? { field: 'studentId', value: profile.id }
       : undefined;
-    const unsubAttendances = profile?.role === 'praktikan'
-      ? subscribeToCollection<AttendanceDoc>(
-          COLLECTIONS.ATTENDANCES,
-          (items) => {
-            setAttendances(items);
-            markRealtimeSync();
-          },
-          handleListenerError,
-          practitionerFilter,
-        )
-      : null;
 
     const unsubFines = profile?.role === 'praktikan'
       ? subscribeToCollection<FineDoc>(
@@ -400,17 +338,48 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     );
 
     return () => {
-      unsubClasses?.();
-      unsubSchedules?.();
-      unsubSessions?.();
       unsubUsers?.();
       unsubLabs?.();
+      unsubRooms?.();
       unsubFines?.();
-      unsubAttendances?.();
       unsubCourses?.();
       unsubLabMembers?.();
     };
   }, [markRealtimeSync, profile?.id, profile?.role]);
+
+  const permittedLabIds = useMemo(() => profileRole === 'praktikan'
+    ? [...new Set(labMembers.filter(member => member.userId === profileId &&
+      member.role === 'praktikan' && member.isActive !== false).map(member => member.labId))].sort().join('\n')
+    : '', [labMembers, profileId, profileRole]);
+
+  useEffect(() => {
+    if (!isFirebaseConfigured || !profileId) return;
+    let active = true;
+    const filters = profileRole === 'aslab' ? [undefined] :
+      profileRole === 'asprak' ? [{ field: 'asprakId', value: profileId }, { field: 'substituteAsprakId', value: profileId }] :
+        permittedLabIds.split('\n').filter(Boolean).map(value => ({ field: 'labId', value }));
+    const result = new Map<number, Session[]>();
+    queueMicrotask(() => {
+      if (!active) return;
+      setSessions([]);
+      setLoading(filters.length > 0);
+    });
+    const unsubs = filters.map((filter, index) => subscribeToCollection<Session>(
+      COLLECTIONS.SESSIONS, items => {
+        if (!active) return;
+        result.set(index, items.filter(item => item.roomId).map(item => adaptSession(item.id, item)));
+        setSessions([...new Map([...result.values()].flat().map(item => [item.id, item])).values()]);
+        setIsFirestoreConnected(true);
+        setLoading(false);
+        markRealtimeSync();
+      }, err => {
+        if (!active) return;
+        setError(err.message);
+        setLoading(false);
+      }, filter,
+    ));
+    return () => { active = false; unsubs.forEach(unsub => unsub?.()); };
+  }, [markRealtimeSync, permittedLabIds, profileId, profileRole]);
 
   const scopedSessionIds = useMemo(() => {
     if (!profileId || profileRole === "praktikan") return "";
@@ -426,25 +395,26 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     queueMicrotask(() => {
       if (!active) return;
       setStatusLogs([]);
-      setAttendance([]);
+      setAttendances([]);
       setLeaveRequests([]);
       setPermissions([]);
     });
     const filters = !profileId ? [] : profileRole === "praktikan"
       ? [{ field: "userId", value: profileId }]
       : scopedSessionIds.split("\n").filter(Boolean).map((value) => ({ field: "sessionId", value }));
-    const watch = <T,>(collection: string, receive: (items: T[]) => void) => {
+    const watch = <T,>(collection: string, receive: (items: T[]) => void, practitionerField = 'userId') => {
       const results = new Map<string, T[]>();
       return filters.map((filter) => subscribeToCollection<T>(collection, (items) => {
         if (!active) return;
         results.set(filter.value, items);
         receive(Array.from(results.values()).flat());
-      }, (err) => setError(err.message), filter));
+      }, (err) => setError(err.message), profileRole === 'praktikan' ? { ...filter, field: practitionerField } : filter));
     };
     const unsubscribe = [
-      ...watch<Attendance>(COLLECTIONS.ATTENDANCE, setAttendance),
+      ...watch<AttendanceDoc>(COLLECTIONS.ATTENDANCES, setAttendances, 'studentId'),
       ...watch<LeaveRequest>(COLLECTIONS.LEAVE_REQUESTS, (items) => {
-        const sorted = items.sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
+        const sorted = items.map(item => ({ ...item, reviewerNote: item.reviewNote ?? item.reviewerNote }))
+          .sort((a, b) => (b.submittedAt ?? '').localeCompare(a.submittedAt ?? ''));
         setLeaveRequests(sorted);
         setPermissions(sorted.map((req) => ({
           id: req.id, sessionId: req.sessionId, userId: req.userId,
@@ -465,111 +435,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [markRealtimeSync, profileId, profileRole, scopedSessionIds]);
 
   // SRS-07: Create Kelas Praktikum
-  const createClass = useCallback(async (input: LabClassFormInput): Promise<LabClass> => {
-    const now = new Date().toISOString();
-    const newClass: LabClass = {
-      id: `class-${Date.now()}`,
-      courseCode: input.courseCode.trim().toUpperCase(),
-      title: input.title.trim(),
-      className: input.className.trim(),
-      room: input.room.trim(),
-      assistantId: input.assistantId,
-      semester: input.semester?.trim() || 'Ganjil 2026/2027',
-      capacity: input.capacity ?? 30,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    setClasses((prev) => [...prev, newClass]);
-
-    if (isFirebaseConfigured) {
-      await firestoreCreateClass(newClass);
-    }
-
-    return newClass;
-  }, []);
-
-  // SRS-07: Update Kelas Praktikum & sinkronkan ke jadwal terkait
-  const updateClass = useCallback(
-    async (classId: string, input: LabClassFormInput): Promise<boolean> => {
-      const targetExists = classes.some((c) => c.id === classId);
-      if (!targetExists) return false;
-
-      const now = new Date().toISOString();
-      const updatedFields: Partial<LabClass> = {
-        courseCode: input.courseCode.trim().toUpperCase(),
-        title: input.title.trim(),
-        className: input.className.trim(),
-        room: input.room.trim(),
-        assistantId: input.assistantId,
-        semester: input.semester?.trim(),
-        capacity: input.capacity,
-        updatedAt: now,
-      };
-
-      setClasses((prev) =>
-        prev.map((cls) => (cls.id === classId ? { ...cls, ...updatedFields } : cls))
-      );
-
-      const relatedScheduleIds: string[] = [];
-      setSchedules((prev) =>
-        prev.map((sch) => {
-          const isRelated =
-            sch.classId === classId ||
-            sessions.some((s) => s.scheduleId === sch.id && s.classId === classId);
-          if (isRelated) {
-            relatedScheduleIds.push(sch.id);
-            return {
-              ...sch,
-              courseCode: updatedFields.courseCode ?? sch.courseCode,
-              title: updatedFields.title ?? sch.title,
-              className: updatedFields.className ?? sch.className,
-            };
-          }
-          return sch;
-        })
-      );
-
-      if (isFirebaseConfigured) {
-        await firestoreUpdateClass(classId, updatedFields, relatedScheduleIds);
-      }
-
-      return true;
-    },
-    [classes, sessions]
-  );
-
-  // SRS-07: Delete Kelas Praktikum (DITOLAK jika kelas masih memiliki sesi)
-  const deleteClass = useCallback(
-    async (classId: string): Promise<{ success: boolean; message?: string }> => {
-      const targetClass = classes.find((c) => c.id === classId);
-      if (!targetClass) {
-        return { success: false, message: 'Data kelas tidak ditemukan.' };
-      }
-
-      const associatedSessions = sessions.filter((sess) => {
-        if (sess.classId === classId) return true;
-        const sch = schedules.find((s) => s.id === sess.scheduleId);
-        return sch?.classId === classId;
-      });
-
-      if (associatedSessions.length > 0) {
-        return {
-          success: false,
-          message: `Kelas "${targetClass.title} (${targetClass.className})" tidak dapat dihapus karena masih memiliki ${associatedSessions.length} sesi praktikum terjadwal. Silakan hapus sesi terkait terlebih dahulu.`,
-        };
-      }
-
-      setClasses((prev) => prev.filter((c) => c.id !== classId));
-
-      if (isFirebaseConfigured) {
-        await firestoreDeleteClass(classId);
-      }
-
-      return { success: true };
-    },
-    [classes, sessions, schedules]
-  );
 
   // SRS-07: Create Sesi & Jadwal Praktikum
   const createSessionSchedule = useCallback(
@@ -578,7 +443,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Hanya Aslab yang dapat membuat sesi praktikum.');
       }
       const room = input.room.trim().toLowerCase();
-      const matches = labs.filter((lab) =>
+      const directLab = labs.find(lab => lab.id === input.room.trim()) ??
+        labs.find(lab => lab.id === input.classId);
+      const matches = directLab && directLab.isActive !== false ? [directLab] : labs.filter((lab) =>
         lab.isActive !== false &&
         [lab.id, lab.name, lab.code].some((value) => value?.trim().toLowerCase() === room)
       );
@@ -592,55 +459,22 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const assistant = users.find((user) => user.id === input.assistantId && isAsprakRole(user.role));
       if (!assistant) throw new Error('Pilih akun Asprak dari daftar.');
       const sessionTimes = getSessionScheduleTimes(input);
-      const timestamp = Date.now();
-      const now = new Date().toISOString();
-      const scheduleId = `schedule-${timestamp}`;
-      const sessionId = `session-${timestamp}`;
-
-      const newSchedule: Schedule = {
-        id: scheduleId,
-        classId: input.classId,
-        className: input.className?.trim(),
-        sessionNumber: input.sessionNumber,
-        topic: input.topic?.trim(),
-        courseCode: input.courseCode.trim().toUpperCase(),
-        title: input.title.trim(),
-        date: input.date.trim(),
-        startTime: input.startTime.trim(),
-        endTime: input.endTime.trim(),
-        room: lab.name,
-      };
-
-      const newSession: Session = {
-        id: sessionId,
-        classId: input.classId,
-        scheduleId,
-        labId: lab.id,
-        courseId: lab.courseId,
-        asprakId: assistant.id,
-        assistantId: assistant.id,
-        ...sessionTimes,
-        status: 'SCHEDULED',
-        lastUpdatedBy: profile.id,
-        createdAt: now,
-        updatedAt: now,
-      };
-
-      if (isFirebaseConfigured) {
-        await firestoreCreateSessionAndSchedule(newSchedule, newSession);
+      if (!lab.roomId || !lab.courseId || !input.sessionNumber) {
+        throw new Error('Pilih kelas dengan ruangan dan nomor pertemuan yang valid.');
       }
-
-      setSchedules((prev) => prev.some(({ id }) => id === newSchedule.id) ? prev : [...prev, newSchedule]);
-      setSessions((prev) => prev.some(({ id }) => id === newSession.id) ? prev : [...prev, newSession]);
-      markRealtimeSync();
-
-      return {
-        ...newSession,
-        schedule: newSchedule,
-        assistant,
-        lastUpdatedByUser: users.find((u) => u.id === newSession.lastUpdatedBy),
-        attendanceCount: 0,
+      const now = new Date().toISOString();
+      const record: CanonicalSession = {
+        labId: lab.id, roomId: lab.roomId, courseId: lab.courseId, asprakId: assistant.id,
+        substituteAsprakId: input.substituteAsprakId,
+        sessionNumber: input.sessionNumber, title: input.topic?.trim() || input.title.trim(),
+        ...sessionTimes, status: 'SCHEDULED', createdAt: now, updatedAt: now,
       };
+      const id = await firestoreSaveCanonicalSession(record);
+      const session = adaptSession(id, record);
+      setSessions(prev => prev.some(item => item.id === id) ? prev : [...prev, session]);
+      markRealtimeSync();
+      return { ...session, schedule: sessionScheduleView(session, input.courseCode, lab.name) ?? undefined,
+        assistant, attendanceCount: 0 };
     },
     [labs, profile, users, markRealtimeSync]
   );
@@ -667,48 +501,27 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const assistant = users.find((user) => user.id === input.assistantId && isAsprakRole(user.role));
       if (!assistant) throw new Error('Pilih akun Asprak dari daftar.');
 
-      const scheduleId = existingSession.scheduleId;
-      const now = new Date().toISOString();
-      const classId = input.classId ?? existingSession.classId;
-
-      const sessionUpdates: Partial<Session> = {
-        ...(classId !== undefined ? { classId } : {}),
-        asprakId: assistant.id,
-        assistantId: assistant.id,
-        ...getSessionScheduleTimes(input),
-        lastUpdatedBy: profile.id,
-        updatedAt: now,
-      };
-
-      const scheduleUpdates: Partial<Schedule> = {
-        ...(classId !== undefined ? { classId } : {}),
-        className: input.className?.trim(),
-        sessionNumber: input.sessionNumber,
-        topic: input.topic?.trim(),
-        courseCode: input.courseCode.trim().toUpperCase(),
-        title: input.title.trim(),
-        date: input.date.trim(),
-        startTime: input.startTime.trim(),
-        endTime: input.endTime.trim(),
-        room: lab.name,
-      };
-
-      if (isFirebaseConfigured) {
-        await firestoreUpdateSessionAndSchedule(sessionId, scheduleId, sessionUpdates, scheduleUpdates);
+      if (existingSession.roomId) {
+        if (!lab.roomId || !lab.courseId || !existingSession.sessionNumber ||
+          (input.sessionNumber !== undefined && input.sessionNumber !== existingSession.sessionNumber)) {
+          throw new Error('Nomor pertemuan tidak dapat diubah. Buat ulang sesi yang masih terjadwal jika diperlukan.');
+        }
+        const now = new Date().toISOString();
+        const record: CanonicalSession = {
+          labId: lab.id, courseId: lab.courseId, roomId: lab.roomId, asprakId: assistant.id,
+          substituteAsprakId: input.substituteAsprakId === undefined
+            ? existingSession.substituteAsprakId : input.substituteAsprakId,
+          sessionNumber: existingSession.sessionNumber, title: input.topic?.trim() || input.title.trim(),
+          ...getSessionScheduleTimes(input), status: 'SCHEDULED', createdAt: existingSession.createdAt ?? now,
+          updatedAt: now, lastUpdatedBy: profile.id,
+        };
+        await firestoreSaveCanonicalSession(record, true);
+        setSessions(prev => prev.map(item => item.id === sessionId ? adaptSession(sessionId, record) : item));
+        markRealtimeSync();
+        queueCommittedPush("schedule_updated", sessionId);
+        return true;
       }
-
-      setSessions((prev) =>
-        prev.map((s) => (s.id === sessionId ? { ...s, ...sessionUpdates } : s))
-      );
-
-      setSchedules((prev) =>
-        prev.map((sch) => (sch.id === scheduleId ? { ...sch, ...scheduleUpdates } : sch))
-      );
-      markRealtimeSync();
-
-      if (isFirebaseConfigured) queueCommittedPush("schedule_updated", sessionId);
-
-      return true;
+      throw new Error('Jadwal lama perlu dimigrasikan sebelum diedit.');
     },
     [sessions, profile, labs, users, markRealtimeSync],
   );
@@ -718,182 +531,42 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     async (sessionId: string): Promise<boolean> => {
       const targetSession = sessions.find((s) => s.id === sessionId);
       if (!targetSession) return false;
-
-      const scheduleId = targetSession.scheduleId;
-      const relatedAttendanceIds = attendance
-        .filter((a) => a.sessionId === sessionId)
-        .map((a) => a.id);
-
-      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
-      setSchedules((prev) => prev.filter((sch) => sch.id !== scheduleId));
-      setAttendance((prev) => prev.filter((a) => a.sessionId !== sessionId));
-      setLeaveRequests((prev) => prev.filter((l) => l.sessionId !== sessionId));
-      setStatusLogs((prev) => prev.filter((log) => log.sessionId !== sessionId));
-      markRealtimeSync();
-
-      if (isFirebaseConfigured) {
-        await firestoreDeleteSessionAndSchedule(
-          sessionId,
-          scheduleId,
-          relatedAttendanceIds
-        );
+      if (targetSession.roomId) {
+        throw new Error('Penghapusan sesi V2 belum tersedia sampai pemeriksaan dependensi dapat dipastikan.');
       }
 
-      return true;
+      throw new Error('Sesi lama perlu diverifikasi sebelum dihapus.');
     },
-    [sessions, attendance, markRealtimeSync]
+    [sessions]
   );
 
   // SRS-08: Fungsi inti transisi status sesi dengan audit log, loading state & rollback
-  const changeSessionStatus = useCallback(
-    async (
-      sessionId: string,
-      targetStatus: SessionStatus,
-      actorAssistantId?: string
-    ): Promise<boolean> => {
-      const existing = sessions.find((s) => s.id === sessionId);
-      if (!existing || existing.status === targetStatus) return false;
-
-      setActionError(null);
-
-      if (
-        profile &&
-        isAsprakRole(profile.role) &&
-        !isAsprakAssignedToSession(existing, profile.id)
-      ) {
-        setActionError(
-          'Anda tidak memiliki kewenangan untuk membuka atau menutup sesi milik Asprak lain.'
-        );
-        return false;
-      }
-
-      const now = new Date().toISOString();
-      const effectiveActorId =
-        profile && isAsprakRole(profile.role)
-          ? profile.id
-          : actorAssistantId && actorAssistantId !== 'ALL'
-          ? actorAssistantId
-          : existing.asprakId || existing.assistantId || currentAssistantId;
-
-      const actorUser = users.find((u) => u.id === effectiveActorId);
-      const isSubstitute = effectiveActorId !== (existing.asprakId || existing.assistantId);
-      const relatedSchedule = schedules.find((sch) => sch.id === existing.scheduleId);
-      const matchingLab = existing.labId
-        ? labs.find((l) => l.id === existing.labId)
-        : findLabForRoom(labs, relatedSchedule?.room);
-      const resolvedLabId = matchingLab?.id ?? existing.labId;
-
-      let resolvedSnapshot = existing.configSnapshot;
-      if (targetStatus === 'OPEN') {
-        const optionalSnapshot = resolveSessionConfigSnapshotOptional(
-          matchingLab,
-          existing.configSnapshot
-        );
-        if (!isFirebaseConfigured && !optionalSnapshot) {
-          setActionError(
-            'Konfigurasi toleransi keterlambatan (gracePeriodMinutes) dan nominal denda (lateFineAmount) laboratorium belum diatur oleh Aslab.'
-          );
-          return false;
-        }
-        resolvedSnapshot = optionalSnapshot ?? existing.configSnapshot;
-      }
-
-      const resolvedStartAt =
-        targetStatus === 'OPEN'
-          ? resolveSessionStartAt(existing, relatedSchedule, now)
-          : existing.startAt;
-
-      const metadata = {
-        openedAt: targetStatus === 'OPEN' ? now : existing.openedAt,
-        closedAt: targetStatus === 'CLOSED' ? now : existing.closedAt,
-        lastUpdatedBy: effectiveActorId,
-      };
-
-      const newLog: SessionStatusLog = {
-        id: `log-${sessionId}-${Date.now()}`,
-        sessionId,
-        previousStatus: existing.status,
-        newStatus: targetStatus,
-        changedBy: effectiveActorId,
-        changedByName: actorUser?.name ?? 'Asisten Lab',
-        isSubstitute,
-        changedAt: now,
-      };
-
-      setUpdatingSessionIds((prev) =>
-        prev.includes(sessionId) ? prev : [...prev, sessionId]
-      );
-
-      setSessions((prev) =>
-        prev.map((s) =>
-          s.id === sessionId
-            ? {
-              ...s,
-              status: targetStatus,
-              ...metadata,
-              labId: resolvedLabId,
-              startAt: resolvedStartAt,
-              configSnapshot: resolvedSnapshot,
-              updatedAt: now,
-            }
-            : s
-        )
-      );
-      setStatusLogs((prev) => [newLog, ...prev]);
+  const changeSessionStatus = useCallback(async (
+    sessionId: string, targetStatus: SessionStatus, _actorAssistantId?: string,
+  ): Promise<boolean> => {
+    const existing = sessions.find(item => item.id === sessionId);
+    if (!existing?.roomId || !profile || !isAsprakRole(profile.role) || !isAsprakAssignedToSession(existing, profile.id)) {
+      setActionError('Sesi tidak tersedia atau tidak ditugaskan kepada Anda.');
+      return false;
+    }
+    if (!(existing.status === 'SCHEDULED' && targetStatus === 'OPEN' ||
+          existing.status === 'OPEN' && targetStatus === 'CLOSED')) return false;
+    setActionError(null);
+    setUpdatingSessionIds(prev => [...new Set([...prev, sessionId])]);
+    try {
+      const { session, log } = await changeCanonicalSessionStatus(sessionId, targetStatus);
+      setSessions(prev => prev.map(item => item.id === sessionId ? adaptSession(sessionId, session) : item));
+      if (targetStatus === 'OPEN') queueCommittedPush('session_opened', log.id);
+      setStatusLogs(prev => [log, ...prev.filter(item => item.id !== log.id)]);
       markRealtimeSync();
-
-      try {
-        if (isFirebaseConfigured) {
-          if (targetStatus === 'OPEN') {
-            const openResult = await firestoreOpenSessionWithSnapshot({
-              sessionId,
-              labId: resolvedLabId,
-              startAtFallback: resolvedStartAt,
-              openedAt: now,
-              actorId: effectiveActorId,
-              statusLog: newLog,
-              configFallback: resolvedSnapshot ?? null,
-            });
-            setSessions((prev) =>
-              prev.map((s) =>
-                s.id === sessionId
-                  ? {
-                    ...s,
-                    configSnapshot: openResult.configSnapshot,
-                    startAt: openResult.startAt,
-                    labId: openResult.labId ?? s.labId,
-                  }
-                  : s
-              )
-            );
-          } else {
-            await firestoreUpdateSessionStatus(sessionId, targetStatus, metadata, newLog);
-          }
-        }
-
-        if (isFirebaseConfigured && targetStatus === "OPEN" && existing.status !== "OPEN") {
-          queueCommittedPush("session_opened", newLog.id);
-        }
-
-        return true;
-      } catch (err) {
-        const message =
-          err instanceof Error
-            ? err.message
-            : 'Gagal memperbarui status sesi praktikum.';
-        console.warn('[SessionContext] Gagal memperbarui status sesi, rollback:', err);
-        setActionError(message);
-        setSessions((prev) =>
-          prev.map((s) => (s.id === sessionId ? existing : s))
-        );
-        setStatusLogs((prev) => prev.filter((l) => l.id !== newLog.id));
-        return false;
-      } finally {
-        setUpdatingSessionIds((prev) => prev.filter((id) => id !== sessionId));
-      }
-    },
-    [sessions, schedules, labs, users, profile, currentAssistantId, markRealtimeSync],
-  );
+      return true;
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Gagal memperbarui status sesi.');
+      return false;
+    } finally {
+      setUpdatingSessionIds(prev => prev.filter(id => id !== sessionId));
+    }
+  }, [sessions, profile, markRealtimeSync]);
 
   const openSession = useCallback(
     async (sessionId: string, actorAssistantId?: string): Promise<boolean> => {
@@ -924,77 +597,16 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       assistantIdFilter?: string,
       actorAssistantId?: string
     ): Promise<number> => {
-      const openTargets = sessions.filter((s) => {
-        if (s.status !== 'OPEN') return false;
-        if (assistantIdFilter && assistantIdFilter !== 'ALL') {
-          return s.assistantId === assistantIdFilter;
-        }
-        return true;
-      });
-
-      if (openTargets.length === 0) return 0;
-
-      const now = new Date().toISOString();
-      const targetIds = openTargets.map((s) => s.id);
-      const effectiveActorId =
-        actorAssistantId && actorAssistantId !== 'ALL'
-          ? actorAssistantId
-          : currentAssistantId;
-      const actorUser = users.find((u) => u.id === effectiveActorId);
-
-      const newLogs: SessionStatusLog[] = openTargets.map((s, idx) => ({
-        id: `log-${s.id}-${Date.now()}-${idx}`,
-        sessionId: s.id,
-        previousStatus: 'OPEN',
-        newStatus: 'CLOSED',
-        changedBy: effectiveActorId,
-        changedByName: actorUser?.name ?? 'Asisten Lab',
-        isSubstitute: effectiveActorId !== s.assistantId,
-        changedAt: now,
-      }));
-
-      setUpdatingSessionIds((prev) => Array.from(new Set([...prev, ...targetIds])));
-
-      const previousSessionsSnapshot = sessions;
-      setSessions((prev) =>
-        prev.map((s) =>
-          targetIds.includes(s.id)
-            ? {
-              ...s,
-              status: 'CLOSED' as SessionStatus,
-              closedAt: now,
-              lastUpdatedBy: effectiveActorId,
-              updatedAt: now,
-            }
-            : s
-        )
-      );
-      setStatusLogs((prev) => [...newLogs, ...prev]);
-      markRealtimeSync();
-
-      try {
-        if (isFirebaseConfigured) {
-          await firestoreBatchCloseSessions(
-            targetIds,
-            now,
-            effectiveActorId,
-            newLogs
-          );
-        }
-        return targetIds.length;
-      } catch (err) {
-        console.warn('[SessionContext] Gagal menutup semua sesi, rollback:', err);
-        setSessions(previousSessionsSnapshot);
-        const logIds = new Set(newLogs.map((l) => l.id));
-        setStatusLogs((prev) => prev.filter((l) => !logIds.has(l.id)));
-        return 0;
-      } finally {
-        setUpdatingSessionIds((prev) =>
-          prev.filter((id) => !targetIds.includes(id))
-        );
+      const openTargets = sessions.filter(session => session.status === 'OPEN' &&
+        (!assistantIdFilter || assistantIdFilter === 'ALL' || (session.asprakId || session.assistantId) === assistantIdFilter) &&
+        (!isFirebaseConfigured || (profile && isAsprakAssignedToSession(session, profile.id))));
+      let closed = 0;
+      for (const session of openTargets) {
+        if (await changeSessionStatus(session.id, 'CLOSED', actorAssistantId)) closed++;
       }
+      return closed;
     },
-    [sessions, users, currentAssistantId, markRealtimeSync]
+    [sessions, profile, changeSessionStatus]
   );
 
   const isSessionUpdating = useCallback(
@@ -1013,170 +625,22 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     async (
       sessionId: string,
       userId: string,
-      recordedAt: string,
+      _recordedAt: string,
       location?: AttendanceLocationPayload
     ): Promise<boolean> => {
-      const targetSession = sessions.find((s) => s.id === sessionId);
-      if (!targetSession) {
-        throw new Error('Sesi praktikum tidak ditemukan.');
+      if (profile?.role !== 'praktikan' || profile.id !== userId) {
+        throw new Error('Presensi hanya tersedia untuk akun Praktikan yang sedang login.');
       }
-      if (targetSession.status !== 'OPEN') {
-        throw new Error('Sesi ini sudah ditutup. Presensi tidak dapat dilakukan.');
-      }
-
-      const alreadyRecorded = attendanceRef.current.some(
-        (record) => record.sessionId === sessionId && record.userId === userId
-      );
-      if (alreadyRecorded) return false;
-
-      let attendanceLocation: Pick<Attendance, 'latitude' | 'longitude' | 'distanceMeters' | 'method'> = {
-        method: 'MANUAL',
-      };
-      if (location) {
-        const schedule = schedules.find((item) => item.id === targetSession.scheduleId);
-        const roomName = schedule?.room;
-        const matchingLab = findLabForRoom(labs, roomName);
-
-        let calculatedDistance: number;
-
-        if (
-          matchingLab &&
-          location.latitude !== undefined &&
-          location.longitude !== undefined
-        ) {
-          calculatedDistance =
-            Math.round(
-              distanceInMeters(
-                location.latitude,
-                location.longitude,
-                matchingLab.latitude,
-                matchingLab.longitude,
-              ) * 10,
-            ) / 10;
-
-          if (calculatedDistance > matchingLab.radius) {
-            throw new Error(
-              `Presensi ditolak: Anda berada di luar radius laboratorium "${matchingLab.name}" (${formatDistance(
-                calculatedDistance,
-              )} > ${matchingLab.radius} m).`,
-            );
-          }
-        } else if (
-          roomName &&
-          (roomName.trim() in LAB_ROOM_LOCATIONS ||
-            Object.values(LAB_ROOM_LOCATIONS).some((l) =>
-              roomName.toLowerCase().includes(l.room.toLowerCase()),
-            ))
-        ) {
-          const validation = validateLabRadius(
-            {
-              latitude: location.latitude,
-              longitude: location.longitude,
-            },
-            roomName,
-          );
-
-          calculatedDistance = validation.distanceMeters;
-
-          if (!validation.isWithinRadius) {
-            throw new Error(
-              `Presensi ditolak: Anda berada di luar radius laboratorium (${formatDistance(
-                validation.distanceMeters,
-              )} > ${validation.maxRadiusMeters} m).`,
-            );
-          }
-        } else {
-          throw new Error(
-            `Presensi ditolak: Ruangan laboratorium "${roomName || "Tidak ditentukan"}" belum terdaftar pada master data. Hubungi asisten praktikum.`,
-          );
-        }
-        attendanceLocation = {
-          latitude: location.latitude,
-          longitude: location.longitude,
-          distanceMeters: calculatedDistance,
-          method: 'LOCATION',
-        };
-      }
-
-      const newRecord: Attendance = {
-        id: `attendance-${sessionId}-${userId}`,
-        sessionId,
-        userId,
-        recordedAt,
-        ...attendanceLocation,
-      };
-
-      const relatedSchedule = schedules.find((item) => item.id === targetSession.scheduleId);
-      const matchingLab = targetSession.labId
-        ? labs.find((l) => l.id === targetSession.labId)
-        : findLabForRoom(labs, relatedSchedule?.room);
-      const resolvedLabId = matchingLab?.id ?? targetSession.labId ?? 'lab-default';
-      const resolvedConfig = resolveSessionConfigSnapshotOptional(
-        matchingLab,
-        targetSession.configSnapshot
-      );
-      const resolvedStartAt = resolveSessionStartAt(
-        targetSession,
-        relatedSchedule,
-        recordedAt
-      );
-      const existingFine = fines.find((f) => f.id === buildFineId(sessionId, userId));
-      const preparedSprint4 = resolvedConfig
-        ? prepareCheckInWithFine({
-            sessionId,
-            studentId: userId,
-            labId: resolvedLabId,
-            sessionStartAt: resolvedStartAt,
-            checkedInAt: recordedAt,
-            configSnapshot: resolvedConfig,
-            existingFine,
-          })
-        : null;
-
-      if (isFirebaseConfigured) {
-        if (resolvedConfig) {
-          if (!location) {
-            throw new Error('Izin lokasi diperlukan untuk memverifikasi presensi di laboratorium.');
-          }
-          await firestoreCheckInWithFineTransaction({
-            sessionId,
-            studentId: userId,
-            labId: resolvedLabId,
-            checkedInAt: recordedAt,
-            startAtFallback: resolvedStartAt,
-            configFallback: resolvedConfig,
-            legacyRecord: newRecord,
-            location: {
-              latitude: location.latitude,
-              longitude: location.longitude,
-              accuracy: location.accuracy,
-            },
-          });
-        } else {
-          throw new Error('Konfigurasi Sprint 4 sesi belum tersedia. Presensi tidak dapat disimpan.');
-        }
-      }
-
-      const nextAttendance = [...attendanceRef.current, newRecord];
-      attendanceRef.current = nextAttendance;
-      setAttendance(nextAttendance);
-      if (preparedSprint4) {
-        setAttendances((prev) => {
-          const filtered = prev.filter((a) => a.id !== preparedSprint4.attendanceDoc.id);
-          return [...filtered, preparedSprint4.attendanceDoc];
-        });
-        if (preparedSprint4.fineDoc) {
-          const newFine = preparedSprint4.fineDoc;
-          setFines((prev) =>
-            prev.some((f) => f.id === newFine.id) ? prev : [newFine, ...prev]
-          );
-        }
-      }
+      if (!location) throw new Error('Lokasi GPS diperlukan untuk presensi.');
+      const { attendanceDoc, fineDoc } = await submitVerifiedCheckIn({
+        sessionId, latitude: location.latitude, longitude: location.longitude, accuracy: location.accuracy,
+      });
+      setAttendances(prev => [...prev.filter(item => item.id !== attendanceDoc.id), attendanceDoc]);
+      if (fineDoc) setFines(prev => [...prev.filter(item => item.id !== fineDoc.id), fineDoc]);
       markRealtimeSync();
-
       return true;
     },
-    [sessions, schedules, labs, fines, markRealtimeSync],
+    [profile, markRealtimeSync],
   );
 
   // SRS-10: Meninjau dan memberikan keputusan izin praktikan (APPROVED / REJECTED)
@@ -1201,10 +665,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const sessionOfRequest = sessions.find((s) => s.id === existing.sessionId);
 
       if (
-        profile &&
-        isAsprakRole(profile.role) &&
-        sessionOfRequest &&
-        !isAsprakAssignedToSession(sessionOfRequest, profile.id)
+        isFirebaseConfigured && (!profile || !isAsprakRole(profile.role) ||
+        !sessionOfRequest || !isAsprakAssignedToSession(sessionOfRequest, profile.id))
       ) {
         setActionError(
           'Anda tidak memiliki kewenangan untuk meninjau permohonan izin pada sesi milik Asprak lain.'
@@ -1213,9 +675,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       }
 
       const effectiveActorId =
-        actorAssistantId && actorAssistantId !== 'ALL'
+        profile?.id ?? (actorAssistantId && actorAssistantId !== 'ALL'
           ? actorAssistantId
-          : sessionOfRequest?.asprakId || sessionOfRequest?.assistantId || currentAssistantId;
+          : sessionOfRequest?.asprakId || sessionOfRequest?.assistantId || currentAssistantId);
 
       const reviewerUser = users.find((u) => u.id === effectiveActorId);
       const trimmedNote = reviewerNote?.trim() || undefined;
@@ -1224,106 +686,34 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         reviewedBy: effectiveActorId,
         reviewedByName: reviewerUser?.name ?? 'Asisten Lab',
         reviewedAt: now,
-        reviewerNote: trimmedNote,
+        reviewNote: trimmedNote,
       };
 
-      const relatedSchedule = schedules.find((sch) => sch.id === sessionOfRequest?.scheduleId);
-      const matchingLab = sessionOfRequest?.labId
-        ? labs.find((l) => l.id === sessionOfRequest.labId)
-        : findLabForRoom(labs, relatedSchedule?.room);
-      const resolvedLabId = matchingLab?.id ?? sessionOfRequest?.labId ?? 'lab-default';
-
-      const previousAttendancesSnapshot = attendances;
-      const previousFinesSnapshot = fines;
-
-      setReviewingLeaveIds((prev) =>
-        prev.includes(requestId) ? prev : [...prev, requestId]
-      );
-
-      setLeaveRequests((prev) =>
-        prev.map((item) =>
-          item.id === requestId
-            ? {
-              ...item,
-              status: decision,
-              ...metadata,
-            }
-            : item
-        )
-      );
-      setPermissions((prev) =>
-        prev.map((item) =>
-          item.id === requestId
-            ? {
-              ...item,
-              status: decision,
-            }
-            : item
-        )
-      );
-
-      if (decision === 'APPROVED') {
-        const detId = buildAttendanceId(existing.sessionId, existing.userId);
-        const existingAtt = attendances.find((a) => a.id === detId) ?? null;
-        const existingFine = fines.find((f) => f.id === buildFineId(existing.sessionId, existing.userId)) ?? null;
-        const effects = prepareLeaveApprovalEffects({
-          sessionId: existing.sessionId,
-          studentId: existing.userId,
-          labId: resolvedLabId,
-          reviewedAt: now,
-          leaveRequestId: requestId,
-          existingAttendance: existingAtt,
-          existingFine,
-        });
-
-        setAttendances((prev) => {
-          const filtered = prev.filter((a) => a.id !== effects.excusedAttendance.id);
-          return [...filtered, effects.excusedAttendance];
-        });
-
-        if (effects.fineWaiver?.allowed) {
-          const waivedFine = effects.fineWaiver.fine;
-          setFines((prev) =>
-            prev.map((f) => (f.id === waivedFine.id ? waivedFine : f))
-          );
-        }
-      }
-
-      markRealtimeSync();
-
+      if (!isFirebaseConfigured || (decision !== 'APPROVED' && decision !== 'REJECTED')) return false;
+      setReviewingLeaveIds(prev => [...prev, requestId]);
       try {
-        if (isFirebaseConfigured && (decision === 'APPROVED' || decision === 'REJECTED')) {
-          await firestoreReviewLeaveAndWaiveFineTransaction({
-            requestId,
-            decision,
-            sessionId: existing.sessionId,
-            studentId: existing.userId,
-            labId: resolvedLabId,
-            metadata,
-          });
+        const result = await firestoreReviewLeaveAndWaiveFineTransaction({
+          requestId, decision, sessionId: existing.sessionId, studentId: existing.userId, metadata,
+        });
+        setLeaveRequests(prev => prev.map(item => item.id === requestId
+          ? { ...item, status: decision, ...metadata, reviewerNote: metadata.reviewNote } : item));
+        setPermissions(prev => prev.map(item => item.id === requestId ? { ...item, status: decision } : item));
+        const { excusedAttendance, waivedFine } = result;
+        if (excusedAttendance) {
+          setAttendances(prev => [...prev.filter(item => item.id !== excusedAttendance.id), excusedAttendance]);
         }
-
-        if (isFirebaseConfigured) queueCommittedPush("leave_decision", requestId);
-
+        if (waivedFine) setFines(prev => [...prev.filter(item => item.id !== waivedFine.id), waivedFine]);
+        markRealtimeSync();
+        queueCommittedPush("leave_decision", requestId);
         return true;
       } catch (err) {
-        const message =
-          err instanceof Error
-            ? err.message
-            : 'Gagal memproses keputusan izin praktikan.';
-        console.warn('[SessionContext] Gagal memperbarui keputusan izin, rollback:', err);
-        setActionError(message);
-        setLeaveRequests((prev) =>
-          prev.map((item) => (item.id === requestId ? existing : item))
-        );
-        setAttendances(previousAttendancesSnapshot);
-        setFines(previousFinesSnapshot);
+        setActionError(err instanceof Error ? err.message : 'Gagal memproses keputusan izin praktikan.');
         return false;
       } finally {
         setReviewingLeaveIds((prev) => prev.filter((id) => id !== requestId));
       }
     },
-    [leaveRequests, sessions, schedules, labs, attendances, fines, users, profile, currentAssistantId, markRealtimeSync]
+    [leaveRequests, sessions, users, profile, currentAssistantId, markRealtimeSync]
   );
 
   const getSessionLeaveRequests = useCallback(
@@ -1411,21 +801,24 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   // Mengajukan izin baru dengan analisis AI sentimen dan persistensi Firestore
   const addPermission = useCallback(
-    (data: {
+    async (data: {
       sessionId: string;
       reason: string;
       sentiment?: SentimentLabel;
       category?: PermissionCategory;
       aiAnalysis?: string;
-    }): Permission => {
-      const student = users.find((u) => u.id === currentStudentId);
+    }): Promise<Permission> => {
+      if (profile?.role !== 'praktikan') throw new Error('Hanya Praktikan yang dapat mengajukan izin.');
+      const student = profile;
+      const session = sessions.find(item => item.id === data.sessionId);
+      if (!session?.labId) throw new Error('Kelas sesi tidak tersedia.');
       const now = new Date().toISOString();
-      const requestId = `leave-${data.sessionId}-${currentStudentId}-${Date.now()}`;
+      const requestId = `leave-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
       const newPermission: Permission = {
         id: requestId,
         sessionId: data.sessionId,
-        userId: currentStudentId,
+        userId: student.id,
         studentName: student?.name ?? 'Praktikan',
         studentEmail: student?.email ?? 'praktikan@example.test',
         reason: data.reason,
@@ -1439,10 +832,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const newLeaveRequest: LeaveRequest = {
         id: requestId,
         sessionId: data.sessionId,
-        userId: currentStudentId,
+        userId: student.id,
+        labId: session.labId,
         userName: student?.name ?? 'Praktikan',
         userEmail: student?.email ?? 'praktikan@example.test',
-        category: (data.category as LeaveCategory) || 'LAINNYA',
+        category: data.category === 'AKADEMIK' ? 'IZIN_AKADEMIK' :
+          data.category === 'SAKIT' || data.category === 'DISPENSASI' || data.category === 'IZIN_AKADEMIK'
+            ? data.category : 'LAINNYA',
         reason: data.reason,
         status: 'PENDING',
         submittedAt: now,
@@ -1450,19 +846,15 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         aiAnalysis: data.aiAnalysis,
       };
 
-      setPermissions((prev) => [newPermission, ...prev]);
-      setLeaveRequests((prev) => [newLeaveRequest, ...prev]);
+      if (!isFirebaseConfigured) throw new Error('Firestore belum dikonfigurasi.');
+      await firestoreSubmitLeaveRequest(newLeaveRequest);
+      setPermissions((prev) => prev.some(item => item.id === requestId) ? prev : [newPermission, ...prev]);
+      setLeaveRequests((prev) => prev.some(item => item.id === requestId) ? prev : [newLeaveRequest, ...prev]);
       markRealtimeSync();
-
-      if (isFirebaseConfigured) {
-        firestoreSubmitLeaveRequest(newLeaveRequest).catch((err) => {
-          console.warn('[SessionContext] Gagal menyimpan izin ke Firestore:', err);
-        });
-      }
 
       return newPermission;
     },
-    [currentStudentId, users, markRealtimeSync]
+    [profile, sessions, markRealtimeSync]
   );
 
   // SRS-11: Filter riwayat izin milik praktikan tertentu
@@ -1474,19 +866,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   );
 
   // SRS-10: Memperbarui status izin (APPROVED/REJECTED) oleh asisten
-  const updatePermissionStatus = useCallback(
-    (permissionId: string, status: PermissionStatus) => {
-      setPermissions((prev) =>
-        prev.map((p) => (p.id === permissionId ? { ...p, status } : p))
-      );
-      setLeaveRequests((prev) =>
-        prev.map((l) => (l.id === permissionId ? { ...l, status } : l))
-      );
-    },
-    []
-  );
-
-  // SRS-07 Sprint 3: Pengelolaan Lokasi Laboratorium (CRUD Labs)
   const createLab = useCallback(
     async (input: LabFormInput): Promise<Lab> => {
       if (!input.name || input.name.trim().length === 0) {
@@ -1751,9 +1130,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       isFirestoreConnected,
       currentAssistantId: isAsprakRole(profile?.role) ? profile!.id : currentAssistantId,
       setCurrentAssistantId,
-      createClass,
-      updateClass,
-      deleteClass,
       createSessionSchedule,
       updateSessionSchedule,
       deleteSessionSchedule,
@@ -1784,8 +1160,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setCurrentStudentId,
       addPermission,
       getPermissionsByUser,
-      updatePermissionStatus,
       labs,
+      rooms,
       createLab,
       updateLab,
       deleteLab,
@@ -1816,9 +1192,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       isFirestoreConnected,
       profile,
       currentAssistantId,
-      createClass,
-      updateClass,
-      deleteClass,
       createSessionSchedule,
       updateSessionSchedule,
       deleteSessionSchedule,
@@ -1848,8 +1221,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       currentStudentId,
       addPermission,
       getPermissionsByUser,
-      updatePermissionStatus,
       labs,
+      rooms,
       createLab,
       updateLab,
       deleteLab,

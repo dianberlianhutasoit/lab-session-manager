@@ -22,7 +22,7 @@ import { LaboraColors } from '@/constants/theme';
 
 /** Lab (ruangan) yang sudah terdaftar: nama lab, gedungnya, dan titik geofence. */
 export interface RoomOption {
-  /** ID ruangan (koleksi rooms); data lama memakai awalan "legacy:" */
+  /** ID ruangan (koleksi rooms) */
   key: string;
   /** Nama lab, mis. "Lab A" */
   name: string;
@@ -135,6 +135,10 @@ function SessionFormContent({
   const [labQuery, setLabQuery] = useState(() =>
     isEditMode ? editingClass?.room?.name ?? '' : ''
   );
+  // ID ruangan terpilih: nama lab boleh sama di gedung berbeda (unik = nama + gedung)
+  const [selectedRoomKey, setSelectedRoomKey] = useState(() =>
+    isEditMode ? editingClass?.room?.key ?? '' : ''
+  );
   const [labFocused, setLabFocused] = useState(false);
 
   // Mode Tambah Sesi
@@ -155,9 +159,9 @@ function SessionFormContent({
 
   const normalizedLab = labQuery.trim().toLowerCase();
   // Lab dianggap "ditemukan" bila namanya sama persis (tanpa beda huruf besar/kecil)
-  const matchedRoom = normalizedLab
-    ? rooms.find((r) => r.name.trim().toLowerCase() === normalizedLab) ?? null
-    : null;
+  const exactRooms = rooms.filter(room => room.name.trim().toLowerCase() === normalizedLab);
+  const matchedRoom = exactRooms.find(room => room.key === selectedRoomKey) ??
+    (exactRooms.length === 1 ? exactRooms[0] : null);
   const labSuggestions =
     normalizedLab && !matchedRoom
       ? rooms
@@ -188,6 +192,7 @@ function SessionFormContent({
 
   const handleSelectRoom = (room: RoomOption) => {
     setLabQuery(room.name);
+    setSelectedRoomKey(room.key);
     setError(null);
   };
 
@@ -381,14 +386,14 @@ function SessionFormContent({
                   placeholder="Contoh: Lab Komputer 1"
                   placeholderTextColor={LaboraColors.textMuted}
                   value={labQuery}
-                  onChangeText={setLabQuery}
+                  onChangeText={value => { setSelectedRoomKey(''); setLabQuery(value); }}
                   onFocus={() => setLabFocused(true)}
                   onBlur={() => setLabFocused(false)}
                   autoCorrect={false}
                 />
                 {labQuery ? (
                   <TouchableOpacity
-                    onPress={() => setLabQuery('')}
+                    onPress={() => { setSelectedRoomKey(''); setLabQuery(''); }}
                     hitSlop={8}
                     style={styles.labClearBtn}
                   >

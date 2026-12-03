@@ -1,74 +1,19 @@
-import { db, isFirebaseConfigured } from '@/config/firebase';
+import { db } from '@/config/firebase';
 import { COLLECTIONS, stripUndefined } from "@/services/firestore-service";
 import type {
   AttendanceDoc,
-  Attendance,
   FineDoc,
   LeaveStatus,
-  SessionConfigSnapshot,
 } from "@/types";
 import { doc, runTransaction } from "firebase/firestore";
-import { requireSessionConfigSnapshot } from "@/features/asprak/services/session-snapshot-helpers";
-import { submitVerifiedCheckIn } from './attendance-api';
 import {
   buildAttendanceId,
   buildFineId,
 } from "@/features/presensi/fine-rules";
 import {
-  prepareCheckInWithFine,
   prepareLeaveApprovalEffects,
 } from "./attendance-fine-helpers";
 
-export interface CheckInWithFineTransactionInput {
-  sessionId: string;
-  studentId: string;
-  labId?: string;
-  checkedInAt: string;
-  startAtFallback?: string;
-  configFallback?: SessionConfigSnapshot;
-  /** Legacy projection kept atomic during the transition to the Sprint 4 schema. */
-  legacyRecord: Attendance;
-  location: { latitude: number; longitude: number; accuracy?: number | null };
-}
-
-export interface CheckInWithFineTransactionResult {
-  attendanceDoc: AttendanceDoc;
-  fineDoc: FineDoc | null;
-  legacyRecord: Attendance;
-}
-
-/**
- * Mencatat presensi praktikan (`attendances/{sessionId}_{studentId}`) sekaligus
- * mengevaluasi keterlambatan dan menerbitkan tagihan denda deterministik (`fines/{sessionId}_{studentId}`)
- * di dalam satu transaksi Firestore yang atomik dan idempoten.
- */
-export async function firestoreCheckInWithFineTransaction(
-  input: CheckInWithFineTransactionInput
-): Promise<CheckInWithFineTransactionResult> {
-  const fallbackStartAt = input.startAtFallback ?? input.checkedInAt;
-  const fallbackLabId = input.labId?.trim() || "lab-default";
-
-  if (!isFirebaseConfigured || !db) {
-    if (isFirebaseConfigured) throw new Error('Firebase Firestore belum siap.');
-    const resolvedOfflineConfig = requireSessionConfigSnapshot(
-      null,
-      input.configFallback
-    );
-    return {
-      ...prepareCheckInWithFine({
-        sessionId: input.sessionId,
-        studentId: input.studentId,
-        labId: fallbackLabId,
-        sessionStartAt: fallbackStartAt,
-        checkedInAt: input.checkedInAt,
-        configSnapshot: resolvedOfflineConfig,
-      }),
-      legacyRecord: input.legacyRecord,
-    };
-  }
-
-  return submitVerifiedCheckIn({ sessionId: input.sessionId, ...input.location });
-}
 
 export interface ReviewLeaveAndWaiveFineInput {
   requestId: string;
@@ -80,7 +25,7 @@ export interface ReviewLeaveAndWaiveFineInput {
     reviewedBy: string;
     reviewedByName: string;
     reviewedAt: string;
-    reviewerNote?: string;
+    reviewNote?: string;
   };
 }
 
@@ -99,21 +44,7 @@ export interface ReviewLeaveAndWaiveFineResult {
 export async function firestoreReviewLeaveAndWaiveFineTransaction(
   input: ReviewLeaveAndWaiveFineInput
 ): Promise<ReviewLeaveAndWaiveFineResult> {
-  if (!db) {
-    if (input.decision !== "APPROVED") {
-      return { excusedAttendance: null, waivedFine: null };
-    }
-    const effects = prepareLeaveApprovalEffects({
-      sessionId: input.sessionId,
-      studentId: input.studentId,
-      labId: input.labId?.trim() || "lab-default",
-      reviewedAt: input.metadata.reviewedAt,
-    });
-    return {
-      excusedAttendance: effects.excusedAttendance,
-      waivedFine: effects.fineWaiver?.allowed ? effects.fineWaiver.fine : null,
-    };
-  }
+  if (!db) throw new Error("Firestore tidak tersedia.");
 
   const firestoreDb = db;
   const leaveRef = doc(firestoreDb, COLLECTIONS.LEAVE_REQUESTS, input.requestId);
@@ -121,11 +52,6 @@ export async function firestoreReviewLeaveAndWaiveFineTransaction(
   const fineDocId = buildFineId(input.sessionId, input.studentId);
   const attendanceRef = doc(firestoreDb, COLLECTIONS.ATTENDANCES, docId);
   const fineRef = doc(firestoreDb, COLLECTIONS.FINES, fineDocId);
-  const legacyAttendanceRef = doc(
-    firestoreDb,
-    COLLECTIONS.ATTENDANCE,
-    `attendance-${input.sessionId}-${input.studentId}`
-  );
 
   return runTransaction(firestoreDb, async (transaction) => {
     const leaveSnap = await transaction.get(leaveRef);
@@ -144,10 +70,6 @@ export async function firestoreReviewLeaveAndWaiveFineTransaction(
       input.decision === "APPROVED" ? await transaction.get(attendanceRef) : null;
     const fineSnap =
       input.decision === "APPROVED" ? await transaction.get(fineRef) : null;
-    const legacyAttendanceSnap =
-      input.decision === "APPROVED"
-        ? await transaction.get(legacyAttendanceRef)
-        : null;
 
     if (
       input.decision === "APPROVED" &&
@@ -159,6 +81,14 @@ export async function firestoreReviewLeaveAndWaiveFineTransaction(
       );
     }
 
+    const sessionData = input.decision === "APPROVED"
+      ? (await transaction.get(doc(firestoreDb, COLLECTIONS.SESSIONS, input.sessionId))).data()
+      : undefined;
+    const labId = typeof sessionData?.labId === "string" ? sessionData.labId : "";
+    if (input.decision === "APPROVED" && !labId) {
+      throw new Error("Kelas sesi tidak tersedia untuk persetujuan izin.");
+    }
+
     transaction.update(
         leaveRef,
         stripUndefined({
@@ -166,7 +96,7 @@ export async function firestoreReviewLeaveAndWaiveFineTransaction(
           reviewedBy: input.metadata.reviewedBy,
           reviewedByName: input.metadata.reviewedByName,
           reviewedAt: input.metadata.reviewedAt,
-          reviewerNote: input.metadata.reviewerNote,
+          reviewNote: input.metadata.reviewNote,
         })
       );
 
@@ -184,16 +114,17 @@ export async function firestoreReviewLeaveAndWaiveFineTransaction(
     const effects = prepareLeaveApprovalEffects({
       sessionId: input.sessionId,
       studentId: input.studentId,
-      labId: input.labId?.trim() || existingAttendance?.labId || "lab-default",
+      labId,
       reviewedAt: input.metadata.reviewedAt,
       leaveRequestId: input.requestId,
       existingAttendance,
       existingFine,
     });
 
-    transaction.set(attendanceRef, stripUndefined(effects.excusedAttendance));
-    if (legacyAttendanceSnap?.exists()) {
-      transaction.delete(legacyAttendanceRef);
+    if (existingAttendance) {
+      transaction.update(attendanceRef, { status: "EXCUSED", leaveRequestId: input.requestId });
+    } else {
+      transaction.set(attendanceRef, stripUndefined(effects.excusedAttendance));
     }
 
     let waivedFine: FineDoc | null = null;

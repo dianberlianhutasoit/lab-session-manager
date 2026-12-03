@@ -172,7 +172,7 @@ export default function SessionDetailScreen() {
 
   const isOpen = session.status === 'OPEN';
   const assigned = isAsprakAssignedToSession(session, profile?.id);
-  const hasRequiredData = Boolean(session.labId && session.startAt && (!isOpen || session.configSnapshot));
+  const hasRequiredData = Boolean(session.labId && session.startAt && (!isOpen || session.snapshot));
   const isUpdating = updatingSessionIds.includes(session.id);
   const canOpen = assigned && hasRequiredData && !isUpdating && session.status === 'SCHEDULED';
   const canClose = assigned && hasRequiredData && !isUpdating && isOpen;

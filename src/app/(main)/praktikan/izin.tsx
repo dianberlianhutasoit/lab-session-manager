@@ -41,48 +41,21 @@ interface SessionOption {
 export default function IzinScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
-  const { schedules, sessions, classes, addPermission } = useSessionContext();
-
-  // Daftar sesi praktikan yang tersedia
-  const availableSessions: SessionOption[] = useMemo(() => {
-    const list: SessionOption[] = [];
-
-    // Ambil dari sesi & jadwal database jika ada
-    sessions.forEach((sess) => {
-      const sch = schedules.find((s) => s.id === sess.scheduleId);
-      const cls = classes.find((c) => c.id === sch?.classId);
-      if (sch) {
-        list.push({
-          id: sess.id,
-          courseTitle: sch.title || 'Praktikum Basis Data',
-          sessionNumber: sch.sessionNumber || 5,
-          className: sch.className || cls?.className || 'IF-2A',
-          dateStr: sch.date ? 'Selasa, 21 Jan 2025' : 'Selasa, 21 Jan 2025',
-          timeStr: `${sch.startTime || '13.00'}–${sch.endTime || '15.00'} WIB`,
-          roomStr: sch.room || 'Lab. Basis Data (D.203)',
-        });
-      }
+  const { schedules, sessions, labMembers, currentStudentId, addPermission } = useSessionContext();
+  const availableSessions = useMemo<SessionOption[]>(() => {
+    const labIds = new Set(labMembers.filter(member => member.userId === currentStudentId &&
+      member.role === 'praktikan' && member.isActive !== false).map(member => member.labId));
+    return sessions.flatMap(sess => {
+      if (!sess.labId || !labIds.has(sess.labId)) return [];
+      const sch = schedules.find(item => item.id === sess.scheduleId);
+      if (!sch) return [];
+      return [{ id: sess.id, courseTitle: sch.title, sessionNumber: sch.sessionNumber ?? 0,
+        className: sch.className ?? '–', dateStr: sch.date,
+        timeStr: `${sch.startTime}–${sch.endTime} WIB`, roomStr: sch.room }];
     });
-
-    // Fallback default sesi jika data kosong sesuai tampilan mockup
-    if (list.length === 0) {
-      list.push({
-        id: 'default-session-001',
-        courseTitle: 'Praktikum Basis Data',
-        sessionNumber: 5,
-        className: 'IF-2A',
-        dateStr: 'Selasa, 21 Jan 2025',
-        timeStr: '13.00–15.00 WIB',
-        roomStr: 'Lab. Basis Data (D.203)',
-      });
-    }
-
-    return list;
-  }, [sessions, schedules, classes]);
-
-  const [selectedSession, setSelectedSession] = useState<SessionOption>(
-    availableSessions[0]
-  );
+  }, [sessions, schedules, labMembers, currentStudentId]);
+  const [selectedSessionId, setSelectedSessionId] = useState('');
+  const selectedSession = availableSessions.find(item => item.id === selectedSessionId) ?? availableSessions[0];
   const [isSessionModalVisible, setIsSessionModalVisible] = useState(false);
 
   // Form state
@@ -157,7 +130,8 @@ export default function IzinScreen() {
   };
 
   // Submit pengajuan izin
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (!selectedSession) return;
     if (reason.trim().length < 5) {
       Alert.alert(
         'Alasan Belum Lengkap',
@@ -170,7 +144,7 @@ export default function IzinScreen() {
 
     try {
       if (addPermission) {
-        addPermission({
+        await addPermission({
           sessionId: selectedSession.id,
           reason: reason.trim(),
           category: detectedCategory.category,
@@ -251,7 +225,7 @@ export default function IzinScreen() {
           showsVerticalScrollIndicator={false}
         >
           {/* ================= 3. CARD RINGKASAN SESI PRAKTIKUM ================= */}
-          <View style={styles.sessionCard}>
+          {selectedSession && <View style={styles.sessionCard}>
             {/* Soft pink wave accent */}
             <View style={styles.sessionCardAccent} />
 
@@ -294,6 +268,7 @@ export default function IzinScreen() {
             </View>
           </View>
 
+          }
           {/* ================= 4. FIELD: PILIH SESI ================= */}
           <View style={styles.formGroup}>
             <Text style={styles.fieldLabel}>
@@ -306,8 +281,7 @@ export default function IzinScreen() {
               activeOpacity={0.7}
             >
               <Text style={styles.dropdownText} numberOfLines={1}>
-                {selectedSession.courseTitle} – Pertemuan ke-
-                {selectedSession.sessionNumber} ({selectedSession.className})
+                {selectedSession ? `${selectedSession.courseTitle} – Pertemuan ke-${selectedSession.sessionNumber} (${selectedSession.className})` : 'Tidak ada sesi yang dapat dipilih'}
               </Text>
               <Ionicons name="chevron-down" size={18} color="#64748B" />
             </TouchableOpacity>
@@ -435,7 +409,7 @@ export default function IzinScreen() {
               isSubmitting && { opacity: 0.7 },
             ]}
             onPress={handleSubmit}
-            disabled={isSubmitting}
+            disabled={isSubmitting || !selectedSession}
             activeOpacity={0.8}
           >
             <Ionicons
@@ -479,10 +453,10 @@ export default function IzinScreen() {
                 key={item.id}
                 style={[
                   styles.sessionModalItem,
-                  selectedSession.id === item.id && styles.sessionModalItemActive,
+                  selectedSession?.id === item.id && styles.sessionModalItemActive,
                 ]}
                 onPress={() => {
-                  setSelectedSession(item);
+                  setSelectedSessionId(item.id);
                   setIsSessionModalVisible(false);
                 }}
               >
@@ -494,7 +468,7 @@ export default function IzinScreen() {
                     Pertemuan ke-{item.sessionNumber} ({item.className}) • {item.dateStr}
                   </Text>
                 </View>
-                {selectedSession.id === item.id ? (
+                {selectedSession?.id === item.id ? (
                   <Ionicons name="checkmark-circle" size={20} color={COLOR_MAROON} />
                 ) : null}
               </TouchableOpacity>

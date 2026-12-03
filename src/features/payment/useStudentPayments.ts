@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   collection,
+  doc,
   getDocs,
   onSnapshot,
   query,
@@ -97,37 +98,32 @@ export function useStudentPayments() {
     return unsubscribe;
   }, [studentId]);
 
-  // Read-only listener untuk sessions agar nama & tanggal sesi bisa ditampilkan
+  const fineSessionIds = useMemo(() => [...new Set(fines.map(fine => fine.sessionId))].sort().join('\n'), [fines]);
+  // Baca hanya sesi yang dirujuk oleh tagihan milik pengguna.
   useEffect(() => {
     if (!studentId) return;
-
-    const unsubscribe = onSnapshot(
-      collection(firestore, SESSIONS_COLLECTION),
-      (snapshot) => {
-        const map: Record<string, PaymentSessionInfo> = {};
-        snapshot.docs.forEach((docSnap) => {
-          const data = docSnap.data() as Omit<PaymentSessionInfo, 'id'>;
-          map[docSnap.id] = { id: docSnap.id, ...data };
-        });
-        setSessionsMap(map);
+    const map: Record<string, PaymentSessionInfo> = {};
+    const unsubscribers = fineSessionIds.split('\n').filter(Boolean).map(id => onSnapshot(
+      doc(firestore, SESSIONS_COLLECTION, id),
+      snapshot => {
+        const data = snapshot.data() as Omit<PaymentSessionInfo, 'id'> | undefined;
+        if (data) map[id] = { id, ...data };
+        else delete map[id];
+        setSessionsMap({ ...map });
       },
-      (err) => {
-        console.warn('[Payment] Gagal memuat info sesi:', err);
-      },
-    );
-
-    return unsubscribe;
-  }, [studentId]);
+      err => { console.warn('[Payment] Gagal memuat info sesi:', err); },
+    ));
+    return () => unsubscribers.forEach(unsubscribe => unsubscribe());
+  }, [studentId, fineSessionIds]);
 
   const refresh = useCallback(async () => {
     if (!studentId) return;
     setRefreshing(true);
     setError(null);
     try {
-      const [finesSnap, paymentsSnap, sessionsSnap] = await Promise.all([
+      const [finesSnap, paymentsSnap] = await Promise.all([
         getDocs(query(collection(firestore, FINES_COLLECTION), where('studentId', '==', studentId))),
         getDocs(query(collection(firestore, PAYMENTS_COLLECTION), where('studentId', '==', studentId))),
-        getDocs(collection(firestore, SESSIONS_COLLECTION)),
       ]);
 
       setFines(
@@ -141,11 +137,6 @@ export function useStudentPayments() {
         ),
       );
 
-      const map: Record<string, PaymentSessionInfo> = {};
-      sessionsSnap.docs.forEach((d) => {
-        map[d.id] = { id: d.id, ...(d.data() as Omit<PaymentSessionInfo, 'id'>) };
-      });
-      setSessionsMap(map);
     } catch (err) {
       console.warn('[Payment] Gagal menyegarkan data pembayaran:', err);
       setError('Gagal menyegarkan data tagihan & pembayaran.');

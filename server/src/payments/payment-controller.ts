@@ -134,6 +134,7 @@ export async function handleChargePayment(req: Request, res: Response) {
         orderId,
         amount: validAmount,
         status: 'pending' as const,
+        provider: 'midtrans',
         createdAt: now,
       };
       transaction.set(paymentRef, payment);

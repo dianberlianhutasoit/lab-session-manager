@@ -28,8 +28,7 @@ pushRouter.post('/event', requireFirebaseUser, async (req, res) => {
     const session = isSchedule ? source : (await db.collection('sessions').doc(sessionId).get()).data();
     const labId = session?.labId;
     const role = (await db.collection('users').doc(uid).get()).data()?.role;
-    const assigned = role === 'asprak' &&
-      (session?.asprakId === uid || session?.assistantId === uid);
+    const assigned = role === 'asprak' && (session?.asprakId === uid || session?.substituteAsprakId === uid);
     if (!session || typeof labId !== 'string' || !labId || labId.includes('/')) {
       res.sendStatus(404);
       return;
@@ -41,7 +40,7 @@ pushRouter.post('/event', requireFirebaseUser, async (req, res) => {
       ? role === 'aslab' && Boolean(lab) && session.lastUpdatedBy === uid
       : assigned && (isLeave
         ? source.reviewedBy === uid && ['APPROVED', 'REJECTED'].includes(source.status)
-        : source.changedBy === uid && source.newStatus === 'OPEN' &&
+        : source.changedBy === uid && session.openedBy === uid && source.newStatus === 'OPEN' &&
           source.previousStatus !== 'OPEN' && session.status === 'OPEN' && session.openedAt === stamp);
     if (!allowed || !recent) {
       res.sendStatus(403);
@@ -51,7 +50,8 @@ pushRouter.post('/event', requireFirebaseUser, async (req, res) => {
       ? [source.userId].filter((id): id is string => typeof id === 'string' && Boolean(id) && !id.includes('/'))
       : [...new Set((await db.collection('labMembers').where('labId', '==', labId).get()).docs
         .map((doc) => doc.data()).filter(isActivePractitioner)
-        .map((member) => member.userId as string))];
+        .map((member) => member.userId as string)
+        .filter(userId => isSchedule || (Array.isArray(session.rosterSnapshot) && session.rosterSnapshot.includes(userId))))];
     const title = isSchedule ? 'Jadwal Praktikum Diperbarui' :
       isLeave ? 'Keputusan Pengajuan Izin' : 'Sesi Praktikum Dibuka';
     const body = isSchedule ? 'Lihat perubahan jadwal di Labora.' : isLeave

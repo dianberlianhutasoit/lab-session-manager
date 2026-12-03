@@ -42,7 +42,7 @@ export function filterSessionsForAsprak<
   const normalizedId = asprakId?.trim();
   if (!normalizedId) return [];
   return sessions.filter(
-    (session) => (session.asprakId || session.assistantId) === normalizedId
+    (session) => isAsprakAssignedToSession(session, normalizedId)
   );
 }
 
@@ -50,12 +50,12 @@ export function filterSessionsForAsprak<
  * Memastikan hanya Asprak yang ditugaskan pada sesi tersebut yang berhak mengelolanya.
  */
 export function isAsprakAssignedToSession(
-  session?: Pick<Session, "assistantId" | "asprakId"> | null,
+  session?: Pick<Session, "assistantId" | "asprakId" | "substituteAsprakId"> | null,
   asprakId?: string | null
 ): boolean {
   const normalizedId = asprakId?.trim();
   if (!session || !normalizedId) return false;
-  return (session.asprakId || session.assistantId) === normalizedId;
+  return (session.asprakId || session.assistantId) === normalizedId || session.substituteAsprakId === normalizedId;
 }
 
 /**
@@ -80,7 +80,7 @@ export function getEffectiveSessionStatus(
  * dari koleksi `attendances`, `fines`, `leave_requests`, `labMembers`, dan `users`.
  */
 export function buildSessionAttendanceRoster(params: {
-  session: Pick<Session, "id" | "labId" | "startAt" | "createdAt" | "openedAt" | "closedAt"> & { status: string };
+  session: Pick<Session, "id" | "labId" | "startAt" | "createdAt" | "openedAt" | "closedAt" | "rosterSnapshot"> & { status: string };
   attendanceDocs: AttendanceDoc[];
   legacyRecords?: AttendanceRecord[];
   fines: FineDoc[];
@@ -139,7 +139,7 @@ export function buildSessionAttendanceRoster(params: {
   }
 
   // Pastikan mahasiswa yang sudah memiliki check-in, izin, atau denda tetap muncul
-  const relevantIds = new Set<string>(practitionerMap.keys());
+  const relevantIds = new Set<string>(session.rosterSnapshot ?? practitionerMap.keys());
   sessionAttDocs.forEach((a) => relevantIds.add(a.studentId));
   legacyRecords.forEach((r) => relevantIds.add(r.userId));
   sessionLeaves.forEach((l) => relevantIds.add(l.userId));
