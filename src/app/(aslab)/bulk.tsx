@@ -50,12 +50,10 @@ const COLOR_CARD_BORDER = '#F1E9E9';
 const COLOR_GREEN = '#16A34A';
 const COLOR_RED = '#DC2626';
 
-type IconName = keyof typeof Ionicons.glyphMap;
-
-const IMPORT_TYPES: { key: BulkImportType; label: string; icon: IconName }[] = [
-  { key: 'labs', label: 'Import\nKelas', icon: 'layers-outline' },
-  { key: 'praktikan', label: 'Import\nPraktikan', icon: 'people-outline' },
-  { key: 'asprak', label: 'Import\nAsprak', icon: 'school-outline' },
+const IMPORT_TYPES: { key: BulkImportType; label: string }[] = [
+  { key: 'labs', label: 'Kelas' },
+  { key: 'praktikan', label: 'Praktikan' },
+  { key: 'asprak', label: 'Asprak' },
 ];
 
 /** Baris tabel review yang seragam untuk mode lab & anggota. */
@@ -430,8 +428,9 @@ export default function AslabBulkInsertScreen() {
                 onPress={() => switchType(t.key)}
                 activeOpacity={0.85}
               >
-                <Ionicons name={t.icon} size={26} color={COLOR_MAROON} />
-                <Text style={[styles.typeLabel, active && styles.typeLabelActive]}>{t.label}</Text>
+                <Text style={[styles.typeLabel, active && styles.typeLabelActive]} numberOfLines={1}>
+                  {t.label}
+                </Text>
               </TouchableOpacity>
             );
           })}
@@ -736,34 +735,32 @@ const styles = StyleSheet.create({
   },
 
   /* Pilih jenis import */
+  /* Satu badge panjang berisi 3 opsi (segmented) */
   typeRow: {
     flexDirection: 'row',
-    gap: s(10),
-  },
-  typeCard: {
-    flex: 1,
-    alignItems: 'center',
-    gap: s(6),
-    paddingVertical: s(14),
-    paddingHorizontal: s(6),
-    borderRadius: s(16),
+    padding: s(4),
+    borderRadius: s(999),
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: COLOR_CARD_BORDER,
   },
+  typeCard: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: s(8),
+    borderRadius: s(999),
+  },
   typeCardActive: {
-    backgroundColor: '#FDF2F4',
-    borderColor: COLOR_MAROON,
-    borderWidth: 1.5,
+    backgroundColor: COLOR_MAROON,
   },
   typeLabel: {
-    fontSize: s(12),
+    fontSize: s(12.5),
     fontWeight: '600',
-    color: COLOR_TEXT_DARK,
-    textAlign: 'center',
+    color: COLOR_TEXT_MUTED,
   },
   typeLabelActive: {
-    color: COLOR_MAROON,
+    color: '#FFFFFF',
     fontWeight: '700',
   },
 
