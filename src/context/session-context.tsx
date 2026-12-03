@@ -21,7 +21,11 @@ import {
   resolveSessionConfigSnapshotOptional,
 } from "@/features/asprak/services/session-snapshot-helpers";
 import { changeCanonicalSessionStatus, firestoreSaveCanonicalSession } from "@/features/asprak/services/session-api";
-import { adaptSession, sessionScheduleView } from "@/features/asprak/services/canonical-session";
+import {
+  adaptSession,
+  sessionScheduleView,
+  type SessionViewContext,
+} from "@/features/asprak/services/canonical-session";
 import { buildFineId } from "@/features/presensi/fine-rules";
 import {
   firestoreReviewLeaveAndWaiveFineTransaction,
@@ -202,10 +206,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [updatingSessionIds, setUpdatingSessionIds] = useState<string[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [attendances, setAttendances] = useState<AttendanceDoc[]>([]);
-  // Adaptasi bentuk untuk layar yang masih memakai userId/recordedAt.
+  // Adaptasi bentuk untuk layar yang masih memakai userId/recordedAt. Status dan keterlambatan
+  // dibawa dari server agar semua layar memakai isLate yang sama (bukan menghitung ulang).
   const attendance = useMemo<Attendance[]>(() => attendances.flatMap(item => item.checkedInAt ? [{
     id: item.id, sessionId: item.sessionId, userId: item.studentId, recordedAt: item.checkedInAt,
     latitude: item.latitude, longitude: item.longitude, distanceMeters: item.distanceMeters, method: item.method,
+    status: item.status, isLate: item.isLate === true,
+    lateMinutes: typeof item.lateMinutes === 'number' ? item.lateMinutes : 0,
   }] : []), [attendances]);
   const [fines, setFines] = useState<FineDoc[]>([]);
   const [courses, setCourses] = useState<CourseDoc[]>([]);
@@ -224,12 +231,20 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     return { id: lab.id, courseCode: course?.code ?? '', title: course?.name ?? lab.name,
       className: lab.name, room: lab.id, assistantId: assigned?.userId ?? '', capacity: lab.capacity };
   }), [labs, courses, labMembers]);
-  const schedules = useMemo(() => sessions.flatMap(session => {
+  // Identitas tampilan sesi: praktikum dari courses, kelas dari labs, ruangan dari rooms (session.roomId)
+  const sessionViewContext = useCallback((session: Session): SessionViewContext => {
     const course = courses.find(value => value.id === session.courseId);
     const lab = labRecords.find(value => value.id === session.labId);
-    const view = sessionScheduleView(session, course?.code ?? '', lab?.name ?? 'Kelas');
+    const room = session.roomId ? rooms.find(value => value.id === session.roomId) : undefined;
+    return {
+      courseCode: course?.code ?? '', labName: lab?.name ?? 'Kelas',
+      courseName: course?.name, roomName: room?.name, building: room?.building,
+    };
+  }, [courses, labRecords, rooms]);
+  const schedules = useMemo(() => sessions.flatMap(session => {
+    const view = sessionScheduleView(session, sessionViewContext(session));
     return view ? [view] : [];
-  }), [sessions, courses, labRecords]);
+  }), [sessions, sessionViewContext]);
   const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
   const [reviewingLeaveIds, setReviewingLeaveIds] = useState<string[]>([]);
   const [lastRealtimeSyncAt, setLastRealtimeSyncAt] = useState<string>(
@@ -475,10 +490,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const session = adaptSession(id, record);
       setSessions(prev => prev.some(item => item.id === id) ? prev : [...prev, session]);
       markRealtimeSync();
-      return { ...session, schedule: sessionScheduleView(session, input.courseCode, lab.name) ?? undefined,
+      return { ...session, schedule: sessionScheduleView(session, sessionViewContext(session)) ?? undefined,
         assistant, attendanceCount: 0 };
     },
-    [labs, profile, users, markRealtimeSync]
+    [labs, profile, users, markRealtimeSync, sessionViewContext]
   );
 
   // SRS-07: Update Sesi & Jadwal Praktikum

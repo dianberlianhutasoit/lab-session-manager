@@ -262,6 +262,12 @@ export interface Schedule {
   startTime: string;
   endTime: string;
   room: string;
+  /** Nama praktikum (courses.name). Sesi V2 saja. */
+  courseName?: string;
+  /** Nama ruangan tempat sesi (rooms.name dari session.roomId). Sesi V2 saja. */
+  roomName?: string;
+  /** Gedung ruangan (rooms.building). Sesi V2 saja. */
+  building?: string;
 }
 
 /**
@@ -362,6 +368,11 @@ export interface Attendance {
   distanceMeters?: number;
   method?: AttendanceMethod;
   qrCodeToken?: string;
+  /** Status dari server: PRESENT, atau EXCUSED bila hadir lalu izinnya disetujui. */
+  status?: AttendanceCheckInStatus;
+  /** Keterlambatan dihitung server saat check-in (toleransi dari snapshot sesi). */
+  isLate?: boolean;
+  lateMinutes?: number;
 }
 
 export interface AttendanceRecord {
