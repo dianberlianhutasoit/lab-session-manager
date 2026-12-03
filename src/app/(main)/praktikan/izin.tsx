@@ -52,9 +52,17 @@ export default function IzinScreen() {
           (sess.status !== 'SCHEDULED' && sess.status !== 'OPEN')) return [];
       const sch = schedules.find(item => item.id === sess.scheduleId);
       if (!sch) return [];
-      return [{ id: sess.id, courseTitle: sch.title, sessionNumber: sch.sessionNumber ?? 0,
-        className: sch.className ?? '–', dateStr: sch.date,
-        timeStr: `${sch.startTime}–${sch.endTime} WIB`, roomStr: sch.room }];
+      // "Sistem Operasi A1": nama praktikum + nama kelas (tanpa dobel bila nama kelas sudah memuatnya)
+      const courseName = sch.courseName?.trim();
+      const labName = sch.className?.trim() ?? '';
+      const classTitle = !courseName ? labName || sch.title
+        : !labName || labName.toLowerCase().startsWith(courseName.toLowerCase()) ? labName || courseName
+          : `${courseName} ${labName}`;
+      const place = [sch.roomName, sch.building && sch.building !== sch.roomName ? sch.building : undefined]
+        .filter(Boolean).join(' · ');
+      return [{ id: sess.id, courseTitle: classTitle, sessionNumber: sch.sessionNumber ?? 0,
+        className: labName || '–', dateStr: sch.date,
+        timeStr: `${sch.startTime}–${sch.endTime} WIB`, roomStr: place || sch.room }];
     });
   }, [sessions, schedules, labMembers, currentStudentId, leaveRequests]);
   const [selectedSessionId, setSelectedSessionId] = useState(sessionId ?? '');
@@ -71,20 +79,22 @@ export default function IzinScreen() {
   } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Deteksi Kategori AI secara otomatis berdasarkan teks alasan
+  // Deteksi Kategori AI secara otomatis berdasarkan teks alasan.
+  // null = belum ada kata kunci yang cocok (termasuk saat alasan masih kosong).
   const detectedCategory = useMemo<{
     label: string;
     category: PermissionCategory;
     icon: keyof typeof Ionicons.glyphMap;
-  }>(() => {
+  } | null>(() => {
     const lower = reason.toLowerCase();
+    if (!lower.trim()) return null;
     if (
       lower.includes('sakit') ||
       lower.includes('demam') ||
       lower.includes('dokter') ||
       lower.includes('flu') ||
       lower.includes('rawat') ||
-      lower.includes('rs') ||
+      /\brs\b/.test(lower) ||
       lower.includes('opname') ||
       lower.includes('pusing')
     ) {
@@ -109,8 +119,7 @@ export default function IzinScreen() {
     ) {
       return { label: 'Urusan Pribadi', category: 'LAINNYA', icon: 'people' };
     }
-    // Default sesuai tampilan referensi: Sakit
-    return { label: 'Sakit', category: 'SAKIT', icon: 'heart' };
+    return null;
   }, [reason]);
 
   // Handle upload attachment (simulasi pemilihan dokumen)
@@ -151,9 +160,10 @@ export default function IzinScreen() {
       await addPermission({
           sessionId: selectedSession.id,
           reason: reason.trim(),
-          category: detectedCategory.category,
+          // Tidak terdeteksi dikirim sebagai LAINNYA (kategori yang diterima server)
+          category: detectedCategory?.category ?? 'LAINNYA',
           sentiment: 'netral',
-          aiAnalysis: `Kategori AI: ${detectedCategory.label}`,
+          aiAnalysis: `Kategori AI: ${detectedCategory?.label ?? 'Lainnya'}`,
       });
 
       Alert.alert(
@@ -244,9 +254,12 @@ export default function IzinScreen() {
                 </Text>
               </View>
 
-              <View style={styles.classBadge}>
-                <Text style={styles.classBadgeText}>{selectedSession.className}</Text>
-              </View>
+              {/* Badge kelas hanya bila nama kelas belum ada di judul */}
+              {!selectedSession.courseTitle.endsWith(selectedSession.className) ? (
+                <View style={styles.classBadge}>
+                  <Text style={styles.classBadgeText}>{selectedSession.className}</Text>
+                </View>
+              ) : null}
             </View>
 
             <View style={styles.sessionCardDivider} />
@@ -284,7 +297,7 @@ export default function IzinScreen() {
               activeOpacity={0.7}
             >
               <Text style={styles.dropdownText} numberOfLines={1}>
-                {selectedSession ? `${selectedSession.courseTitle} – Pertemuan ke-${selectedSession.sessionNumber} (${selectedSession.className})`
+                {selectedSession ? `${selectedSession.courseTitle} – Pertemuan ke-${selectedSession.sessionNumber}`
                   : selectedClosed ? 'Sesi praktikum telah ditutup. Pengajuan izin baru tidak lagi tersedia.'
                     : 'Pilih sesi yang masih menerima pengajuan izin'}
               </Text>
@@ -390,17 +403,31 @@ export default function IzinScreen() {
             </View>
 
             {/* Pill Terdeteksi */}
-            <View style={styles.detectedBadge}>
-              <Ionicons
-                name={detectedCategory.icon}
-                size={13}
-                color="#E11D48"
-                style={{ marginRight: 5 }}
-              />
-              <Text style={styles.detectedBadgeText}>
-                Terdeteksi: {detectedCategory.label}
-              </Text>
-            </View>
+            {detectedCategory ? (
+              <View style={styles.detectedBadge}>
+                <Ionicons
+                  name={detectedCategory.icon}
+                  size={13}
+                  color="#E11D48"
+                  style={{ marginRight: 5 }}
+                />
+                <Text style={styles.detectedBadgeText}>
+                  Terdeteksi: {detectedCategory.label}
+                </Text>
+              </View>
+            ) : (
+              <View style={[styles.detectedBadge, styles.undetectedBadge]}>
+                <Ionicons
+                  name="help-circle-outline"
+                  size={13}
+                  color="#64748B"
+                  style={{ marginRight: 5 }}
+                />
+                <Text style={[styles.detectedBadgeText, styles.undetectedBadgeText]}>
+                  Belum terdeteksi
+                </Text>
+              </View>
+            )}
 
             <Text style={styles.aiDescription}>
               AI membantu mengelompokkan alasan izin berdasarkan isi alasan yang Anda tulis. Hasil ini bersifat bantuan dan tidak menentukan keputusan akhir.
@@ -470,7 +497,7 @@ export default function IzinScreen() {
                     {item.courseTitle}
                   </Text>
                   <Text style={styles.sessionModalItemSub}>
-                    Pertemuan ke-{item.sessionNumber} ({item.className}) • {item.dateStr}
+                    Pertemuan ke-{item.sessionNumber}
                   </Text>
                 </View>
                 {selectedSession?.id === item.id ? (
@@ -780,6 +807,12 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
     color: '#9F1239',
+  },
+  undetectedBadge: {
+    backgroundColor: '#F1F5F9',
+  },
+  undetectedBadgeText: {
+    color: '#64748B',
   },
   aiDescription: {
     fontSize: 11,
