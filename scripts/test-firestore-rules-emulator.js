@@ -385,6 +385,68 @@ async function main() {
   await expectAccess('Snapshot tidak dapat berubah saat tutup sesi', 403,
     () => closeLinked({ ...geofence, radiusMeters: 60 }));
   await expectAccess('Tutup sesi mempertahankan snapshot lama', 200, () => closeLinked());
+  const canonicalId = `${linkedLab}_p1`;
+  await putDocument('labMembers', `${linkedLab}_${asprakA.uid}`, {
+    labId: linkedLab, userId: asprakA.uid, role: 'asprak', isActive: true,
+  });
+  const canonical = { labId: linkedLab, courseId: linkedCourse, roomId, asprakId: asprakA.uid,
+    sessionNumber: 1, startAt: '2026-12-03T02:00:00.000Z', endAt: '2026-12-03T03:00:00.000Z',
+    status: 'SCHEDULED', createdAt: now };
+  createdDocuments.push(['sessions', canonicalId], ['session_status_logs', canonicalId + '_open'],
+    ['session_status_logs', canonicalId + '_close']);
+  await expectAccess('Sesi V2 menolak Asprak tanpa membership', 403,
+    () => writeSingle(aslabA, 'sessions', canonicalId, { ...canonical, asprakId: asprakB.uid }));
+  await expectAccess('Sesi V2 menolak ID alternatif untuk nomor yang sama', 403,
+    () => writeSingle(aslabA, 'sessions', canonicalId + '-dupe', canonical));
+  await expectAccess('Sesi V2 menolak waktu selesai sebelum mulai', 403,
+    () => writeSingle(aslabA, 'sessions', canonicalId, { ...canonical, endAt: '2026-12-03T01:00:00.000Z' }));
+  await expectAccess('Aslab membuat jadwal hanya di sessions', 200,
+    () => writeSingle(aslabA, 'sessions', canonicalId, canonical));
+  await expectAccess('Sesi V2 menolak pemakaian ulang ID pertemuan', 409,
+    () => writeSingle(aslabA, 'sessions', canonicalId, canonical));
+  const racingId = `${linkedLab}_p2`;
+  createdDocuments.push(['sessions', racingId]);
+  const race = await Promise.all(Array.from({ length: 2 }, () =>
+    writeSingle(aslabA, 'sessions', racingId, { ...canonical, sessionNumber: 2 })));
+  assert.deepEqual(race.map(result => result.status).sort(), [200, 409]);
+  await expectAccess('Pembuatan serentak menyisakan satu sesi per nomor pertemuan', 200,
+    async () => race.find(result => result.status === 200));
+  const movedRoom = roomId + '-moved';
+  createdDocuments.push(['rooms', movedRoom]);
+  await expectAccess('Master ruangan baru dapat disiapkan saat sesi terjadwal', 200,
+    () => writeSingle(aslabA, 'rooms', movedRoom, { ...room, radiusMeters: 60 }));
+  await expectAccess('Lab dapat pindah ruangan sebelum sesi dibuka', 200,
+    () => writeSingle(aslabA, 'labs', linkedLab, { roomId: movedRoom }, ['roomId']));
+  const canonicalOpen = { status: 'OPEN', openedAt: now, openedBy: asprakA.uid, roomId: movedRoom,
+    snapshot: { ...geofence, radiusMeters: 60, ...attendanceConfig } };
+  const logFor = (previousStatus, newStatus) => ({
+    sessionId: canonicalId, previousStatus, newStatus, changedAt: now,
+    changedBy: asprakA.uid, isSubstitute: false,
+  });
+  const step = (actor, data, suffix, log) => commitSession(actor, [
+    write('sessions', canonicalId, data, Object.keys(data)),
+    write('session_status_logs', canonicalId + suffix, log),
+  ]);
+  await expectAccess('Buka sesi V2 menolak roomId lama saat kelas telah pindah', 403,
+    () => step(asprakA, { ...canonicalOpen, roomId }, '_open', logFor('SCHEDULED', 'OPEN')));
+  await expectAccess('Sesi V2 tidak dapat dibuka tanpa log', 403,
+    () => writeSingle(asprakA, 'sessions', canonicalId, canonicalOpen, Object.keys(canonicalOpen)));
+  await expectAccess('Asprak lain tidak dapat membuka sesi V2', 403,
+    () => step(asprakB, canonicalOpen, '_open', logFor('SCHEDULED', 'OPEN')));
+  await expectAccess('Log V2 tidak dapat ditulis terpisah', 403,
+    () => writeSingle(asprakA, 'session_status_logs', canonicalId + '_open', logFor('SCHEDULED', 'OPEN')));
+  await expectAccess('Sesi V2 dibuka dengan snapshot dan log atomik', 200,
+    () => step(asprakA, canonicalOpen, '_open', logFor('SCHEDULED', 'OPEN')));
+  await expectAccess('Master room dapat berubah setelah sesi V2 dibuka', 200,
+    () => writeSingle(aslabA, 'rooms', movedRoom, { radiusMeters: 80 }, ['radiusMeters']));
+  const canonicalClose = { status: 'CLOSED', closedAt: now, closedBy: asprakA.uid };
+  await expectAccess('Tutup sesi V2 menolak snapshot yang diubah', 403, () =>
+    step(asprakA, { ...canonicalClose, snapshot: { ...canonicalOpen.snapshot, radiusMeters: 80 } },
+      '_close', logFor('OPEN', 'CLOSED')));
+  await expectAccess('Sesi V2 ditutup dengan log atomik', 200,
+    () => step(asprakA, canonicalClose, '_close', logFor('OPEN', 'CLOSED')));
+  await expectAccess('Sesi V2 yang selesai tidak boleh dihapus', 403,
+    () => request(documentUrl('sessions', canonicalId), authorized(aslabA, 'DELETE')));
   createdDocuments.push(['sessions', pilotSession], ['schedules', pilotSchedule]);
   await expectAccess('Aslab membuat jadwal dan sesi terjadwal untuk lab miliknya', 200, () =>
     commitSession(aslabA, [

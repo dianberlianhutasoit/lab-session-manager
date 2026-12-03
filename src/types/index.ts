@@ -104,6 +104,29 @@ export interface GeofenceSnapshot {
   radiusMeters: number;
 }
 
+export type SessionSnapshot = SessionConfigSnapshot & GeofenceSnapshot;
+
+/** Persisted V2 record; legacy aliases are derived only for existing readers. */
+export interface CanonicalSession {
+  labId: string;
+  courseId: string;
+  roomId: string;
+  asprakId: string;
+  sessionNumber: number;
+  title?: string;
+  startAt: string;
+  endAt: string;
+  status: SessionStatus;
+  snapshot?: SessionSnapshot;
+  openedAt?: string;
+  openedBy?: string;
+  closedAt?: string;
+  closedBy?: string;
+  createdAt: string;
+  updatedAt?: string;
+  lastUpdatedBy?: string;
+}
+
 export interface RoomDoc extends GeofenceSnapshot {
   id: string;
   name: string;
@@ -254,6 +277,12 @@ export interface Schedule {
  * SRS-07 & SRS-08: Representasi Sesi Praktikum (collection: sessions)
  */
 export interface Session {
+  title?: string;
+  sessionNumber?: number;
+  roomId?: string;
+  snapshot?: SessionSnapshot;
+  openedBy?: string;
+  closedBy?: string;
   geofenceSnapshot?: GeofenceSnapshot;
   id: string;
   classId?: string;

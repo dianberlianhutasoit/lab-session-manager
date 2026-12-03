@@ -109,6 +109,8 @@ export default function AslabJadwalScreen() {
     classes,
     users,
     labs,
+    courses,
+    labMembers,
     loading,
     getSessionsWithDetails,
     createSessionSchedule,
@@ -160,7 +162,7 @@ export default function AslabJadwalScreen() {
 
   const defaultTotalPractitioners = useMemo(() => {
     const praktikan = users.filter((u) => u.role === 'praktikan');
-    return praktikan.length > 0 ? praktikan.length : 32;
+    return praktikan.length;
   }, [users]);
 
   const filteredSessions = useMemo(
@@ -580,7 +582,12 @@ export default function AslabJadwalScreen() {
       <SessionFormModal
         visible={formVisible}
         initialSession={editingSession}
-        classes={classes}
+        classes={[...labs.filter(lab => lab.roomId && lab.isActive !== false).map(lab => {
+          const course = courses.find(item => item.id === lab.courseId);
+          const assistant = labMembers.find(item => item.labId === lab.id && item.role === 'asprak' && item.isActive !== false);
+          return { id: lab.id, courseCode: course?.code ?? '', title: course?.name ?? lab.name,
+            className: lab.name, room: lab.id, assistantId: assistant?.userId ?? '' };
+        }), ...classes]}
         assistants={assistants}
         onClose={() => {
           setFormVisible(false);

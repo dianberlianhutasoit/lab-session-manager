@@ -38,6 +38,7 @@ import type {
 } from '@/types';
 import type { AslabLabFormInput, CourseFormInput, TransferMemberPayload } from './types';
 import { normalizeRoomDoc, roomMirror } from '@/utils/attendance-location';
+import { firestoreSaveCanonicalSession } from '@/services/firestore-service';
 
 export const ASLAB_COLLECTIONS = {
   USERS: 'users',
@@ -383,6 +384,7 @@ function serializeLabMaster(lab: LabDoc) {
 export interface AslabSessionInput {
   labId: string;
   courseId: string;
+  roomId?: string;
   asprakId?: string;
   title: string;
   sessionNumber: number;
@@ -392,37 +394,12 @@ export interface AslabSessionInput {
 
 /** Membuat satu jadwal pertemuan (status SCHEDULED) untuk sebuah kelas. */
 export async function createSessionInFirestore(input: AslabSessionInput): Promise<SprintSessionDoc> {
-  const db = getFirestoreInstance();
-  const id = `session-${input.labId}-p${input.sessionNumber}-${Date.now().toString(36)}`
-    .replace(/[^a-zA-Z0-9_-]+/g, '-')
-    .slice(0, 128);
+  if (!input.roomId || !input.asprakId) throw new Error('Kelas memerlukan ruangan aktif dan Asprak yang ditugaskan.');
   const now = new Date().toISOString();
-  const payload: SprintSessionDoc = {
-    id,
-    labId: input.labId,
-    courseId: input.courseId,
-    asprakId: input.asprakId ?? '',
-    title: input.title,
-    sessionNumber: input.sessionNumber,
-    startAt: input.startAt,
-    endAt: input.endAt,
-    status: 'SCHEDULED',
-  };
-  const data = stripUndefined({
-    ...payload,
-    asprakId: input.asprakId || undefined,
-    createdAt: now,
-    updatedAt: now,
-  });
-
-  if (db) {
-    await setDoc(doc(db, ASLAB_COLLECTIONS.SESSIONS, id), data);
-  } else if (Platform.OS === 'web') {
-    await webSetDoc(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.SESSIONS, id), data);
-  } else {
-    throw new Error('Firebase Firestore tidak tersedia.');
-  }
-  return payload;
+  const record = { ...input, roomId: input.roomId, asprakId: input.asprakId,
+    status: 'SCHEDULED' as const, createdAt: now, updatedAt: now };
+  const id = await firestoreSaveCanonicalSession(record);
+  return { id, ...record };
 }
 
 export async function createLabInFirestore(

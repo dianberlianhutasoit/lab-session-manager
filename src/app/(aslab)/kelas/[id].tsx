@@ -182,18 +182,16 @@ export default function AslabKelasDetailScreen() {
     const asprakId = labMembers.find(
       (m) => m.labId === lab.id && m.role === 'asprak' && m.isActive !== false
     )?.userId;
-    const [year, month, day] = values.date.split('-').map(Number);
-    const [startH, startM] = values.startTime.split(':').map(Number);
-    const [endH, endM] = values.endTime.split(':').map(Number);
 
     await createSession({
       labId: lab.id,
       courseId: lab.courseId,
+      roomId: lab.roomId,
       asprakId,
       title: `Pertemuan ${values.sessionNumber}`,
       sessionNumber: values.sessionNumber,
-      startAt: new Date(year, month - 1, day, startH, startM).toISOString(),
-      endAt: new Date(year, month - 1, day, endH, endM).toISOString(),
+      startAt: new Date(`${values.date}T${values.startTime}:00+07:00`).toISOString(),
+      endAt: new Date(`${values.date}T${values.endTime}:00+07:00`).toISOString(),
     });
   };
 

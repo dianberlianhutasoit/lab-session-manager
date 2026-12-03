@@ -1,7 +1,9 @@
 import { isFirebaseConfigured } from '@/config/firebase';
 import { firestore as db } from '@/services/firebase';
+import { sessionDocumentId, validateSessionTimes } from "@/features/asprak/services/canonical-session";
 import type {
   Attendance,
+  CanonicalSession,
   Lab,
   LabClass,
   LeaveRequest,
@@ -222,6 +224,30 @@ export async function firestoreDeleteClass(classId: string): Promise<void> {
 /**
  * SRS-07: Create Jadwal & Sesi Praktikum secara atomik di Firestore (collections: schedules & sessions)
  */
+export async function firestoreSaveCanonicalSession(record: CanonicalSession, edit = false): Promise<string> {
+  if (!db) throw new Error("Firestore tidak tersedia.");
+  const firestoreDb = db;
+  const id = sessionDocumentId(record.labId, record.sessionNumber);
+  validateSessionTimes(record.startAt, record.endAt);
+  const ref = doc(firestoreDb, COLLECTIONS.SESSIONS, id);
+  await runTransaction(firestoreDb, async (tx) => {
+    const current = await tx.get(ref);
+    if (edit) {
+      const stored = current.data();
+      if (!stored?.roomId || stored.status !== "SCHEDULED") throw new Error("Sesi tidak dapat diedit.");
+      tx.update(ref, stripUndefined({
+        roomId: record.roomId, asprakId: record.asprakId, title: record.title,
+        startAt: record.startAt, endAt: record.endAt, updatedAt: record.updatedAt,
+        lastUpdatedBy: record.lastUpdatedBy,
+      }));
+    } else {
+      if (current.exists()) throw new Error("Nomor pertemuan sudah digunakan pada kelas ini.");
+      tx.set(ref, stripUndefined(record));
+    }
+  });
+  return id;
+}
+
 export async function firestoreCreateSessionAndSchedule(
   schedule: Schedule,
   session: Session,

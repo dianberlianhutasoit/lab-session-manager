@@ -16,17 +16,6 @@ import {
   validateLabRadius,
 } from "@/constants/lab-location";
 import { useAuth } from "@/context/auth-context";
-import {
-  attendance as initialAttendance,
-  classes as initialClasses,
-  labs as initialLabs,
-  leaveRequests as initialLeaveRequests,
-  permissions as initialPermissions,
-  schedules as initialSchedules,
-  sessions as initialSessions,
-  statusLogs as initialStatusLogs,
-  users as initialUsers,
-} from '@/data/dummy';
 import { isAsprakRole } from "@/features/asprak/role-utils";
 import {
   buildSessionAttendanceRoster,
@@ -37,13 +26,9 @@ import {
   resolveSessionConfigSnapshotOptional,
   resolveSessionStartAt,
 } from "@/features/asprak/services/session-snapshot-helpers";
-import { firestoreOpenSessionWithSnapshot } from "@/features/asprak/services/session-snapshot-service";
+import { firestoreCloseCanonicalSession, firestoreOpenSessionWithSnapshot } from "@/features/asprak/services/session-snapshot-service";
+import { adaptSession, sessionScheduleView } from "@/features/asprak/services/canonical-session";
 import { buildAttendanceId, buildFineId } from "@/features/presensi/fine-rules";
-import {
-  sprint4SeedCourses,
-  sprint4SeedFines,
-  sprint4SeedLabMembers,
-} from "@/features/presensi/seed-sprint4";
 import {
   prepareCheckInWithFine,
   prepareLeaveApprovalEffects,
@@ -54,10 +39,9 @@ import {
 } from "@/features/presensi/services/attendance-fine-service";
 import {
   COLLECTIONS,
-  firestoreBatchCloseSessions,
   firestoreCreateClass,
   firestoreCreateLab,
-  firestoreCreateSessionAndSchedule,
+  firestoreSaveCanonicalSession,
   firestoreDeleteClass,
   firestoreDeleteLab,
   firestoreDeleteSessionAndSchedule,
@@ -76,6 +60,7 @@ import type {
   AttendanceLocationPayload,
   AttendanceRecord,
   CourseDoc,
+  CanonicalSession,
   FineDoc,
   Lab,
   LabClass,
@@ -237,32 +222,32 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const profileId = profile?.id;
   const profileRole = profile?.role;
 
-  const [classes, setClasses] = useState<LabClass[]>(initialClasses);
-  const [sessions, setSessions] = useState<Session[]>(initialSessions);
-  const [schedules, setSchedules] = useState<Schedule[]>(initialSchedules);
-  const [statusLogs, setStatusLogs] = useState<SessionStatusLog[]>(initialStatusLogs);
+  const [classes, setClasses] = useState<LabClass[]>([]);
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [legacySchedules, setSchedules] = useState<Schedule[]>([]);
+  const [statusLogs, setStatusLogs] = useState<SessionStatusLog[]>([]);
   const [updatingSessionIds, setUpdatingSessionIds] = useState<string[]>([]);
-  const [users, setUsers] = useState<User[]>(initialUsers);
-  const [attendance, setAttendance] = useState<Attendance[]>(initialAttendance);
+  const [users, setUsers] = useState<User[]>([]);
+  const [attendance, setAttendance] = useState<Attendance[]>([]);
   const [attendances, setAttendances] = useState<AttendanceDoc[]>([]);
-  const [fines, setFines] = useState<FineDoc[]>(() =>
-    isFirebaseConfigured ? [] : sprint4SeedFines
-  );
-  const [courses, setCourses] = useState<CourseDoc[]>(() =>
-    isFirebaseConfigured ? [] : sprint4SeedCourses
-  );
-  const [labMembers, setLabMembers] = useState<LabMemberDoc[]>(() =>
-    isFirebaseConfigured ? [] : sprint4SeedLabMembers
-  );
+  const [fines, setFines] = useState<FineDoc[]>([]);
+  const [courses, setCourses] = useState<CourseDoc[]>([]);
+  const [labMembers, setLabMembers] = useState<LabMemberDoc[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [labRecords, setLabs] = useState<Lab[]>(initialLabs);
+  const [labRecords, setLabs] = useState<Lab[]>([]);
   const [rooms, setRooms] = useState<RoomDoc[]>([]);
   const labs = useMemo(() => labRecords.flatMap(lab => {
     if (!lab.roomId) return [lab];
     const room = resolveActiveRoom(rooms, lab.roomId);
     return room ? [{ ...lab, ...roomMirror(room) }] : [];
   }), [labRecords, rooms]);
-  const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>(initialLeaveRequests);
+  const schedules = useMemo(() => [...legacySchedules, ...sessions.flatMap(session => {
+    const course = courses.find(value => value.id === session.courseId);
+    const lab = labRecords.find(value => value.id === session.labId);
+    const view = sessionScheduleView(session, course?.code ?? '', lab?.name ?? 'Kelas');
+    return view ? [view] : [];
+  })], [legacySchedules, sessions, courses, labRecords]);
+  const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
   const [reviewingLeaveIds, setReviewingLeaveIds] = useState<string[]>([]);
   const [lastRealtimeSyncAt, setLastRealtimeSyncAt] = useState<string>(
     () => new Date().toISOString()
@@ -272,9 +257,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState<boolean>(() => isFirebaseConfigured);
   const [error, setError] = useState<string | null>(null);
 
-  const attendanceRef = useRef<Attendance[]>(initialAttendance);
-  const [currentAssistantId, setCurrentAssistantId] = useState<string>('user-asisten-001');
-  const [permissions, setPermissions] = useState<Permission[]>(initialPermissions);
+  const attendanceRef = useRef<Attendance[]>([]);
+  const [currentAssistantId, setCurrentAssistantId] = useState<string>('');
+  const [permissions, setPermissions] = useState<Permission[]>([]);
   const [currentStudentId, setCurrentStudentId] = useState<string>('user-praktikan-001');
 
   // Sinkronisasi dengan user profile yang login jika ada
@@ -315,7 +300,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     });
 
     const unsubSessions = subscribeToCollection<Session>(COLLECTIONS.SESSIONS, (items) => {
-      setSessions(items);
+      setSessions(items.map(item => adaptSession(item.id, item)));
       setIsFirestoreConnected(true);
       setLoading(false);
       markRealtimeSync();
@@ -337,32 +322,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
             Number.isFinite(radius) && radius > 0) {
           return { ...item, latitude, longitude, radius };
         }
-        const itemName = (item?.name || '').toLowerCase().trim();
-        const match = initialLabs.find(
-          (l) => l.id === item?.id || (Boolean(l?.name && itemName) && l.name.toLowerCase().trim() === itemName)
-        );
-        if (match) {
-          const itemLat = typeof item?.latitude === 'number' ? item.latitude : match.latitude;
-          const isFar = Math.abs(itemLat - match.latitude) > 0.5;
-          return {
-            ...item,
-            name: item?.name || match.name,
-            code: item?.code || match.code,
-            building: item?.building || match.building,
-            latitude: isFar ? match.latitude : itemLat,
-            longitude: isFar ? match.longitude : (typeof item?.longitude === 'number' ? item.longitude : match.longitude),
-            radius: match.radius || item?.radius || 30,
-          };
-        }
-        return {
-          ...item,
-          name: item?.name || 'Laboratorium',
-          latitude: typeof item?.latitude === 'number' ? item.latitude : -7.048253449091173,
-          longitude: typeof item?.longitude === 'number' ? item.longitude : 110.4408429769738,
-          radius: item?.radius || 30,
-        };
+        return null;
       });
-      setLabs(sanitized);
+      setLabs(sanitized.filter((lab): lab is Lab => lab !== null));
       markRealtimeSync();
     });
     const unsubRooms = subscribeToCollection<RoomDoc>(COLLECTIONS.ROOMS, (items) => {
@@ -602,7 +564,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Hanya Aslab yang dapat membuat sesi praktikum.');
       }
       const room = input.room.trim().toLowerCase();
-      const matches = labs.filter((lab) =>
+      const directLab = labs.find(lab => lab.id === input.room.trim()) ??
+        labs.find(lab => lab.id === input.classId);
+      const matches = directLab && directLab.isActive !== false ? [directLab] : labs.filter((lab) =>
         lab.isActive !== false &&
         [lab.id, lab.name, lab.code].some((value) => value?.trim().toLowerCase() === room)
       );
@@ -616,55 +580,21 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const assistant = users.find((user) => user.id === input.assistantId && isAsprakRole(user.role));
       if (!assistant) throw new Error('Pilih akun Asprak dari daftar.');
       const sessionTimes = getSessionScheduleTimes(input);
-      const timestamp = Date.now();
-      const now = new Date().toISOString();
-      const scheduleId = `schedule-${timestamp}`;
-      const sessionId = `session-${timestamp}`;
-
-      const newSchedule: Schedule = {
-        id: scheduleId,
-        classId: input.classId,
-        className: input.className?.trim(),
-        sessionNumber: input.sessionNumber,
-        topic: input.topic?.trim(),
-        courseCode: input.courseCode.trim().toUpperCase(),
-        title: input.title.trim(),
-        date: input.date.trim(),
-        startTime: input.startTime.trim(),
-        endTime: input.endTime.trim(),
-        room: lab.name,
-      };
-
-      const newSession: Session = {
-        id: sessionId,
-        classId: input.classId,
-        scheduleId,
-        labId: lab.id,
-        courseId: lab.courseId,
-        asprakId: assistant.id,
-        assistantId: assistant.id,
-        ...sessionTimes,
-        status: 'SCHEDULED',
-        lastUpdatedBy: profile.id,
-        createdAt: now,
-        updatedAt: now,
-      };
-
-      if (isFirebaseConfigured) {
-        await firestoreCreateSessionAndSchedule(newSchedule, newSession);
+      if (!lab.roomId || !lab.courseId || !input.sessionNumber) {
+        throw new Error('Pilih kelas dengan ruangan dan nomor pertemuan yang valid.');
       }
-
-      setSchedules((prev) => prev.some(({ id }) => id === newSchedule.id) ? prev : [...prev, newSchedule]);
-      setSessions((prev) => prev.some(({ id }) => id === newSession.id) ? prev : [...prev, newSession]);
-      markRealtimeSync();
-
-      return {
-        ...newSession,
-        schedule: newSchedule,
-        assistant,
-        lastUpdatedByUser: users.find((u) => u.id === newSession.lastUpdatedBy),
-        attendanceCount: 0,
+      const now = new Date().toISOString();
+      const record: CanonicalSession = {
+        labId: lab.id, roomId: lab.roomId, courseId: lab.courseId, asprakId: assistant.id,
+        sessionNumber: input.sessionNumber, title: input.topic?.trim() || input.title.trim(),
+        ...sessionTimes, status: 'SCHEDULED', createdAt: now, updatedAt: now,
       };
+      const id = await firestoreSaveCanonicalSession(record);
+      const session = adaptSession(id, record);
+      setSessions(prev => prev.some(item => item.id === id) ? prev : [...prev, session]);
+      markRealtimeSync();
+      return { ...session, schedule: sessionScheduleView(session, input.courseCode, lab.name) ?? undefined,
+        assistant, attendanceCount: 0 };
     },
     [labs, profile, users, markRealtimeSync]
   );
@@ -691,6 +621,24 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const assistant = users.find((user) => user.id === input.assistantId && isAsprakRole(user.role));
       if (!assistant) throw new Error('Pilih akun Asprak dari daftar.');
 
+      if (existingSession.roomId) {
+        if (!lab.roomId || !lab.courseId || !existingSession.sessionNumber ||
+          (input.sessionNumber !== undefined && input.sessionNumber !== existingSession.sessionNumber)) {
+          throw new Error('Nomor pertemuan tidak dapat diubah. Buat ulang sesi yang masih terjadwal jika diperlukan.');
+        }
+        const now = new Date().toISOString();
+        const record: CanonicalSession = {
+          labId: lab.id, courseId: lab.courseId, roomId: lab.roomId, asprakId: assistant.id,
+          sessionNumber: existingSession.sessionNumber, title: input.topic?.trim() || input.title.trim(),
+          ...getSessionScheduleTimes(input), status: 'SCHEDULED', createdAt: existingSession.createdAt ?? now,
+          updatedAt: now, lastUpdatedBy: profile.id,
+        };
+        await firestoreSaveCanonicalSession(record, true);
+        setSessions(prev => prev.map(item => item.id === sessionId ? adaptSession(sessionId, record) : item));
+        markRealtimeSync();
+        queueCommittedPush("schedule_updated", sessionId);
+        return true;
+      }
       const scheduleId = existingSession.scheduleId;
       const now = new Date().toISOString();
       const classId = input.classId ?? existingSession.classId;
@@ -742,6 +690,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     async (sessionId: string): Promise<boolean> => {
       const targetSession = sessions.find((s) => s.id === sessionId);
       if (!targetSession) return false;
+      if (targetSession.roomId) {
+        throw new Error('Penghapusan sesi V2 belum tersedia sampai pemeriksaan dependensi dapat dipastikan.');
+      }
 
       const scheduleId = targetSession.scheduleId;
       const relatedAttendanceIds = attendance
@@ -776,14 +727,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       actorAssistantId?: string
     ): Promise<boolean> => {
       const existing = sessions.find((s) => s.id === sessionId);
-      if (!existing || existing.status === targetStatus) return false;
+      if (!existing || !(existing.status === 'SCHEDULED' && targetStatus === 'OPEN' ||
+        existing.status === 'OPEN' && targetStatus === 'CLOSED')) return false;
 
       setActionError(null);
 
       if (
-        profile &&
-        isAsprakRole(profile.role) &&
-        !isAsprakAssignedToSession(existing, profile.id)
+        isFirebaseConfigured && (!profile || !isAsprakRole(profile.role) ||
+        !isAsprakAssignedToSession(existing, profile.id))
       ) {
         setActionError(
           'Anda tidak memiliki kewenangan untuk membuka atau menutup sesi milik Asprak lain.'
@@ -834,7 +785,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       };
 
       const newLog: SessionStatusLog = {
-        id: `log-${sessionId}-${Date.now()}`,
+        id: existing.roomId ? `${sessionId}_${targetStatus === 'OPEN' ? 'open' : 'close'}` : `log-${sessionId}-${Date.now()}`,
         sessionId,
         previousStatus: existing.status,
         newStatus: targetStatus,
@@ -885,12 +836,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
                     ...s,
                     configSnapshot: openResult.configSnapshot,
                     geofenceSnapshot: openResult.geofenceSnapshot,
+                    snapshot: openResult.snapshot,
+                    openedBy: existing.roomId ? effectiveActorId : s.openedBy,
                     startAt: openResult.startAt,
                     labId: openResult.labId ?? s.labId,
                   }
                   : s
               )
             );
+          } else if (existing.roomId) {
+            await firestoreCloseCanonicalSession(sessionId, newLog);
+            setSessions(prev => prev.map(item => item.id === sessionId ? { ...item, closedBy: effectiveActorId } : item));
           } else {
             await firestoreUpdateSessionStatus(sessionId, targetStatus, metadata, newLog);
           }
@@ -949,77 +905,16 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       assistantIdFilter?: string,
       actorAssistantId?: string
     ): Promise<number> => {
-      const openTargets = sessions.filter((s) => {
-        if (s.status !== 'OPEN') return false;
-        if (assistantIdFilter && assistantIdFilter !== 'ALL') {
-          return s.assistantId === assistantIdFilter;
-        }
-        return true;
-      });
-
-      if (openTargets.length === 0) return 0;
-
-      const now = new Date().toISOString();
-      const targetIds = openTargets.map((s) => s.id);
-      const effectiveActorId =
-        actorAssistantId && actorAssistantId !== 'ALL'
-          ? actorAssistantId
-          : currentAssistantId;
-      const actorUser = users.find((u) => u.id === effectiveActorId);
-
-      const newLogs: SessionStatusLog[] = openTargets.map((s, idx) => ({
-        id: `log-${s.id}-${Date.now()}-${idx}`,
-        sessionId: s.id,
-        previousStatus: 'OPEN',
-        newStatus: 'CLOSED',
-        changedBy: effectiveActorId,
-        changedByName: actorUser?.name ?? 'Asisten Lab',
-        isSubstitute: effectiveActorId !== s.assistantId,
-        changedAt: now,
-      }));
-
-      setUpdatingSessionIds((prev) => Array.from(new Set([...prev, ...targetIds])));
-
-      const previousSessionsSnapshot = sessions;
-      setSessions((prev) =>
-        prev.map((s) =>
-          targetIds.includes(s.id)
-            ? {
-              ...s,
-              status: 'CLOSED' as SessionStatus,
-              closedAt: now,
-              lastUpdatedBy: effectiveActorId,
-              updatedAt: now,
-            }
-            : s
-        )
-      );
-      setStatusLogs((prev) => [...newLogs, ...prev]);
-      markRealtimeSync();
-
-      try {
-        if (isFirebaseConfigured) {
-          await firestoreBatchCloseSessions(
-            targetIds,
-            now,
-            effectiveActorId,
-            newLogs
-          );
-        }
-        return targetIds.length;
-      } catch (err) {
-        console.warn('[SessionContext] Gagal menutup semua sesi, rollback:', err);
-        setSessions(previousSessionsSnapshot);
-        const logIds = new Set(newLogs.map((l) => l.id));
-        setStatusLogs((prev) => prev.filter((l) => !logIds.has(l.id)));
-        return 0;
-      } finally {
-        setUpdatingSessionIds((prev) =>
-          prev.filter((id) => !targetIds.includes(id))
-        );
+      const openTargets = sessions.filter(session => session.status === 'OPEN' &&
+        (!assistantIdFilter || assistantIdFilter === 'ALL' || (session.asprakId || session.assistantId) === assistantIdFilter) &&
+        (!isFirebaseConfigured || (profile && isAsprakAssignedToSession(session, profile.id))));
+      let closed = 0;
+      for (const session of openTargets) {
+        if (await changeSessionStatus(session.id, 'CLOSED', actorAssistantId)) closed++;
       }
+      return closed;
     },
-    [sessions, users, currentAssistantId, markRealtimeSync]
+    [sessions, profile, changeSessionStatus]
   );
 
   const isSessionUpdating = useCallback(
@@ -1063,7 +958,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         const matchingLab = targetSession.labId
           ? labs.find(lab => lab.id === targetSession.labId)
           : findLabForRoom(labs, roomName);
-        const pinned = targetSession.geofenceSnapshot;
+        const pinned = targetSession.snapshot ?? targetSession.geofenceSnapshot;
         if (!pinned && targetSession.labId && (!matchingLab || matchingLab.roomId)) {
           throw new Error('Lokasi sesi tidak tersedia.');
         }

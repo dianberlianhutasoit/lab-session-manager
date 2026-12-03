@@ -76,8 +76,8 @@ export async function handleCheckIn(req: Request, res: Response) {
       }
 
       const lab = labSnap.data()!;
-      const geofence = session.geofenceSnapshot;
-      if (lab.roomId && !geofence) {
+      const geofence = session.snapshot ?? session.geofenceSnapshot;
+      if ((session.roomId || lab.roomId) && !geofence) {
         throw new CheckInError('Sesi belum memiliki snapshot geofence ruangan. Hubungi Asprak.', 409);
       }
       const labCoordinates = {
@@ -93,7 +93,7 @@ export async function handleCheckIn(req: Request, res: Response) {
         throw new CheckInError(`Presensi ditolak: jarak Anda ${distanceMeters} m, sedangkan radius lab ${radius} m.`, 403);
       }
 
-      const snapshot = session.configSnapshot;
+      const snapshot = session.snapshot ?? session.configSnapshot;
       const startAt = session.startAt;
       if (!snapshot || typeof snapshot.gracePeriodMinutes !== 'number' || typeof snapshot.lateFineAmount !== 'number' || typeof startAt !== 'string') {
         throw new CheckInError('Snapshot konfigurasi dan waktu mulai sesi belum tersedia.', 409);

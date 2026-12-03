@@ -88,12 +88,12 @@ function SessionFormContent({
     initialSession ? sch?.endTime ?? '11:00' : '11:00'
   );
   const [room, setRoom] = useState(
-    initialSession ? sch?.room ?? '' : defaultClass?.room ?? 'Lab Komputer 1'
+    initialSession ? initialSession.labId ?? sch?.room ?? '' : defaultClass?.room ?? ''
   );
   const [assistantId, setAssistantId] = useState(
     initialSession
       ? initialSession.assistantId
-      : defaultClass?.assistantId ?? assistants[0]?.id ?? 'user-asisten-001'
+      : defaultClass?.assistantId ?? assistants[0]?.id ?? ''
   );
   const status = initialSession?.status ?? 'SCHEDULED';
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -320,11 +320,11 @@ function SessionFormContent({
           {labs.length > 0 && (
             <View style={styles.pillsContainer}>
               {labs.map((l) => {
-                const isSelected = room.trim().toLowerCase() === l.name.trim().toLowerCase();
+                const isSelected = room === l.id;
                 return (
                   <Pressable
                     key={l.id}
-                    onPress={() => setRoom(l.name)}
+                    onPress={() => setRoom(l.id)}
                     style={[styles.optionPill, isSelected && styles.optionPillActive]}>
                     <ThemedText
                       type="small"

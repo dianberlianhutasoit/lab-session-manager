@@ -12,6 +12,7 @@ import type {
   SessionDoc,
   SessionStatus,
   SessionStatusLog,
+  SessionSnapshot,
 } from "@/types";
 import {
   collection,
@@ -40,6 +41,7 @@ export interface OpenSessionWithSnapshotInput {
 export interface OpenSessionWithSnapshotResult {
   configSnapshot: SessionConfigSnapshot;
   geofenceSnapshot?: GeofenceSnapshot;
+  snapshot?: SessionSnapshot;
   startAt: string;
   labId?: string;
 }
@@ -49,6 +51,19 @@ export interface OpenSessionWithSnapshotResult {
  * `attendanceConfig` dari dokumen `labs/{labId}` ke `sessions/{sessionId}.configSnapshot`.
  * Melempar error eksplisit jika konfigurasi keterlambatan & denda lab belum tersedia.
  */
+export async function firestoreCloseCanonicalSession(sessionId: string, log: SessionStatusLog) {
+  if (!db) throw new Error("Firestore tidak tersedia.");
+  const firestoreDb = db;
+  const ref = doc(firestoreDb, COLLECTIONS.SESSIONS, sessionId);
+  await runTransaction(firestoreDb, async tx => {
+    const data = (await tx.get(ref)).data();
+    if (!data?.roomId || data.status !== "OPEN") throw new Error("Sesi belum terbuka.");
+    const id = `${sessionId}_close`;
+    tx.update(ref, { status: "CLOSED", closedBy: log.changedBy, closedAt: log.changedAt, updatedAt: log.changedAt });
+    tx.set(doc(firestoreDb, COLLECTIONS.STATUS_LOGS, id), stripUndefined({ ...log, id }));
+  });
+}
+
 export async function firestoreOpenSessionWithSnapshot(
   input: OpenSessionWithSnapshotInput
 ): Promise<OpenSessionWithSnapshotResult> {
@@ -94,6 +109,22 @@ export async function firestoreOpenSessionWithSnapshot(
       const room = normalizeRoomDoc(labData.roomId, roomSnap.data() ?? {});
       if (!room || room.isActive === false) throw new Error("Ruangan sesi tidak ditemukan atau tidak aktif.");
       geofenceSnapshot = { latitude: room.latitude, longitude: room.longitude, radiusMeters: room.radiusMeters };
+    }
+
+    if ('roomId' in sessionData) {
+      if (!labData?.roomId || !geofenceSnapshot || !labData.attendanceConfig || !input.statusLog) {
+        throw new Error("Sesi V2 membutuhkan ruangan, aturan presensi, dan log yang valid.");
+      }
+      const snapshot = { ...labData.attendanceConfig, ...geofenceSnapshot };
+      transaction.update(sessionRef, {
+        status: "OPEN", roomId: labData.roomId, openedAt: input.openedAt,
+        openedBy: input.actorId, updatedAt: input.openedAt, snapshot,
+      });
+      const id = `${input.sessionId}_open`;
+      transaction.set(doc(firestoreDb, COLLECTIONS.STATUS_LOGS, id),
+        stripUndefined({ ...input.statusLog, id }));
+      return { snapshot, configSnapshot: snapshot, geofenceSnapshot: snapshot,
+        startAt: sessionData.startAt ?? fallbackStartAt, labId: resolvedLabId };
     }
 
     const existingOptional = resolveSessionConfigSnapshotOptional(

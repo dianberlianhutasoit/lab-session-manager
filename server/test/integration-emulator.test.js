@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { getFirestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
 
 Object.assign(process.env, {
@@ -140,7 +140,9 @@ try {
   await db.collection('labs').doc(labId).update({ roomId, location: { latitude: -8, longitude: 111 } });
   assert.equal((await post('/api/attendance/check-in', coords, student)).status, 409);
   await db.collection('sessions').doc(sessionId).update({
-    geofenceSnapshot: { latitude: -7, longitude: 110, radiusMeters: 50 },
+    roomId,
+    configSnapshot: FieldValue.delete(),
+    snapshot: { latitude: -7, longitude: 110, radiusMeters: 50, gracePeriodMinutes: 5, lateFineAmount: 10000 },
   });
   assert.equal((await post('/api/attendance/check-in', { ...coords, latitude: -8, longitude: 111 }, student)).status, 403);
   assert.equal((await post('/api/attendance/check-in', coords, student)).status, 201);
