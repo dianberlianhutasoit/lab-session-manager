@@ -21,6 +21,7 @@ import { useAuth } from "@/context/auth-context";
 import { useSessionContext } from "@/context/session-context";
 import { distanceInMeters, findLabForRoom } from "@/utils/attendance-location";
 import { BatikBackground } from "@/components/common/batik-background";
+import { formatClassTitle } from "@/utils/class-title";
 
 // Safe wrapper untuk expo-camera agar aplikasi tidak crash jika native module belum dikompilasi
 let CameraViewComponent: any = null;
@@ -84,6 +85,7 @@ export default function ScanPresensiScreen() {
     attendance,
     recordAttendance,
     labs,
+    rooms,
   } = useSessionContext();
   const { profile } = useAuth();
 
@@ -142,6 +144,14 @@ export default function ScanPresensiScreen() {
     if (!session) return undefined;
     return schedules.find((sch) => sch.id === session.scheduleId);
   }, [session, schedules]);
+
+  // Nama kelas dari data Firebase, mis. "Sistem Operasi A1" (bukan judul sesi "Pertemuan 1")
+  const classTitle = formatClassTitle(schedule?.courseName, schedule?.className, "Praktikum");
+
+  // Ruangan & gedung sesi dari data Firebase (rooms/{roomId})
+  const room = session?.roomId ? rooms.find((item) => item.id === session.roomId) : undefined;
+  const roomName = room?.name || schedule?.roomName;
+  const building = room?.building || schedule?.building;
 
   const practitioner = profile;
   const attendanceRecord = useMemo(() => {
@@ -287,7 +297,7 @@ export default function ScanPresensiScreen() {
     if (!isWithinRadius) {
       Alert.alert(
         "Di Luar Radius Laboratorium",
-        `Anda berjarak ${distance !== null ? formatDistance(distance) : "-"} dari ${schedule?.room || "laboratorium"}. Maksimal radius yang diizinkan adalah ${maxRadius} meter.`
+        `Anda berjarak ${distance !== null ? formatDistance(distance) : "-"} dari ${roomName || "laboratorium"}. Maksimal radius yang diizinkan adalah ${maxRadius} meter.`
       );
       return;
     }
@@ -354,7 +364,7 @@ export default function ScanPresensiScreen() {
         setIsCameraActive(false);
         Alert.alert(
           "Presensi Berhasil!",
-          `Presensi sesi "${schedule?.title || "Praktikum"}" berhasil dicatat melalui scan QR Code.`,
+          `Presensi sesi "${classTitle}" berhasil dicatat melalui scan QR Code.`,
           [
             {
               text: "Lihat Detail",
@@ -386,7 +396,7 @@ export default function ScanPresensiScreen() {
     () =>
       scanLineAnim.interpolate({
         inputRange: [0, 1],
-        outputRange: [0, 175],
+        outputRange: [0, 173],
       }),
     [scanLineAnim]
   );
@@ -449,7 +459,7 @@ export default function ScanPresensiScreen() {
 
             <View style={styles.courseTitleCol}>
               <Text style={styles.courseTitleText} numberOfLines={1}>
-                {schedule?.title || "Praktikum Basis Data"}
+                {classTitle}
               </Text>
               <Text style={styles.courseSessionText}>
                 {schedule?.sessionNumber != null
@@ -491,127 +501,16 @@ export default function ScanPresensiScreen() {
             <View style={styles.metaItemRow}>
               <Ionicons name="location-outline" size={13} color="#64748B" />
               <Text style={styles.metaText} numberOfLines={1}>
-                {schedule?.room || "Lab. Basis Data (D.203)"}
+                {roomName || "Ruangan belum diatur"}
               </Text>
             </View>
 
             <View style={styles.metaItemRow}>
-              <Ionicons name="people-outline" size={13} color="#64748B" />
+              <Ionicons name="business-outline" size={13} color="#64748B" />
               <Text style={styles.metaText} numberOfLines={1}>
-                {schedule?.className || "IF-2A"}
+                {building || "Gedung belum diatur"}
               </Text>
             </View>
-          </View>
-        </View>
-
-        {/* ================= 3 STATUS INDICATOR PILLS ================= */}
-        <View style={styles.statusPillsRow}>
-          {/* 1. GPS Status */}
-          <View
-            style={[
-              styles.statusPill,
-              !isGpsActive && !gpsLoading && styles.statusPillError,
-            ]}
-          >
-            <Ionicons
-              name="navigate-outline"
-              size={12}
-              color={gpsLoading ? "#D97706" : isGpsActive ? "#16A34A" : "#DC2626"}
-            />
-            <Text
-              style={[
-                styles.statusPillText,
-                !isGpsActive && !gpsLoading && styles.statusPillTextError,
-              ]}
-              numberOfLines={1}
-            >
-              GPS: {gpsLoading ? "Cek..." : isGpsActive ? "Aktif" : "Nonaktif"}
-            </Text>
-            <Ionicons
-              name={
-                gpsLoading
-                  ? "time-outline"
-                  : isGpsActive
-                  ? "checkmark-circle"
-                  : "close-circle"
-              }
-              size={13}
-              color={gpsLoading ? "#D97706" : isGpsActive ? "#16A34A" : "#DC2626"}
-            />
-          </View>
-
-          {/* 2. Lokasi Radius Status */}
-          <View
-            style={[
-              styles.statusPill,
-              !isWithinRadius && styles.statusPillError,
-            ]}
-          >
-            <Ionicons
-              name="location-outline"
-              size={12}
-              color={isWithinRadius ? "#16A34A" : "#DC2626"}
-            />
-            <Text
-              style={[
-                styles.statusPillText,
-                !isWithinRadius && styles.statusPillTextError,
-              ]}
-              numberOfLines={1}
-            >
-              {isWithinRadius ? "Dalam Radius" : "Di Luar Radius"}
-            </Text>
-            <Ionicons
-              name={isWithinRadius ? "checkmark-circle" : "close-circle"}
-              size={13}
-              color={isWithinRadius ? "#16A34A" : "#DC2626"}
-            />
-          </View>
-
-          {/* 3. Kamera Status */}
-          <View
-            style={[
-              styles.statusPill,
-              !cameraPermission?.granted && isNativeCameraAvailable && styles.statusPillWarning,
-            ]}
-          >
-            <Ionicons
-              name="camera-outline"
-              size={12}
-              color={
-                !isNativeCameraAvailable
-                  ? "#16A34A"
-                  : isCameraActive || cameraPermission?.granted
-                  ? "#16A34A"
-                  : "#D97706"
-              }
-            />
-            <Text
-              style={[
-                styles.statusPillText,
-                !cameraPermission?.granted && isNativeCameraAvailable && styles.statusPillTextWarning,
-              ]}
-              numberOfLines={1}
-            >
-              Kamera: {!isNativeCameraAvailable ? "Tidak tersedia" : isCameraActive ? "Aktif" : cameraPermission?.granted ? "Siap" : "Perlu Izin"}
-            </Text>
-            <Ionicons
-              name={
-                !isNativeCameraAvailable
-                  ? "checkmark-circle"
-                  : isCameraActive || cameraPermission?.granted
-                  ? "checkmark-circle"
-                  : "alert-circle"
-              }
-              size={13}
-              color={
-                !isNativeCameraAvailable
-                  ? "#16A34A"
-                  : isCameraActive || cameraPermission?.granted
-                  ? "#16A34A"
-                  : "#D97706"
-              }
-            />
           </View>
         </View>
 
@@ -634,7 +533,6 @@ export default function ScanPresensiScreen() {
               <View style={styles.acrylicStandee}>
                 {/* Standee Header */}
                 <View style={styles.standeeHeader}>
-                  <Ionicons name="flask" size={12} color="#FFFFFF" />
                   <Text style={styles.standeeBrandText}>Labora</Text>
                 </View>
 
@@ -697,31 +595,36 @@ export default function ScanPresensiScreen() {
             </Text>
           </View>
 
-          {/* Bottom Left: Flashlight Button */}
-          <TouchableOpacity
-            style={[
-              styles.floatingCircleBtn,
-              styles.btnFlashlight,
-              torchOn && styles.floatingCircleBtnActive,
-            ]}
-            onPress={() => setTorchOn(!torchOn)}
-            activeOpacity={0.75}
-          >
-            <Ionicons
-              name={torchOn ? "flashlight" : "flashlight-outline"}
-              size={20}
-              color={torchOn ? "#FACC15" : "#FFFFFF"}
-            />
-          </TouchableOpacity>
+          {/* Senter & putar kamera hanya muncul setelah "Mulai Scan" */}
+          {isCameraActive && (
+            <>
+              {/* Bottom Left: Flashlight Button */}
+              <TouchableOpacity
+                style={[
+                  styles.floatingCircleBtn,
+                  styles.btnFlashlight,
+                  torchOn && styles.floatingCircleBtnActive,
+                ]}
+                onPress={() => setTorchOn(!torchOn)}
+                activeOpacity={0.75}
+              >
+                <Ionicons
+                  name={torchOn ? "flashlight" : "flashlight-outline"}
+                  size={20}
+                  color={torchOn ? "#FACC15" : "#FFFFFF"}
+                />
+              </TouchableOpacity>
 
-          {/* Bottom Right: Flip Camera Button */}
-          <TouchableOpacity
-            style={[styles.floatingCircleBtn, styles.btnFlipCamera]}
-            onPress={() => setCameraFacingBack(!cameraFacingBack)}
-            activeOpacity={0.75}
-          >
-            <Ionicons name="camera-reverse-outline" size={20} color="#FFFFFF" />
-          </TouchableOpacity>
+              {/* Bottom Right: Flip Camera Button */}
+              <TouchableOpacity
+                style={[styles.floatingCircleBtn, styles.btnFlipCamera]}
+                onPress={() => setCameraFacingBack(!cameraFacingBack)}
+                activeOpacity={0.75}
+              >
+                <Ionicons name="camera-reverse-outline" size={20} color="#FFFFFF" />
+              </TouchableOpacity>
+            </>
+          )}
         </View>
 
         {/* ================= 1. KARTU VALIDASI LOKASI & RADAR (SESUAI REFERENSI) ================= */}
@@ -834,6 +737,71 @@ export default function ScanPresensiScreen() {
             <View style={styles.radarMetricCol}>
               <Text style={styles.radarMetricLabel}>Radius Diizinkan</Text>
               <Text style={styles.radarMetricValue}>≤ {maxRadius} meter</Text>
+            </View>
+          </View>
+
+          {/* Daftar status GPS & Kamera, dipisah garis tipis */}
+          <View style={styles.radarCardDivider} />
+          <View style={styles.statusListRow}>
+            <View style={styles.statusListLabelRow}>
+              <Ionicons name="navigate-outline" size={15} color="#475569" />
+              <Text style={styles.statusListLabel}>GPS</Text>
+            </View>
+            <View style={styles.statusListLabelRow}>
+              <Text
+                style={[
+                  styles.statusListValue,
+                  { color: gpsLoading ? "#D97706" : isGpsActive ? "#16A34A" : "#DC2626" },
+                ]}
+              >
+                {gpsLoading ? "Mengecek..." : isGpsActive ? "Aktif" : "Nonaktif"}
+              </Text>
+              <Ionicons
+                name={gpsLoading ? "time-outline" : isGpsActive ? "checkmark-circle" : "close-circle"}
+                size={15}
+                color={gpsLoading ? "#D97706" : isGpsActive ? "#16A34A" : "#DC2626"}
+              />
+            </View>
+          </View>
+          <View style={styles.statusListDivider} />
+          <View style={styles.statusListRow}>
+            <View style={styles.statusListLabelRow}>
+              <Ionicons name="camera-outline" size={15} color="#475569" />
+              <Text style={styles.statusListLabel}>Kamera</Text>
+            </View>
+            <View style={styles.statusListLabelRow}>
+              <Text
+                style={[
+                  styles.statusListValue,
+                  {
+                    color:
+                      !isNativeCameraAvailable || isCameraActive || cameraPermission?.granted
+                        ? "#16A34A"
+                        : "#D97706",
+                  },
+                ]}
+              >
+                {!isNativeCameraAvailable
+                  ? "Tidak tersedia"
+                  : isCameraActive
+                  ? "Aktif"
+                  : cameraPermission?.granted
+                  ? "Siap"
+                  : "Perlu Izin"}
+              </Text>
+              <Ionicons
+                name={
+                  !isNativeCameraAvailable || isCameraActive || cameraPermission?.granted
+                    ? "checkmark-circle"
+                    : "alert-circle"
+                }
+                size={15}
+                color={
+                  !isNativeCameraAvailable || isCameraActive || cameraPermission?.granted
+                    ? "#16A34A"
+                    : "#D97706"
+                }
+              />
             </View>
           </View>
         </View>
@@ -1019,45 +987,30 @@ const styles = StyleSheet.create({
     fontWeight: "500",
   },
 
-  /* ================= 3 STATUS INDICATOR PILLS ================= */
-  statusPillsRow: {
+  /* ================= DAFTAR STATUS GPS & KAMERA (di kartu radius) ================= */
+  statusListRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 12,
-    gap: 6,
+    paddingVertical: 8,
   },
-  statusPill: {
-    flex: 1,
+  statusListLabelRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#F0FDF4",
-    borderWidth: 1,
-    borderColor: "#BBF7D0",
-    borderRadius: 20,
-    paddingVertical: 7,
-    paddingHorizontal: 4,
-    gap: 4,
+    gap: 6,
   },
-  statusPillError: {
-    backgroundColor: "#FEF2F2",
-    borderColor: "#FECACA",
-  },
-  statusPillWarning: {
-    backgroundColor: "#FFFBEB",
-    borderColor: "#FDE68A",
-  },
-  statusPillText: {
-    fontSize: 10,
+  statusListLabel: {
+    fontSize: 13,
     fontWeight: "600",
-    color: "#166534",
+    color: "#334155",
   },
-  statusPillTextError: {
-    color: "#991B1B",
+  statusListValue: {
+    fontSize: 13,
+    fontWeight: "700",
   },
-  statusPillTextWarning: {
-    color: "#92400E",
+  statusListDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "#CBD5E1",
   },
 
   /* ================= CAMERA / SCANNER VIEWPORT CARD ================= */
@@ -1234,7 +1187,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     left: 10,
     right: 10,
-    top: 20,
+    top: 12,
     height: 2.5,
     backgroundColor: "#F43F5E",
     shadowColor: "#F43F5E",
@@ -1404,8 +1357,8 @@ const styles = StyleSheet.create({
     color: "#B45309",
   },
   radarCardDivider: {
-    height: 1,
-    backgroundColor: "rgba(187, 247, 208, 0.8)",
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "#CBD5E1",
     marginVertical: 12,
   },
   radarMetricsRow: {
@@ -1428,7 +1381,7 @@ const styles = StyleSheet.create({
     color: "#0F172A",
   },
   radarMetricDividerVertical: {
-    width: 1,
+    width: StyleSheet.hairlineWidth,
     height: 28,
     backgroundColor: "#CBD5E1",
   },
