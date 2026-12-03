@@ -9,6 +9,7 @@ import {
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { SessionStatusBadge } from './session-status-badge';
+import { requestSessionStatusConfirm } from './session-status-confirm';
 import { formatTimeWIB } from './active-sessions-banner';
 import type { SessionWithDetails } from '@/context/session-context';
 import {
@@ -42,7 +43,7 @@ export function confirmSessionStatusChange({
 }) {
   const isOpen = session.status === 'OPEN';
   const actionText = isOpen ? 'menutup' : 'membuka';
-  const courseTitle = session.schedule?.title ?? 'sesi ini';
+  const courseTitle = session.schedule?.courseName ?? session.schedule?.title ?? 'sesi ini';
   const assignedName = session.assistant?.name ?? 'Asisten Pengampu';
 
   const isDifferentAssistant =
@@ -50,6 +51,17 @@ export function confirmSessionStatusChange({
     selectedAssistantId !== 'ALL' &&
     selectedAssistantId !== session.assistantId;
 
+  // Modal bergaya aplikasi (SessionStatusConfirmHost di root layout)
+  const handled = requestSessionStatusConfirm({
+    session,
+    substituteWarning: isDifferentAssistant
+      ? { assignedName, actingName: activeAssistant?.name ?? 'Asisten Lain' }
+      : undefined,
+    onConfirm,
+  });
+  if (handled) return;
+
+  // Cadangan bila host modal belum terpasang
   const warningMessage = isDifferentAssistant
     ? `⚠️ PERINGATAN ASISTEN PENGGANTI\n\nSesi "${courseTitle}" ditugaskan kepada ${assignedName}, sedangkan akun aktif yang dipilih adalah ${activeAssistant?.name ?? 'Asisten Lain'}.\n\nApakah Anda yakin ingin tetap ${actionText} sesi ini sebagai asisten pengganti?`
     : `Apakah Anda yakin ingin ${actionText} sesi praktikum "${courseTitle}"?`;
