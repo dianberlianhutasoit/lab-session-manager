@@ -13,12 +13,26 @@ async function requestSession<T>(path: string, input?: object): Promise<T> {
   const baseUrl = process.env.EXPO_PUBLIC_PAYMENT_API_URL?.trim().replace(/\/+$/, '');
   const user = firebaseAuth?.currentUser;
   if (!baseUrl || !user) throw new Error('Server sesi atau autentikasi belum tersedia.');
-  const response = await fetch(`${baseUrl}/api/sessions/${path}`, {
-    method: input === undefined ? 'GET' : 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await user.getIdToken()}` },
-    body: JSON.stringify(input),
-  });
-  const payload = await response.json();
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}/api/sessions/${path}`, {
+      method: input === undefined ? 'GET' : 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await user.getIdToken()}` },
+      body: JSON.stringify(input),
+    });
+  } catch {
+    throw new SessionApiError('Server sesi tidak dapat dihubungi. Periksa koneksi internet lalu coba lagi.', 0);
+  }
+  // Jawaban yang bukan JSON (mis. halaman error tunnel ngrok saat backend mati) tidak boleh
+  // tampil sebagai "JSON Parse error"; ubah menjadi pesan yang jelas.
+  const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+  if (!payload) {
+    throw new SessionApiError(
+      'Server sesi tidak dapat dihubungi. Pastikan backend dan tunnel (ngrok) sedang berjalan.',
+      // 503: bukan jawaban server sesi, termasuk 404 dari tunnel, agar tidak dianggap "QR belum dibuat"
+      503
+    );
+  }
   if (!response.ok) {
     throw new SessionApiError(payload.error || `Server sesi mengembalikan HTTP ${response.status}.`, response.status);
   }
