@@ -358,7 +358,7 @@ const hasAslabCheck = rulesContent.includes('function isAslab()');
 assert(hasAssistantCheck && hasAsprakCheck && hasAslabCheck, 'firestore.rules enforces role-based assistant/asprak/aslab authorization check');
 assert(
   rulesContent.includes("request.resource.data.role == 'praktikan'") &&
-    rulesContent.includes('function isPractitionerEnrolledInSessionLab') &&
+    rulesContent.includes('function isActiveStudentInLab') &&
     rulesContent.includes("data.get('isActive', true) == true"),
   'firestore.rules restricts self-registration and validates session lab membership'
 );

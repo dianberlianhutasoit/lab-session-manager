@@ -306,6 +306,8 @@ Contoh presensi terlambat (mengasumsikan menit terlambat dihitung setelah tolera
 
 Kategori: `SAKIT`, `DISPENSASI`, `IZIN_AKADEMIK`, `LAINNYA`. Status: `PENDING → APPROVED / REJECTED`.
 
+Pengajuan baru melalui `POST /api/attendance/leave-requests` dengan Firebase ID Token dan body `{sessionId, reason, category, sentiment?, aiAnalysis?}`. Backend memeriksa membership aktif dan status aktual `SCHEDULED` atau `OPEN`, kemudian menyimpan satu izin per Praktikan–sesi dalam transaksi. Izin lama tetap menggunakan ID asal dan ikut diperiksa untuk mencegah duplikasi. Klien Firestore tidak dapat membuat izin langsung. Asprak yang berwenang tetap dapat meninjau izin `PENDING` setelah sesi `CLOSED`.
+
 Pengaju harus berhak mengikuti sesi. Review dilakukan Asprak yang berwenang; AI hanya bahan pertimbangan. Persetujuan menghasilkan/memperbarui presensi EXCUSED, menjaga metadata check-in, dan mengubah denda unpaid yang memenuhi syarat menjadi waived. Denda pending harus direkonsiliasi; paid tidak otomatis direfund. Status izin, presensi, denda terkait dijaga konsisten dan atomik apabila memungkinkan. Penolakan tidak mengubah presensi/denda yang sah. Pertahankan nama `userId` dan `reviewNote`.
 
 ### 6.4 `fines/{sessionId}_{studentId}`

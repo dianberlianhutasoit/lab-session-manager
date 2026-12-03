@@ -86,6 +86,7 @@ export default function SessionDetailScreen() {
     updatingSessionIds,
     getSessionAttendanceRecords,
     getSessionLeaveRequests,
+    labMembers,
   } = useSessionContext();
   const { profile } = useAuth();
 
@@ -606,8 +607,13 @@ export default function SessionDetailScreen() {
   };
 
   const handleAjukanIzin = () => {
-    router.push('/praktikan/izin' as Href);
+    router.push({ pathname: '/praktikan/izin', params: { sessionId: session.id } });
   };
+  const canSubmitLeave = profile?.role === 'praktikan' &&
+    (session.status === 'SCHEDULED' || session.status === 'OPEN') &&
+    labMembers.some(member => member.labId === session.labId && member.userId === profile.id &&
+      member.role === 'praktikan' && member.isActive === true) &&
+    !getSessionLeaveRequests(session.id).some(request => request.userId === profile.id);
 
   return (
     <View style={styles.screen}>
@@ -785,7 +791,7 @@ export default function SessionDetailScreen() {
             <Text style={styles.secondaryButtonText}>Lihat Lokasi Lab</Text>
           </TouchableOpacity>
 
-          {/* Tombol Ketiga: Ajukan Izin */}
+          {canSubmitLeave && (
           <TouchableOpacity
             style={styles.secondaryButton}
             onPress={handleAjukanIzin}
@@ -794,6 +800,7 @@ export default function SessionDetailScreen() {
             <Ionicons name="paper-plane-outline" size={18} color={COLOR_MAROON} />
             <Text style={styles.secondaryButtonText}>Ajukan Izin</Text>
           </TouchableOpacity>
+          )}
         </View>
       </ScrollView>
     </View>

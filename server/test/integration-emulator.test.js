@@ -169,6 +169,14 @@ try {
   const competing = await Promise.all([save(next), save({ ...next, sessionNumber: 3 })]);
   assert.deepEqual(competing.map(response => response.status).sort(), [200, 409]);
   const secondId = (await competing.find(response => response.ok).json()).id;
+  const submitLeave = (id, actor) => post('/api/attendance/leave-requests',
+    { sessionId: id, category: 'SAKIT', reason: 'Pengajuan izin fixture emulator' }, actor);
+  assert.equal((await submitLeave(secondId, outsider)).status, 403);
+  assert.equal((await submitLeave(secondId, asprak)).status, 403);
+  const concurrentLeaves = await Promise.all([submitLeave(secondId, student), submitLeave(secondId, student)]);
+  assert.deepEqual(concurrentLeaves.map(response => response.status).sort(), [201, 409]);
+  const secondLeave = await concurrentLeaves.find(response => response.ok).json();
+  assert.equal((await db.collection('leave_requests').where('sessionId', '==', secondId).get()).size, 1);
   const destination = `${roomId}-two`;
   await commit(aslabCreator, write('rooms', destination, {
     name: 'Ruangan Pindah', building: 'Gedung Uji', ...geo, isActive: true, createdAt: changedAt,
@@ -277,11 +285,19 @@ try {
     reviewedBy: asprak.uid, reviewedAt: new Date().toISOString(), reviewNote: 'Fixture emulator',
   });
   const leaveEvent = { type: 'leave_decision', sourceId: leaveId };
+  assert.equal((await submitLeave(onTimeSession, student)).status, 409);
   assert.equal((await post('/api/push/event', leaveEvent, outsider)).status, 403);
   assert.equal((await post('/api/push/event', leaveEvent, asprak)).status, 204);
   assert.equal((await post('/api/push/event', leaveEvent, asprak)).status, 204);
   assert.equal((await listJobs(student.uid)).length, 3);
   assert.equal((await post('/api/attendance/check-in', coords, student)).status, 201);
+  const lateLeaveResponse = await submitLeave(sessionId, student);
+  assert.equal(lateLeaveResponse.status, 201);
+  const lateLeave = await lateLeaveResponse.json();
+  assert.equal((await submitLeave(sessionId, student)).status, 409);
+  const absentLeaveResponse = await submitLeave(sessionId, absentStudent);
+  assert.equal(absentLeaveResponse.status, 201);
+  const { id: absentLeaveId } = await absentLeaveResponse.json();
   assert.equal((await db.collection('attendance').doc(`attendance-${sessionId}-${student.uid}`).get()).exists, false);
   for (const [collection, id] of [
     ['attendances', fineId],
@@ -302,36 +318,46 @@ try {
   assert.equal((await db.collection('session_qr').doc(sessionId).get()).exists, false);
   assert.equal((await qrPost('generate', sessionId, asprak)).status, 409);
   assert.equal((await qrGet(sessionId, asprak)).status, 409);
+  assert.equal((await submitLeave(sessionId, outsider)).status, 409);
   assert.equal((await change('CLOSED', asprak)).status, 200);
   const absentId = `${sessionId}_${absentStudent.uid}`;
   const absentRef = db.collection('attendances').doc(absentId);
   refs.push(absentRef);
   assert.equal((await absentRef.get()).data().status, 'ABSENT');
   assert.equal((await db.collection('attendances').doc(fineId).get()).data().status, 'PRESENT');
-  const absentLeaveId = `absent-leave-${suffix}`;
-  await put('leave_requests', absentLeaveId, {
-    sessionId, labId, userId: absentStudent.uid, status: 'PENDING',
-    reason: 'Sakit', category: 'SAKIT', submittedAt: changedAt,
+  await put('fines', absentId, {
+    id: absentId, sessionId, labId, studentId: absentStudent.uid, amount: 10000, status: 'unpaid',
+    reason: 'Fixture waiver', createdAt: changedAt,
   });
   await commit(asprak,
     write('leave_requests', absentLeaveId, { status: 'APPROVED', reviewedBy: asprak.uid,
       reviewedAt: new Date().toISOString(), reviewNote: 'Uji izin ABSENT' }, true),
-    write('attendances', absentId, { status: 'EXCUSED', leaveRequestId: absentLeaveId }, true));
+    write('attendances', absentId, { status: 'EXCUSED', leaveRequestId: absentLeaveId }, true),
+    write('fines', absentId, { status: 'waived' }, true));
   assert.equal((await absentRef.get()).data().status, 'EXCUSED');
+  assert.equal((await db.collection('fines').doc(absentId).get()).data().status, 'waived');
 
   assert.equal((await post('/api/sessions/transition', { sessionId: secondId, status: 'OPEN' }, asprak)).status, 200);
   const raceQrResponse = await qrPost('generate', secondId, asprak);
   assert.equal(raceQrResponse.status, 200);
   const raceQr = await raceQrResponse.json();
   const racingCheckIn = { sessionId: secondId, qrToken: raceQr.token, latitude: -8, longitude: 111 };
-  const [racingAttendance, racingRegenerate, racingClose] = await Promise.all([
+  const [racingAttendance, racingRegenerate, racingClose, racingLeave] = await Promise.all([
     post('/api/attendance/check-in', racingCheckIn, student),
     qrPost('regenerate', secondId, substitute),
     post('/api/sessions/transition', { sessionId: secondId, status: 'CLOSED' }, asprak),
+    submitLeave(secondId, outsider),
   ]);
   assert.ok([201, 403, 409].includes(racingAttendance.status));
   assert.ok([200, 409].includes(racingRegenerate.status));
   assert.equal(racingClose.status, 200);
+  assert.ok([201, 409].includes(racingLeave.status));
+  const leavesAfterRace = await db.collection('leave_requests').where('sessionId', '==', secondId).get();
+  assert.equal(leavesAfterRace.size, racingLeave.status === 201 ? 2 : 1);
+  await commit(asprak, write('leave_requests', secondLeave.id, {
+    status: 'REJECTED', reviewedBy: asprak.uid, reviewedAt: new Date().toISOString(), reviewNote: 'Keputusan fixture',
+  }, true));
+  assert.equal((await db.collection('attendances').doc(`${secondId}_${student.uid}`).get()).data().leaveRequestId, undefined);
   assert.equal((await db.collection('session_qr').doc(secondId).get()).exists, false);
   const racingRecord = await db.collection('attendances').doc(`${secondId}_${student.uid}`).get();
   assert.equal(racingRecord.data().status, racingAttendance.status === 201 ? 'PRESENT' : 'ABSENT');
@@ -356,6 +382,13 @@ try {
     return (await response.json()).status;
   };
   const first = await charge();
+  const blockedApproval = await asClient(asprak, ':commit', { writes: [
+    write('leave_requests', lateLeave.id, { status: 'APPROVED', reviewedBy: asprak.uid,
+      reviewedAt: new Date().toISOString() }, true),
+    write('attendances', fineId, { status: 'EXCUSED', leaveRequestId: lateLeave.id }, true),
+  ] });
+  assert.equal(blockedApproval.status, 403);
+  assert.equal((await db.collection('leave_requests').doc(lateLeave.id).get()).data().status, 'PENDING');
   assert.equal((await charge()).orderId, first.orderId);
   assert.equal(orders.size, 1);
   assert.equal(await notification(first.orderId, '200', 'settlement'), 'pending');
@@ -368,6 +401,12 @@ try {
   assert.equal(await notification(second.orderId, '200', 'settlement'), 'success');
   assert.equal(await notification(second.orderId, '200', 'settlement'), 'success');
   refs.push(db.collection('notifications').doc(`payment-${second.orderId}-success`));
+  assert.equal((await db.collection('fines').doc(fineId).get()).data().status, 'paid');
+  await commit(asprak,
+    write('leave_requests', lateLeave.id, { status: 'APPROVED', reviewedBy: asprak.uid,
+      reviewedAt: new Date().toISOString(), reviewNote: 'Pembayaran tetap utuh' }, true),
+    write('attendances', fineId, { status: 'EXCUSED', leaveRequestId: lateLeave.id }, true));
+  assert.equal((await db.collection('attendances').doc(fineId).get()).data().method, 'QR_LOCATION');
   assert.equal((await db.collection('fines').doc(fineId).get()).data().status, 'paid');
   assert.equal((await db.collection('payments').doc(second.orderId).get()).data().provider, 'midtrans');
   assert.equal((await post('/api/payment/charge', { fineId }, student)).status, 409);

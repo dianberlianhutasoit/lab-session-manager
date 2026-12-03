@@ -427,7 +427,7 @@ async function main() {
   };
   await expectAccess('Izin V2 menolak lab yang tidak sesuai sesi', 403,
     () => writeSingle(praktikanA, 'leave_requests', canonicalLeaveId, { ...canonicalLeave, labId: labA }));
-  await expectAccess('Praktikan anggota dapat membuat izin V2 dengan userId asli', 200,
+  await expectAccess('Praktikan anggota harus memakai endpoint izin meski sesi OPEN', 403,
     () => writeSingle(praktikanA, 'leave_requests', canonicalLeaveId, canonicalLeave));
   await expectAccess('Master room dapat berubah setelah sesi V2 dibuka', 200,
     () => writeSingle(aslabA, 'rooms', movedRoom, { radiusMeters: 80 }, ['radiusMeters']));

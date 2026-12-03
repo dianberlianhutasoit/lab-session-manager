@@ -2,7 +2,6 @@ import { isFirebaseConfigured } from '@/config/firebase';
 import { firestore as db } from '@/services/firebase';
 import type {
   Lab,
-  LeaveRequest,
 } from "@/types";
 import {
   collection,
@@ -80,16 +79,6 @@ export function subscribeToCollection<T>(
 /**
  * SRS-09: Real-time listener presensi spesifik sesi menggunakan query + onSnapshot
  */
-export async function firestoreSubmitLeaveRequest(
-  request: LeaveRequest,
-): Promise<void> {
-  if (!isFirebaseConfigured || !db) return;
-  await setDoc(
-    doc(db, COLLECTIONS.LEAVE_REQUESTS, request.id),
-    stripUndefined(request),
-  );
-}
-
 /**
  * SRS-10: Simpan keputusan peninjauan izin praktikan (APPROVED / REJECTED) di Firestore
  */

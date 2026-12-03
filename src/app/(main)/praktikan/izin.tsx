@@ -12,7 +12,7 @@ import {
   Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -41,21 +41,26 @@ interface SessionOption {
 export default function IzinScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
-  const { schedules, sessions, labMembers, currentStudentId, addPermission } = useSessionContext();
+  const { sessionId } = useLocalSearchParams<{ sessionId?: string }>();
+  const { schedules, sessions, labMembers, currentStudentId, leaveRequests, addPermission } = useSessionContext();
   const availableSessions = useMemo<SessionOption[]>(() => {
     const labIds = new Set(labMembers.filter(member => member.userId === currentStudentId &&
-      member.role === 'praktikan' && member.isActive !== false).map(member => member.labId));
+      member.role === 'praktikan' && member.isActive === true).map(member => member.labId));
+    const requested = new Set(leaveRequests.filter(item => item.userId === currentStudentId).map(item => item.sessionId));
     return sessions.flatMap(sess => {
-      if (!sess.labId || !labIds.has(sess.labId)) return [];
+      if (!sess.labId || !labIds.has(sess.labId) || requested.has(sess.id) ||
+          (sess.status !== 'SCHEDULED' && sess.status !== 'OPEN')) return [];
       const sch = schedules.find(item => item.id === sess.scheduleId);
       if (!sch) return [];
       return [{ id: sess.id, courseTitle: sch.title, sessionNumber: sch.sessionNumber ?? 0,
         className: sch.className ?? '–', dateStr: sch.date,
         timeStr: `${sch.startTime}–${sch.endTime} WIB`, roomStr: sch.room }];
     });
-  }, [sessions, schedules, labMembers, currentStudentId]);
-  const [selectedSessionId, setSelectedSessionId] = useState('');
-  const selectedSession = availableSessions.find(item => item.id === selectedSessionId) ?? availableSessions[0];
+  }, [sessions, schedules, labMembers, currentStudentId, leaveRequests]);
+  const [selectedSessionId, setSelectedSessionId] = useState(sessionId ?? '');
+  const selectedId = selectedSessionId;
+  const selectedSession = availableSessions.find(item => item.id === selectedId);
+  const selectedClosed = sessions.some(item => item.id === selectedId && item.status === 'CLOSED');
   const [isSessionModalVisible, setIsSessionModalVisible] = useState(false);
 
   // Form state
@@ -143,15 +148,13 @@ export default function IzinScreen() {
     setIsSubmitting(true);
 
     try {
-      if (addPermission) {
-        await addPermission({
+      await addPermission({
           sessionId: selectedSession.id,
           reason: reason.trim(),
           category: detectedCategory.category,
           sentiment: 'netral',
           aiAnalysis: `Kategori AI: ${detectedCategory.label}`,
-        });
-      }
+      });
 
       Alert.alert(
         'Pengajuan Berhasil',
@@ -167,10 +170,10 @@ export default function IzinScreen() {
           },
         ]
       );
-    } catch {
+    } catch (error) {
       Alert.alert(
         'Gagal Mengajukan',
-        'Terjadi kendala saat mengirimkan izin. Silakan coba beberapa saat lagi.'
+        error instanceof Error ? error.message : 'Terjadi kendala saat mengirimkan izin.'
       );
     } finally {
       setIsSubmitting(false);
@@ -281,7 +284,9 @@ export default function IzinScreen() {
               activeOpacity={0.7}
             >
               <Text style={styles.dropdownText} numberOfLines={1}>
-                {selectedSession ? `${selectedSession.courseTitle} – Pertemuan ke-${selectedSession.sessionNumber} (${selectedSession.className})` : 'Tidak ada sesi yang dapat dipilih'}
+                {selectedSession ? `${selectedSession.courseTitle} – Pertemuan ke-${selectedSession.sessionNumber} (${selectedSession.className})`
+                  : selectedClosed ? 'Sesi praktikum telah ditutup. Pengajuan izin baru tidak lagi tersedia.'
+                    : 'Pilih sesi yang masih menerima pengajuan izin'}
               </Text>
               <Ionicons name="chevron-down" size={18} color="#64748B" />
             </TouchableOpacity>
