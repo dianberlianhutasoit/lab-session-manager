@@ -62,7 +62,7 @@ export default function AsistenHomeScreen() {
   const { profile } = useAuth();
   const {
     permissions,
-    attendance,
+    getSessionAttendanceDocs,
     labMembers,
     updatingSessionIds,
     toggleSessionStatus,
@@ -149,43 +149,20 @@ export default function AsistenHomeScreen() {
       };
     }
 
-    const sessionAttendance = attendance.filter((a) => a.sessionId === spotlightSession.id);
-    const present = sessionAttendance.length;
-
-    let late = 0;
-    let ontime = 0;
-
-    sessionAttendance.forEach((record) => {
-      let isLate = false;
-      try {
-        if (spotlightSession.schedule?.startTime && record.recordedAt) {
-          const recDate = new Date(record.recordedAt);
-          if (!isNaN(recDate.getTime())) {
-            const [startHour, startMin] = spotlightSession.schedule.startTime
-              .split(':')
-              .map(Number);
-            const scheduledStart = new Date(recDate);
-            scheduledStart.setHours(startHour, startMin, 0, 0);
-            const toleranceMs = 10 * 60 * 1000;
-            if (recDate.getTime() > scheduledStart.getTime() + toleranceMs) {
-              isLate = true;
-            }
-          }
-        }
-      } catch {}
-
-      if (isLate) {
-        late += 1;
-      } else {
-        ontime += 1;
-      }
-    });
+    // Status dan isLate dari server (sama dengan Monitoring Presensi); tidak dihitung ulang di sini
+    const docs = getSessionAttendanceDocs(spotlightSession.id);
+    const presentDocs = docs.filter((doc) => doc.status === 'PRESENT');
+    const present = presentDocs.length;
+    const late = presentDocs.filter((doc) => doc.isLate === true).length;
+    const ontime = present - late;
+    const excused = docs.filter((doc) => doc.status === 'EXCUSED').length;
 
     const total = totalStudentsCount;
-    const absent = Math.max(total - present, 0);
+    // Praktikan berizin tidak dihitung sebagai belum presensi
+    const absent = Math.max(total - present - excused, 0);
     const percent = total > 0 ? Math.round((present / total) * 100) : 0;
     return { total, present, ontime, late, absent, percent };
-  }, [spotlightSession, attendance, totalStudentsCount]);
+  }, [spotlightSession, getSessionAttendanceDocs, totalStudentsCount]);
 
   const handleToggleSession = (sessionId: string) => {
     const sItem = allSessionsWithDetails.find((item) => item.id === sessionId);
