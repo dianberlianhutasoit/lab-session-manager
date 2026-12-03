@@ -632,8 +632,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Presensi hanya tersedia untuk akun Praktikan yang sedang login.');
       }
       if (!location) throw new Error('Lokasi GPS diperlukan untuk presensi.');
+      if (!location.qrToken) throw new Error('Pindai QR sesi sebelum melakukan presensi.');
       const { attendanceDoc, fineDoc } = await submitVerifiedCheckIn({
-        sessionId, latitude: location.latitude, longitude: location.longitude, accuracy: location.accuracy,
+        sessionId, qrToken: location.qrToken, latitude: location.latitude,
+        longitude: location.longitude, accuracy: location.accuracy,
       });
       setAttendances(prev => [...prev.filter(item => item.id !== attendanceDoc.id), attendanceDoc]);
       if (fineDoc) setFines(prev => [...prev.filter(item => item.id !== fineDoc.id), fineDoc]);

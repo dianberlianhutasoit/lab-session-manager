@@ -4,7 +4,7 @@
 
 Branch rilis adalah `dev`. Baseline kontrak Tahap 1 adalah `465ba11`, dan commit implementasi final adalah `d17f458`. Saat verifikasi sebelum publikasi, `origin/dev` berada di `d043b43` tanpa commit remote yang belum terintegrasi. Gunakan `git status --short --branch` dan `git rev-list --left-right --count origin/dev...dev` setelah fetch untuk membaca posisi terbaru.
 
-V2 memakai 14 collection. Jadwal dan siklus sesi ditulis oleh Express setelah otorisasi Firebase. Backend mengunci jadwal per ruangan dan menyimpan roster, snapshot serta audit log saat buka. Saat tutup, backend menulis ABSENT dan status CLOSED dalam transaksi yang sama. Rules menolak penulisan langsung untuk jadwal, transisi, audit log, dan presensi PRESENT. Pembayaran dan push tetap memakai kontrak yang sama.
+V2.1 memakai 15 collection. Jadwal dan siklus sesi ditulis oleh Express setelah otorisasi Firebase. Backend mengunci jadwal per ruangan dan menyimpan roster, snapshot serta audit log saat buka. Saat tutup, backend menulis ABSENT dan status CLOSED dalam transaksi yang sama. Rules menolak penulisan langsung untuk jadwal, transisi, audit log, dan presensi PRESENT. Pembayaran dan push tetap memakai kontrak yang sama.
 
 Pengujian perangkat masih perlu dilakukan. Pengujian integrasi memakai Auth dan Firestore Emulator serta mock Midtrans dan Expo Push.
 
@@ -12,7 +12,7 @@ TypeScript dan `git diff --check` lulus. ESLint melaporkan 0 error dan 3 warning
 
 ## Skema dan input manual
 
-Bagian 5 sampai 7 dari [spesifikasi V2](database-schema-v2.md#5-master-data) memuat semua field, tipe, kewajiban, dan contoh dokumen. Gunakan 14 collection berikut. Nilai waktu yang dimasukkan sebagai string ISO menggunakan contoh `2026-12-03T09:00:00.000Z`.
+Bagian 5 sampai 7 dari [spesifikasi V2](database-schema-v2.md#5-master-data) memuat semua field, tipe, kewajiban, dan contoh dokumen. Gunakan 15 collection berikut. Nilai waktu yang dimasukkan sebagai string ISO menggunakan contoh `2026-12-03T09:00:00.000Z`.
 
 | Urutan | Collection dan ID | Isi |
 |---|---|---|
@@ -27,7 +27,8 @@ Masukkan master melalui **Firestore Database → Data** setelah persetujuan rili
 | Collection operasional atau sistem | ID dan isi utama |
 |---|---|
 | `sessions` | `{labId}_p{sessionNumber}`. Relasi kelas, praktikum, ruangan dan penugasan berupa string, nomor pertemuan integer, waktu ISO dan status string. `substituteAsprakId` opsional berupa string/null. `snapshot` map konfigurasi/GPS dan `rosterSnapshot` array UID dibentuk saat buka. |
-| `attendances` | `{sessionId}_{studentId}`. Relasi UID dan sesi, status PRESENT/EXCUSED/ABSENT, `isLate` boolean dan `lateMinutes` integer. Metadata check-in LOCATION dan izin tersimpan sesuai status. |
+| `session_qr` | ID sesi. `sessionId`, `labId`, `token`, `issuedBy` dan `issuedAt` berupa string. Dibuat backend untuk sesi OPEN. |
+| `attendances` | `{sessionId}_{studentId}`. Relasi UID dan sesi, status PRESENT/EXCUSED/ABSENT, `isLate` boolean dan `lateMinutes` integer. Metadata check-in QR_LOCATION (histori LOCATION tetap terbaca) dan izin tersimpan sesuai status. |
 | `leave_requests` | ID pengajuan. Relasi sesi, kelas dan UID `userId` string, alasan, kategori, status, waktu pengajuan, metadata review opsional. |
 | `fines`, `payments` | ID denda deterministik dan ID pembayaran `orderId`. Relasi string, nominal angka, status lowercase, metadata pembayaran dan Snap sesuai lifecycle. |
 | `notifications` | ID event, penerima dan tipe string, judul, isi, waktu, penanda dibaca boolean, data map opsional. |
@@ -79,6 +80,10 @@ Panduan [cold start Android](database-schema-v2.md#cold-start-android-dengan-fir
 - Sesi OPEN yang dibuat sebelum V2 dan tidak memiliki roster tepercaya perlu diselesaikan sebelum cutover. Backend menolak membuat ABSENT dari roster yang tidak bisa dibuktikan. Jangan merekonstruksi roster historis dari membership terkini.
 - Backend membatasi roster baru sampai 450 untuk menjaga penutupan tetap atomik. Jika kelas yang akan dirilis melebihi batas ini, diperlukan strategi finalisasi tersendiri sebelum membuka kelas tersebut.
 - Verifikasi cold start Android, GPS fisik, transaksi Midtrans Sandbox, dan Expo/FCM pada perangkat. Jika ada layar QR yang masih dipakai untuk menampilkan sesi, pastikan alur check-in tetap meminta GPS.
+
+## Sinkronisasi UI QR V2.1
+
+Akbar menghubungkan tampilan QR ke `generateSessionQr`, `getSessionQr` dan `regenerateSessionQr`, lalu merender token mentah sebagai isi QR. Simpan token hanya pada state layar, bersihkan saat modal ditutup atau sesi berubah, dan hindari logging. Uji scan, regenerate dan penutupan di perangkat. Rilis backend, Rules dan UI QR bersamaan karena build lama belum mengirim token wajib. [Kontrak API V2.1](database-schema-v2.md#qr-presensi-v21)
 
 ## Rollback
 

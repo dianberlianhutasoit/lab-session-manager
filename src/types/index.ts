@@ -312,7 +312,13 @@ export interface Notification {
   [key: string]: unknown;
 }
 
-export type AttendanceMethod = "LOCATION" | "QR" | "MANUAL";
+export type AttendanceMethod = "QR_LOCATION" | "LOCATION" | "QR" | "MANUAL";
+
+export interface SessionQr {
+  sessionId: string;
+  token: string;
+  issuedAt: string;
+}
 
 export interface Coordinates {
   latitude: number;
@@ -337,12 +343,12 @@ export interface RadiusValidationResult {
 }
 
 export interface AttendanceLocationPayload {
+  qrToken: string;
   latitude: number;
   longitude: number;
   accuracy?: number | null;
   distanceMeters?: number;
   method?: AttendanceMethod;
-  qrCodeToken?: string;
 }
 
 export interface Attendance {

@@ -8,6 +8,7 @@ export interface VerifiedCheckInResult {
 
 export async function submitVerifiedCheckIn(input: {
   sessionId: string;
+  qrToken: string;
   latitude: number;
   longitude: number;
   accuracy?: number | null;

@@ -217,7 +217,33 @@ try {
   }
   assert.equal((await listJobs(student.uid)).length, 2);
 
-  const coords = { sessionId, latitude: -7, longitude: 110 };
+  const qrPost = (action, id, actor) => post(`/api/sessions/qr/${action}`, { sessionId: id }, actor);
+  const qrGet = (id, actor) => realFetch(baseUrl + `/api/sessions/qr/${id}`, {
+    headers: { Authorization: `Bearer ${actor.idToken}` },
+  });
+  assert.equal((await qrPost('generate', secondId, asprak)).status, 409);
+  assert.equal((await qrGet(sessionId, aslabOperator)).status, 404);
+  assert.equal((await qrPost('generate', sessionId, outsider)).status, 403);
+  assert.equal((await qrPost('generate', sessionId, aslabOperator)).status, 403);
+  await commit(aslabCreator, write('labMembers', `${labId}_${substitute.uid}`, { isActive: false }, true));
+  assert.equal((await qrPost('generate', sessionId, substitute)).status, 403);
+  await commit(aslabCreator, write('labMembers', `${labId}_${substitute.uid}`, { isActive: true }, true));
+  const generates = await Promise.all([qrPost('generate', sessionId, substitute), qrPost('generate', sessionId, asprak)]);
+  assert.ok(generates.every(response => response.status === 200 && response.headers.get('cache-control') === 'no-store'));
+  const [initialQr, repeatedQr] = await Promise.all(generates.map(response => response.json()));
+  assert.ok(initialQr.token === repeatedQr.token);
+  const displayed = await qrGet(sessionId, aslabOperator);
+  assert.equal(displayed.status, 200);
+  assert.ok((await displayed.json()).token === initialQr.token);
+  assert.equal((await qrGet(sessionId, student)).status, 403);
+  const rotated = await qrPost('regenerate', sessionId, substitute);
+  assert.equal(rotated.status, 200);
+  const activeQr = await rotated.json();
+  assert.ok(activeQr.token !== initialQr.token);
+  const coords = { sessionId, qrToken: activeQr.token, latitude: -7, longitude: 110 };
+  assert.equal((await post('/api/attendance/check-in', { ...coords, qrToken: undefined }, student)).status, 400);
+  assert.equal((await post('/api/attendance/check-in', { ...coords, qrToken: 'a'.repeat(43) }, student)).status, 403);
+  assert.equal((await post('/api/attendance/check-in', { ...coords, qrToken: initialQr.token }, student)).status, 403);
   assert.equal((await post('/api/attendance/check-in', coords, outsider)).status, 403);
   await commit(aslabCreator, write('rooms', destination, { latitude: -8, longitude: 111, radiusMeters: 10 }, true));
   assert.equal((await post('/api/attendance/check-in', { ...coords, latitude: -8, longitude: 111 }, student)).status, 403);
@@ -229,9 +255,17 @@ try {
     rosterSnapshot: [student.uid],
     snapshot: { latitude: -7, longitude: 110, radiusMeters: 50, gracePeriodMinutes: 5, lateFineAmount: 10000 },
   });
-  const onTime = await post('/api/attendance/check-in', { ...coords, sessionId: onTimeSession }, student);
+  assert.equal((await post('/api/attendance/check-in', { ...coords, sessionId: onTimeSession }, student)).status, 403);
+  const onTimeQrResponse = await qrPost('generate', onTimeSession, asprak);
+  assert.equal(onTimeQrResponse.status, 200);
+  const onTimeQr = await onTimeQrResponse.json();
+  refs.push(db.collection('session_qr').doc(onTimeSession));
+  assert.equal((await post('/api/attendance/check-in', { ...coords, qrToken: onTimeQr.token }, student)).status, 403);
+  const onTime = await post('/api/attendance/check-in', { ...coords, sessionId: onTimeSession, qrToken: onTimeQr.token }, student);
   assert.equal(onTime.status, 201);
   const onTimeResult = await onTime.json();
+  assert.equal(onTimeResult.attendanceDoc.method, 'QR_LOCATION');
+  assert.ok(!Object.hasOwn(onTimeResult.attendanceDoc, 'qrToken') && !Object.hasOwn(onTimeResult.attendanceDoc, 'qrCodeToken'));
   refs.push(db.collection('attendances').doc(onTimeId));
   assert.equal(onTimeResult.attendanceDoc.isLate, false);
   assert.equal(onTimeResult.attendanceDoc.lateMinutes, 0);
@@ -260,7 +294,14 @@ try {
     write('labMembers', `${labId}_${absentStudent.uid}`, { isActive: false, removedAt: changedAt }, true));
   assert.equal((await post('/api/attendance/check-in', coords, outsider)).status, 403);
   assert.equal((await post('/api/attendance/check-in', coords, absentStudent)).status, 403);
-  assert.equal((await change('CLOSED', asprak)).status, 200);
+  const [raceRotation, raceClose] = await Promise.all([
+    qrPost('regenerate', sessionId, substitute), change('CLOSED', asprak),
+  ]);
+  assert.ok([200, 409].includes(raceRotation.status));
+  assert.equal(raceClose.status, 200);
+  assert.equal((await db.collection('session_qr').doc(sessionId).get()).exists, false);
+  assert.equal((await qrPost('generate', sessionId, asprak)).status, 409);
+  assert.equal((await qrGet(sessionId, asprak)).status, 409);
   assert.equal((await change('CLOSED', asprak)).status, 200);
   const absentId = `${sessionId}_${absentStudent.uid}`;
   const absentRef = db.collection('attendances').doc(absentId);
@@ -277,6 +318,23 @@ try {
       reviewedAt: new Date().toISOString(), reviewNote: 'Uji izin ABSENT' }, true),
     write('attendances', absentId, { status: 'EXCUSED', leaveRequestId: absentLeaveId }, true));
   assert.equal((await absentRef.get()).data().status, 'EXCUSED');
+
+  assert.equal((await post('/api/sessions/transition', { sessionId: secondId, status: 'OPEN' }, asprak)).status, 200);
+  const raceQrResponse = await qrPost('generate', secondId, asprak);
+  assert.equal(raceQrResponse.status, 200);
+  const raceQr = await raceQrResponse.json();
+  const racingCheckIn = { sessionId: secondId, qrToken: raceQr.token, latitude: -8, longitude: 111 };
+  const [racingAttendance, racingRegenerate, racingClose] = await Promise.all([
+    post('/api/attendance/check-in', racingCheckIn, student),
+    qrPost('regenerate', secondId, substitute),
+    post('/api/sessions/transition', { sessionId: secondId, status: 'CLOSED' }, asprak),
+  ]);
+  assert.ok([201, 403, 409].includes(racingAttendance.status));
+  assert.ok([200, 409].includes(racingRegenerate.status));
+  assert.equal(racingClose.status, 200);
+  assert.equal((await db.collection('session_qr').doc(secondId).get()).exists, false);
+  const racingRecord = await db.collection('attendances').doc(`${secondId}_${student.uid}`).get();
+  assert.equal(racingRecord.data().status, racingAttendance.status === 201 ? 'PRESENT' : 'ABSENT');
 
   assert.equal((await post('/api/payment/charge', { fineId }, outsider)).status, 403);
   const charge = async () => {
