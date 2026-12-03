@@ -40,6 +40,7 @@ import {
   updateLabInFirestore,
   updateUserRoleInFirestore,
 } from './aslab-firestore';
+import { findPraktikanCourseConflicts } from './bulk-import-utils';
 import type {
   AslabLabFormInput,
   CourseFormInput,
@@ -457,8 +458,33 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     [aslabId]
   );
 
+  /** Satu praktikan hanya boleh di satu kelas per praktikum (pindah kelas lewat transfer). */
+  const assertPraktikanCourseRule = useCallback(
+    (labId: string, role: LabMemberDoc['role'], userIds: string[]) => {
+      if (role !== 'praktikan') return;
+      const lab = labs.find((item) => item.id === labId);
+      const courseName = courses.find((course) => course.id === lab?.courseId)?.name;
+      const conflicts = findPraktikanCourseConflicts(labId, labs, labMembers, courseName);
+      const blocked = userIds.filter((userId) => conflicts.has(userId));
+      if (blocked.length === 0) return;
+      const details = blocked
+        .slice(0, 5)
+        .map((userId) => {
+          const name = users.find((user) => user.id === userId)?.name ?? userId;
+          return `${name} (${conflicts.get(userId)})`;
+        })
+        .join(', ');
+      const more = blocked.length > 5 ? ` dan ${blocked.length - 5} lainnya` : '';
+      throw new Error(
+        `Praktikan sudah terdaftar di kelas lain pada praktikum yang sama: ${details}${more}. Gunakan Pindah Kelas untuk memindahkannya.`
+      );
+    },
+    [labs, courses, labMembers, users]
+  );
+
   const assignMember = useCallback(
     async (labId: string, userId: string, role: LabMemberDoc['role']) => {
+      assertPraktikanCourseRule(labId, role, [userId]);
       const created = await assignSingleLabMemberInFirestore(labId, userId, role);
       if (Platform.OS === 'web') {
         setLabMembers((prev) => {
@@ -468,11 +494,12 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       }
       return created;
     },
-    []
+    [assertPraktikanCourseRule]
   );
 
   const bulkAssignMembers = useCallback(
     async (labId: string, role: LabMemberDoc['role'], userIds: string[]) => {
+      assertPraktikanCourseRule(labId, role, userIds);
       const assigned = await bulkAssignLabMembersInFirestore(labId, role, userIds);
       if (Platform.OS === 'web') {
         setLabMembers((prev) => {
@@ -482,7 +509,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       }
       return assigned;
     },
-    []
+    [assertPraktikanCourseRule]
   );
 
   /**

@@ -17,13 +17,13 @@ import { AslabHeader } from '@/components/aslab/aslab-header';
 import { AslabSelectField, type SelectOption } from '@/components/aslab/aslab-select-field';
 import { useAslab } from '@/features/aslab/aslab-context';
 import { useSessionContext } from '@/context/session-context';
-import { resolveImportedRoom } from '@/utils/attendance-location';
 import {
   downloadBulkTemplate,
+  findPraktikanCourseConflicts,
+  formatLabOptionLabel,
   getTemplateSpec,
   parseLabRowsFromRecords,
   parseMemberRowsFromRecords,
-  parseSampleRecordsForPreview,
   pickAndParseSpreadsheetFile,
   validateBulkLabRows,
   validateBulkMemberRows,
@@ -53,7 +53,7 @@ const COLOR_RED = '#DC2626';
 type IconName = keyof typeof Ionicons.glyphMap;
 
 const IMPORT_TYPES: { key: BulkImportType; label: string; icon: IconName }[] = [
-  { key: 'labs', label: 'Import\nLaboratorium', icon: 'flask-outline' },
+  { key: 'labs', label: 'Import\nKelas', icon: 'layers-outline' },
   { key: 'praktikan', label: 'Import\nPraktikan', icon: 'people-outline' },
   { key: 'asprak', label: 'Import\nAsprak', icon: 'school-outline' },
 ];
@@ -119,6 +119,13 @@ export default function AslabBulkInsertScreen() {
 
   const targetCourse = courses.find((c) => c.id === effectiveCourseId);
   const targetLab = activeLabs.find((l) => l.id === effectiveLabId);
+  const targetLabCourseName = courses.find((c) => c.id === targetLab?.courseId)?.name;
+  const targetLabLabel = targetLab ? formatLabOptionLabel(targetLabCourseName, targetLab.name) : '';
+  const activeRooms = useMemo(() => rooms.filter((room) => room.isActive !== false), [rooms]);
+  const labValidationContext = useMemo(
+    () => ({ rooms: activeRooms, courseName: targetCourse?.name }),
+    [activeRooms, targetCourse?.name]
+  );
   const activeLabMemberUserIds = useMemo(
     () =>
       labMembers
@@ -126,35 +133,45 @@ export default function AslabBulkInsertScreen() {
         .map((m) => m.userId),
     [labMembers, effectiveLabId]
   );
+  // Praktikan yang sudah menempati kelas lain pada praktikum yang sama
+  const courseConflictByUserId = useMemo(
+    () =>
+      memberRole === 'praktikan'
+        ? findPraktikanCourseConflicts(effectiveLabId, labs, labMembers, targetLabCourseName)
+        : undefined,
+    [memberRole, effectiveLabId, labs, labMembers, targetLabCourseName]
+  );
 
-  const validatedLabRows = useMemo(() => {
-    const resolved = labRows.map(row => {
-      const room = resolveImportedRoom(rooms, row.roomId, row.address, row.building);
-      return room ? { ...row, roomId: room.id, address: room.name, building: room.building,
-        latitude: String(room.latitude), longitude: String(room.longitude),
-        radiusMeters: String(room.radiusMeters) } : row;
-    });
-    return validateBulkLabRows(resolved, labs, effectiveCourseId).map(row =>
-      resolveImportedRoom(rooms, row.roomId, row.address, row.building) ? row : {
-        ...row, errors: [...row.errors, 'Ruangan tidak ditemukan, tidak aktif, atau tidak unik. Isi roomId dari master ruangan.'],
-      });
-  }, [labRows, labs, effectiveCourseId, rooms]);
+  const validatedLabRows = useMemo(
+    () =>
+      labRows.length > 0
+        ? validateBulkLabRows(labRows, labs, effectiveCourseId, labValidationContext)
+        : labRows,
+    [labRows, labs, effectiveCourseId, labValidationContext]
+  );
 
   const validatedMemberRows = useMemo(
     () =>
       memberRows.length > 0
-        ? validateBulkMemberRows(memberRows, memberRole, users, activeLabMemberUserIds)
+        ? validateBulkMemberRows(memberRows, memberRole, users, activeLabMemberUserIds, courseConflictByUserId)
         : memberRows,
-    [memberRows, memberRole, users, activeLabMemberUserIds]
+    [memberRows, memberRole, users, activeLabMemberUserIds, courseConflictByUserId]
   );
 
   const courseOptions = useMemo<SelectOption[]>(
     () => courses.map((c) => ({ value: c.id, label: `${c.code} · ${c.name}` })),
     [courses]
   );
+  // Label kelas: "Nama Praktikum - A1" (tanpa ruangan)
   const labOptions = useMemo<SelectOption[]>(
-    () => activeLabs.map((l) => ({ value: l.id, label: l.name })),
-    [activeLabs]
+    () =>
+      activeLabs
+        .map((l) => ({
+          value: l.id,
+          label: formatLabOptionLabel(courses.find((c) => c.id === l.courseId)?.name, l.name),
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label, 'id')),
+    [activeLabs, courses]
   );
 
   const hasFile = Boolean(fileName);
@@ -164,23 +181,26 @@ export default function AslabBulkInsertScreen() {
       return validatedLabRows.map((r) => ({
         rowId: r.rowId,
         name: r.name || '-',
-        col2: targetCourse?.name ?? '-',
+        col2: r.roomName || '-',
         col3: r.building || '-',
         valid: r.errors.length === 0,
         denied: r.decision === 'denied',
         errors: r.errors,
       }));
     }
-    return validatedMemberRows.map((r) => ({
-      rowId: r.rowId,
-      name: r.matchedUserName || r.name || '-',
-      col2: memberRole === 'praktikan' ? r.nim || '-' : r.email || '-',
-      col3: memberRole === 'praktikan' ? r.email || '-' : r.userId || '-',
-      valid: r.errors.length === 0,
-      denied: r.decision === 'denied',
-      errors: r.errors,
-    }));
-  }, [isLabMode, validatedLabRows, validatedMemberRows, targetCourse, memberRole]);
+    return validatedMemberRows.map((r) => {
+      const matched = r.matchedUserId ? users.find((u) => u.id === r.matchedUserId) : undefined;
+      return {
+        rowId: r.rowId,
+        name: r.matchedUserName || r.name || '-',
+        col2: r.nim || matched?.nim || '-',
+        col3: r.email || matched?.email || '-',
+        valid: r.errors.length === 0,
+        denied: r.decision === 'denied',
+        errors: r.errors,
+      };
+    });
+  }, [isLabMode, validatedLabRows, validatedMemberRows, users]);
 
   const summary = useMemo(() => {
     const valid = reviewRows.filter((r) => r.valid).length;
@@ -197,11 +217,7 @@ export default function AslabBulkInsertScreen() {
     };
   }, [reviewRows]);
 
-  const columnHeaders = isLabMode
-    ? ['Nama Laboratorium', 'Mata Kuliah', 'Lokasi']
-    : memberRole === 'praktikan'
-      ? ['Nama', 'NIM', 'Email']
-      : ['Nama', 'Email', 'User ID'];
+  const columnHeaders = isLabMode ? ['Nama Kelas', 'Ruangan', 'Gedung'] : ['Nama', 'NIM', 'Email'];
 
   // ================= AKSI =================
   const resetReview = () => {
@@ -220,7 +236,17 @@ export default function AslabBulkInsertScreen() {
   const handleDownloadTemplate = async (format: BulkTemplateFormat) => {
     setBusyAction(`dl-${format}`);
     try {
-      const { fileName: name } = await downloadBulkTemplate(importType, format);
+      // Contoh baris kelas memakai ruangan aktif yang sebenarnya agar langsung valid
+      const grace = targetCourse?.attendanceConfig?.gracePeriodMinutes ?? 15;
+      const fine = targetCourse?.attendanceConfig?.lateFineAmount ?? 10000;
+      const labSamples =
+        isLabMode && activeRooms.length > 0
+          ? ['A1', 'A2'].map((name, index) => {
+              const room = activeRooms[index % activeRooms.length];
+              return [name, room.id, room.name, room.building, grace, fine];
+            })
+          : undefined;
+      const { fileName: name } = await downloadBulkTemplate(importType, format, labSamples);
       notify('Template Siap', `File ${name} berhasil dibuat.`);
     } catch (err) {
       notify('Gagal Mengunduh Template', err instanceof Error ? err.message : 'Terjadi kendala.');
@@ -235,22 +261,38 @@ export default function AslabBulkInsertScreen() {
       return;
     }
     if (isLabMode && !targetCourse) {
-      notify('Mata Kuliah Belum Ada', 'Tambahkan minimal 1 mata kuliah terlebih dahulu.');
+      notify('Praktikum Belum Ada', 'Tambahkan minimal 1 praktikum terlebih dahulu.');
       return;
     }
     if (!isLabMode && !targetLab) {
-      notify('Lab Belum Ada', 'Anda belum mengelola laboratorium untuk dialokasikan anggota.');
+      notify('Kelas Belum Ada', 'Belum ada kelas aktif untuk dialokasikan anggota.');
       return;
     }
     setFileName(name);
     setSelectedRowId(null);
     if (isLabMode) {
-      setLabRows(withDefaultDecision(parseLabRowsFromRecords(records, labs, effectiveCourseId, targetCourse?.attendanceConfig)));
+      setLabRows(
+        withDefaultDecision(
+          parseLabRowsFromRecords(
+            records,
+            labs,
+            effectiveCourseId,
+            targetCourse?.attendanceConfig,
+            labValidationContext
+          )
+        )
+      );
       setMemberRows([]);
     } else {
       setMemberRows(
         withDefaultDecision(
-          parseMemberRowsFromRecords(records, memberRole, users, activeLabMemberUserIds)
+          parseMemberRowsFromRecords(
+            records,
+            memberRole,
+            users,
+            activeLabMemberUserIds,
+            courseConflictByUserId
+          )
         )
       );
       setLabRows([]);
@@ -270,10 +312,6 @@ export default function AslabBulkInsertScreen() {
     } finally {
       setBusyAction(null);
     }
-  };
-
-  const handleUseSample = () => {
-    loadRecords(`${spec.baseFileName}.xlsx (Contoh)`, parseSampleRecordsForPreview(importType));
   };
 
   /** Terima/Tolak: baris terpilih saja, atau semua baris (valid untuk Terima, tidak valid untuk Tolak). */
@@ -316,21 +354,26 @@ export default function AslabBulkInsertScreen() {
         const accepted = validatedLabRows.filter(
           (r) => r.decision === 'accepted' && r.errors.length === 0
         );
-        await bulkCreateLabs(
-          targetCourse.id,
-          accepted.map((r) => ({
-            name: r.name.trim(),
-            roomId: r.roomId,
-            building: r.building.trim(),
-            address: r.address.trim() || r.building.trim(),
-            latitude: Number.parseFloat(r.latitude),
-            longitude: Number.parseFloat(r.longitude),
-            radiusMeters: Number.parseFloat(r.radiusMeters),
-            gracePeriodMinutes: Number.parseInt(r.gracePeriodMinutes, 10),
-            lateFineAmount: Number.parseInt(r.lateFineAmount, 10),
-          }))
-        );
-        notify('Import Berhasil', `${accepted.length} laboratorium berhasil disimpan.`);
+        // Lokasi, koordinat, dan radius selalu dari master ruangan (rooms)
+        const inputs = accepted.flatMap((r) => {
+          const room = activeRooms.find((item) => item.id === r.roomId);
+          if (!room) return [];
+          return [
+            {
+              name: r.name.trim(),
+              roomId: room.id,
+              building: room.building,
+              address: room.name,
+              latitude: room.latitude,
+              longitude: room.longitude,
+              radiusMeters: room.radiusMeters,
+              gracePeriodMinutes: Number.parseInt(r.gracePeriodMinutes, 10),
+              lateFineAmount: Number.parseInt(r.lateFineAmount, 10),
+            },
+          ];
+        });
+        await bulkCreateLabs(targetCourse.id, inputs);
+        notify('Import Berhasil', `${inputs.length} kelas berhasil dibuat untuk ${targetCourse.name}.`);
       } else if (targetLab) {
         const userIds = validatedMemberRows
           .filter((r) => r.decision === 'accepted' && r.errors.length === 0 && r.matchedUserId)
@@ -338,7 +381,7 @@ export default function AslabBulkInsertScreen() {
         await bulkAssignMembers(targetLab.id, memberRole, userIds);
         notify(
           'Import Berhasil',
-          `${userIds.length} ${memberRole === 'asprak' ? 'asprak' : 'praktikan'} berhasil dialokasikan ke ${targetLab.name}.`
+          `${userIds.length} ${memberRole === 'asprak' ? 'asprak' : 'praktikan'} berhasil dialokasikan ke ${targetLabLabel}.`
         );
       }
       resetReview();
@@ -352,9 +395,15 @@ export default function AslabBulkInsertScreen() {
   const showHelp = () => {
     notify(
       'Bantuan Bulk Insert',
-      `1. Pilih jenis data yang akan diimport.\n2. Unduh template, isi data sesuai kolom.\n3. Pilih file, periksa hasil review, lalu konfirmasi import.\n\nKolom template ${
-        isLabMode ? 'laboratorium' : memberRole
-      }:\n${spec.headers.join(', ')}`
+      `1. Pilih jenis data yang akan diimport.\n2. Unduh template, isi data sesuai kolom.\n3. Pilih ${
+        isLabMode ? 'praktikum' : 'kelas tujuan'
+      }, pilih file, periksa hasil review, lalu konfirmasi import.\n\nKolom template ${
+        isLabMode ? 'kelas' : memberRole
+      }:\n${spec.headers.join(', ')}${
+        isLabMode
+          ? '\n\nRuangan diisi roomId, atau nama ruangan + gedung yang sesuai master ruangan.'
+          : '\n\nAkun harus sudah terdaftar. Praktikan hanya boleh di satu kelas per praktikum.'
+      }`
     );
   };
 
@@ -434,9 +483,9 @@ export default function AslabBulkInsertScreen() {
             {isLabMode ? (
               <AslabSelectField
                 icon="book-outline"
-                label="Mata Kuliah"
+                label="Praktikum"
                 value={effectiveCourseId}
-                placeholder={courses.length ? 'Pilih mata kuliah' : 'Belum ada mata kuliah'}
+                placeholder={courses.length ? 'Pilih praktikum' : 'Belum ada praktikum'}
                 options={courseOptions}
                 onChange={(v) => {
                   setTargetCourseId(v);
@@ -447,11 +496,12 @@ export default function AslabBulkInsertScreen() {
               />
             ) : (
               <AslabSelectField
-                icon="flask-outline"
-                label="Lab Tujuan"
+                icon="layers-outline"
+                label="Kelas Tujuan"
                 value={effectiveLabId}
-                placeholder={activeLabs.length ? 'Pilih laboratorium' : 'Belum ada lab aktif'}
+                placeholder={activeLabs.length ? 'Pilih kelas' : 'Belum ada kelas aktif'}
                 options={labOptions}
+                searchable
                 onChange={(v) => {
                   setTargetLabId(v);
                   resetReview();
@@ -493,11 +543,7 @@ export default function AslabBulkInsertScreen() {
                 <Ionicons name="close" size={20} color={COLOR_TEXT_MUTED} />
               </TouchableOpacity>
             </View>
-          ) : (
-            <TouchableOpacity onPress={handleUseSample} style={styles.csvLink}>
-              <Text style={styles.csvLinkText}>Belum punya file? Gunakan data contoh</Text>
-            </TouchableOpacity>
-          )}
+          ) : null}
         </View>
 
         {/* ================= 3. REVIEW DATA ================= */}
@@ -656,7 +702,7 @@ export default function AslabBulkInsertScreen() {
         targetLabel={
           isLabMode
             ? `${targetCourse?.code ?? ''} — ${targetCourse?.name ?? ''}`
-            : `${targetLab?.name ?? ''} (${memberRole === 'asprak' ? 'Asprak' : 'Praktikan'})`
+            : `${targetLabLabel} (${memberRole === 'asprak' ? 'Asprak' : 'Praktikan'})`
         }
         fileName={fileName}
         labRows={validatedLabRows}
@@ -664,7 +710,10 @@ export default function AslabBulkInsertScreen() {
         users={users}
         existingLabs={labs}
         targetCourseId={effectiveCourseId}
+        labValidationContext={labValidationContext}
+        labDefaults={targetCourse?.attendanceConfig}
         existingActiveMemberUserIds={activeLabMemberUserIds}
+        courseConflictByUserId={courseConflictByUserId}
         onUpdateLabRows={setLabRows}
         onUpdateMemberRows={setMemberRows}
         onClose={() => setEditorOpen(false)}

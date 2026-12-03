@@ -44,17 +44,17 @@ export interface AslabLabFormInput {
   description?: string;
 }
 
+/** Baris import kelas: nama kelas (mis. A1) + ruangan dari master rooms. */
 export interface BulkLabRow {
-  roomId?: string;
   rowId: string;
   rowNumber: number;
   decision: BulkRowDecision;
+  /** Nama kelas, mis. "A1" */
   name: string;
+  /** ID ruangan (rooms); diisi otomatis bila ruangan cocok dengan nama + gedung */
+  roomId: string;
+  roomName: string;
   building: string;
-  address: string;
-  latitude: string;
-  longitude: string;
-  radiusMeters: string;
   gracePeriodMinutes: string;
   lateFineAmount: string;
   errors: string[];

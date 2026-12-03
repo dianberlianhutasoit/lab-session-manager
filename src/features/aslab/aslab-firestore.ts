@@ -524,13 +524,8 @@ export async function bulkCreateLabsInFirestore(
   const baseTs = Date.now();
 
   if (db || Platform.OS === 'web') {
-    const batch = db ? writeBatch(db) : null;
-    const webBatch = db ? null : webWriteBatch(requireWebFirestore());
-    if (new Set(inputs.map(item => item.roomId)).size > 10) {
-      throw new Error('Impor maksimal 10 ruangan berbeda per batch.');
-    }
     const resolvedInputs = await Promise.all(inputs.map(item => applyRoom({ ...item, courseId })));
-    resolvedInputs.forEach((item, index) => {
+    const labDocs = resolvedInputs.map((item, index) => {
       const slug = item.name
         .trim()
         .toLowerCase()
@@ -538,15 +533,40 @@ export async function bulkCreateLabsInFirestore(
         .replace(/^-|-$/g, '')
         .slice(0, 20);
       const id = `lab-${slug || 'bulk'}-${(baseTs + index).toString(36)}`;
-      const labDoc = buildLabDocument(id, aslabId, { ...item, courseId });
-      created.push(labDoc);
-      if (db) {
-        batch!.set(doc(db, ASLAB_COLLECTIONS.LABS, id), serializeLabMaster(labDoc));
-      } else {
-        webBatch!.set(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LABS, id), serializeLabMaster(labDoc));
-      }
+      return buildLabDocument(id, aslabId, { ...item, courseId });
     });
-    await (db ? batch!.commit() : webBatch!.commit());
+
+    // Rules labs membaca dokumen ruangan per tulisan (batas 20 akses dokumen per batch):
+    // satu batch memuat maksimal 10 ruangan berbeda dan 100 kelas
+    const chunks: LabDoc[][] = [];
+    let current: LabDoc[] = [];
+    let currentRooms = new Set<string>();
+    for (const labDoc of labDocs) {
+      const roomKey = labDoc.roomId ?? '';
+      const needsNewRoom = !currentRooms.has(roomKey);
+      if (current.length >= 100 || (needsNewRoom && currentRooms.size >= 10)) {
+        chunks.push(current);
+        current = [];
+        currentRooms = new Set<string>();
+      }
+      current.push(labDoc);
+      currentRooms.add(roomKey);
+    }
+    if (current.length > 0) chunks.push(current);
+
+    for (const chunk of chunks) {
+      const batch = db ? writeBatch(db) : null;
+      const webBatch = db ? null : webWriteBatch(requireWebFirestore());
+      for (const labDoc of chunk) {
+        if (db) {
+          batch!.set(doc(db, ASLAB_COLLECTIONS.LABS, labDoc.id), serializeLabMaster(labDoc));
+        } else {
+          webBatch!.set(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LABS, labDoc.id), serializeLabMaster(labDoc));
+        }
+      }
+      await (db ? batch!.commit() : webBatch!.commit());
+      created.push(...chunk);
+    }
   } else {
     throw new Error('Firebase Firestore tidak tersedia.');
   }
@@ -577,16 +597,22 @@ export async function bulkAssignLabMembersInFirestore(
   }));
 
   if (assigned.length > 0 && (db || Platform.OS === 'web')) {
-    const batch = db ? writeBatch(db) : null;
-    const webBatch = db ? null : webWriteBatch(requireWebFirestore());
-    for (const member of assigned) {
-      if (db) {
-        batch!.set(doc(db, ASLAB_COLLECTIONS.LAB_MEMBERS, member.id), stripUndefined(member), { merge: true });
-      } else {
-        webBatch!.set(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LAB_MEMBERS, member.id), stripUndefined(member), { merge: true });
+    // Rules labMembers membaca users/{userId} per anggota (batas 20 akses dokumen per batch),
+    // jadi tulisan dipecah per 15 anggota
+    const MEMBER_CHUNK_SIZE = 15;
+    for (let start = 0; start < assigned.length; start += MEMBER_CHUNK_SIZE) {
+      const chunk = assigned.slice(start, start + MEMBER_CHUNK_SIZE);
+      const batch = db ? writeBatch(db) : null;
+      const webBatch = db ? null : webWriteBatch(requireWebFirestore());
+      for (const member of chunk) {
+        if (db) {
+          batch!.set(doc(db, ASLAB_COLLECTIONS.LAB_MEMBERS, member.id), stripUndefined(member), { merge: true });
+        } else {
+          webBatch!.set(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LAB_MEMBERS, member.id), stripUndefined(member), { merge: true });
+        }
       }
+      await (db ? batch!.commit() : webBatch!.commit());
     }
-    await (db ? batch!.commit() : webBatch!.commit());
   } else if (!db && Platform.OS !== 'web') {
     throw new Error('Firebase Firestore tidak tersedia.');
   }

@@ -18,8 +18,13 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AslabHeader } from '@/components/aslab/aslab-header';
+import { AslabSelectField, type SelectOption } from '@/components/aslab/aslab-select-field';
 import type { LabDoc, User } from '@/types';
-import { validateBulkLabRows, validateBulkMemberRows } from '../bulk-import-utils';
+import {
+  validateBulkLabRows,
+  validateBulkMemberRows,
+  type BulkLabValidationContext,
+} from '../bulk-import-utils';
 import type { BulkImportType, BulkLabRow, BulkMemberRow } from '../types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -46,7 +51,12 @@ interface BulkImportReviewModalProps {
   users: User[];
   existingLabs?: readonly (Pick<LabDoc, 'id' | 'name' | 'courseId'> & { isActive?: boolean })[];
   targetCourseId?: string;
+  /** Master ruangan aktif & nama praktikum untuk validasi baris kelas */
+  labValidationContext?: BulkLabValidationContext;
+  /** Default toleransi & denda dari praktikum target untuk baris baru */
+  labDefaults?: { gracePeriodMinutes: number; lateFineAmount: number };
   existingActiveMemberUserIds?: readonly string[];
+  courseConflictByUserId?: ReadonlyMap<string, string>;
   onUpdateLabRows: (rows: BulkLabRow[]) => void;
   onUpdateMemberRows: (rows: BulkMemberRow[]) => void;
   onClose: () => void;
@@ -165,7 +175,10 @@ export function BulkImportReviewModal({
   users,
   existingLabs,
   targetCourseId,
+  labValidationContext,
+  labDefaults,
   existingActiveMemberUserIds,
+  courseConflictByUserId,
   onUpdateLabRows,
   onUpdateMemberRows,
   onClose,
@@ -177,6 +190,22 @@ export function BulkImportReviewModal({
 
   const isLabMode = type === 'labs';
   const expectedRole: 'praktikan' | 'asprak' = type === 'asprak' ? 'asprak' : 'praktikan';
+
+  const roomOptions = useMemo<SelectOption[]>(
+    () =>
+      (labValidationContext?.rooms ?? []).map((room) => ({
+        value: room.id,
+        label: room.name,
+        subLabel: room.building,
+      })),
+    [labValidationContext?.rooms]
+  );
+
+  const revalidateLabRows = (rows: Omit<BulkLabRow, 'errors'>[]) =>
+    validateBulkLabRows(rows, existingLabs, targetCourseId, labValidationContext);
+
+  const revalidateMemberRows = (rows: Omit<BulkMemberRow, 'errors' | 'matchedUserId' | 'matchedUserName' | 'matchedUserRole'>[]) =>
+    validateBulkMemberRows(rows, expectedRole, users, existingActiveMemberUserIds, courseConflictByUserId);
 
   const summary = useMemo(() => {
     const rows = isLabMode ? labRows : memberRows;
@@ -196,7 +225,18 @@ export function BulkImportReviewModal({
     const updated = labRows.map((row) =>
       row.rowId === rowId ? { ...row, [field]: value } : row
     );
-    onUpdateLabRows(validateBulkLabRows(updated, existingLabs, targetCourseId));
+    onUpdateLabRows(revalidateLabRows(updated));
+  };
+
+  /** Pilih ruangan dari master: nama & gedung ikut dari dokumen rooms. */
+  const handleLabRoomChange = (rowId: string, roomId: string) => {
+    const room = labValidationContext?.rooms?.find((item) => item.id === roomId);
+    const updated = labRows.map((row) =>
+      row.rowId === rowId
+        ? { ...row, roomId, roomName: room?.name ?? '', building: room?.building ?? '' }
+        : row
+    );
+    onUpdateLabRows(revalidateLabRows(updated));
   };
 
   const handleLabDecision = (rowId: string, decision: Decision) => {
@@ -211,9 +251,7 @@ export function BulkImportReviewModal({
     const updated = memberRows.map((row) =>
       row.rowId === rowId ? { ...row, [field]: value } : row
     );
-    onUpdateMemberRows(
-      validateBulkMemberRows(updated, expectedRole, users, existingActiveMemberUserIds)
-    );
+    onUpdateMemberRows(revalidateMemberRows(updated));
   };
 
   const handleMemberDecision = (rowId: string, decision: Decision) => {
@@ -230,15 +268,13 @@ export function BulkImportReviewModal({
         rowNumber: nextNum,
         decision: 'accepted' as const,
         name: '',
-        building: 'Gedung Fasilkom',
-        address: '',
-        latitude: '-6.9175',
-        longitude: '107.6191',
-        radiusMeters: '30',
-        gracePeriodMinutes: '15',
-        lateFineAmount: '10000',
+        roomId: '',
+        roomName: '',
+        building: '',
+        gracePeriodMinutes: String(labDefaults?.gracePeriodMinutes ?? 15),
+        lateFineAmount: String(labDefaults?.lateFineAmount ?? 10000),
       };
-      onUpdateLabRows(validateBulkLabRows([...labRows, newDraft], existingLabs, targetCourseId));
+      onUpdateLabRows(revalidateLabRows([...labRows, newDraft]));
     } else {
       const nextNum = memberRows.length + 2;
       const newDraft = {
@@ -250,14 +286,7 @@ export function BulkImportReviewModal({
         nim: '',
         name: '',
       };
-      onUpdateMemberRows(
-        validateBulkMemberRows(
-          [...memberRows, newDraft],
-          expectedRole,
-          users,
-          existingActiveMemberUserIds
-        )
-      );
+      onUpdateMemberRows(revalidateMemberRows([...memberRows, newDraft]));
     }
   };
 
@@ -414,47 +443,31 @@ export function BulkImportReviewModal({
                   >
                     <View style={styles.gridRow}>
                       <FieldInput
-                        label="Nama Lab *"
+                        label="Nama Kelas *"
                         value={row.name}
                         onChangeText={(v) => handleLabFieldChange(row.rowId, 'name', v)}
-                        placeholder="Lab Komputer 1"
-                      />
-                      <FieldInput
-                        label="Gedung *"
-                        value={row.building}
-                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'building', v)}
-                        placeholder="Gedung Fasilkom"
+                        placeholder="A1"
                       />
                     </View>
-                    <View style={styles.gridRow}>
-                      <FieldInput
-                        label="Alamat / Ruang"
-                        value={row.address}
-                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'address', v)}
-                        placeholder="Ruang 201"
+                    <View>
+                      <AslabSelectField
+                        icon="business-outline"
+                        label="Ruangan"
+                        value={row.roomId}
+                        placeholder={roomOptions.length ? 'Pilih ruangan' : 'Belum ada ruangan aktif'}
+                        options={roomOptions}
+                        onChange={(v) => handleLabRoomChange(row.rowId, v)}
+                        disabled={roomOptions.length === 0}
+                        searchable
+                        labelWidth={s(88)}
                       />
+                      {row.building ? (
+                        <Text style={styles.roomHint} numberOfLines={1}>
+                          Gedung: {row.building}
+                        </Text>
+                      ) : null}
                     </View>
                     <View style={styles.gridRow}>
-                      <FieldInput
-                        label="Latitude *"
-                        keyboardType="numeric"
-                        value={row.latitude}
-                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'latitude', v)}
-                      />
-                      <FieldInput
-                        label="Longitude *"
-                        keyboardType="numeric"
-                        value={row.longitude}
-                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'longitude', v)}
-                      />
-                    </View>
-                    <View style={styles.gridRow}>
-                      <FieldInput
-                        label="Radius (m)"
-                        keyboardType="number-pad"
-                        value={row.radiusMeters}
-                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'radiusMeters', v)}
-                      />
                       <FieldInput
                         label="Toleransi (mnt)"
                         keyboardType="number-pad"
@@ -486,7 +499,7 @@ export function BulkImportReviewModal({
                         label="Email Akun"
                         value={row.email}
                         onChangeText={(v) => handleMemberFieldChange(row.rowId, 'email', v)}
-                        placeholder="user@test.com"
+                        placeholder="Email akun terdaftar"
                         autoCapitalize="none"
                         keyboardType="email-address"
                       />
@@ -496,19 +509,12 @@ export function BulkImportReviewModal({
                           flex={0.85}
                           value={row.nim}
                           onChangeText={(v) => handleMemberFieldChange(row.rowId, 'nim', v)}
-                          placeholder="2110511001"
+                          placeholder="NIM"
                           keyboardType="number-pad"
                         />
                       ) : null}
                     </View>
                     <View style={styles.gridRow}>
-                      <FieldInput
-                        label="User ID (Opsional)"
-                        value={row.userId}
-                        onChangeText={(v) => handleMemberFieldChange(row.rowId, 'userId', v)}
-                        placeholder="user-mhs-1"
-                        autoCapitalize="none"
-                      />
                       <FieldInput
                         label="Nama Referensi"
                         value={row.name}
@@ -806,6 +812,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: COLOR_TEXT_MUTED,
     marginBottom: s(4),
+  },
+  roomHint: {
+    fontSize: s(11),
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(4),
   },
   input: {
     borderWidth: 1,
