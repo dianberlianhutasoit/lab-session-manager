@@ -2,7 +2,17 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useMemo, useRef, useState } from 'react';
-import { Dimensions, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Dimensions,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AslabHeader } from '@/components/aslab/aslab-header';
@@ -50,6 +60,11 @@ function formatClock(date: Date): string {
   return `${String(date.getHours()).padStart(2, '0')}.${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
+function notify(title: string, message: string) {
+  if (Platform.OS === 'web') window.alert(`${title}\n\n${message}`);
+  else Alert.alert(title, message);
+}
+
 function getSessionStatus(sess: SprintSessionDoc) {
   if (sess.status === 'OPEN') return { label: 'Aktif', bg: '#DCFCE7', fg: '#15803D' };
   if (sess.status === 'CLOSED' || sess.closedAt) return { label: 'Selesai', bg: '#F1F5F9', fg: '#64748B' };
@@ -58,7 +73,7 @@ function getSessionStatus(sess: SprintSessionDoc) {
 
 export default function AslabKelasDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { courses, rooms, labs, labMembers, users, sessions, createSession, updateLab } =
+  const { courses, rooms, labs, labMembers, users, sessions, createSession, cancelSession, updateLab } =
     useAslab();
 
   const now = useNow();
@@ -71,6 +86,8 @@ export default function AslabKelasDetailScreen() {
   const heroRef = useRef<React.ComponentRef<typeof View>>(null);
   const [showAllPraktikan, setShowAllPraktikan] = useState(false);
   const [showAllSessions, setShowAllSessions] = useState(false);
+  // ID sesi yang sedang dihapus (soft delete), untuk indikator proses dan mencegah klik ganda
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   const lab = useMemo(() => labs.find((l) => l.id === id), [labs, id]);
   const course = useMemo(
@@ -282,6 +299,39 @@ export default function AslabKelasDetailScreen() {
     });
   };
 
+  /**
+   * Hapus sesi (soft delete -> status CANCELLED) setelah konfirmasi. Hanya sesi Terjadwal;
+   * backend menolak bila sudah ada presensi, denda, atau pengajuan izin yang belum ditolak.
+   */
+  const confirmCancelSession = (sess: SprintSessionDoc) => {
+    if (cancellingId) return;
+    const start = new Date(sess.startAt);
+    const when = `${formatDateIndo(toLocalDateStr(start))} · ${formatClock(start)}`;
+    const title = 'Hapus Sesi';
+    const message =
+      `Pertemuan ${sess.sessionNumber} (${when}) akan dihapus dari jadwal. ` +
+      'Asprak dan praktikan tidak lagi melihat sesi ini, dan nomor pertemuannya dapat dijadwalkan ulang. ' +
+      'Riwayat sesi tetap tersimpan.';
+    const run = async () => {
+      setCancellingId(sess.id);
+      try {
+        await cancelSession(sess.id);
+      } catch (err) {
+        notify('Gagal menghapus sesi', err instanceof Error ? err.message : 'Coba lagi beberapa saat.');
+      } finally {
+        setCancellingId(null);
+      }
+    };
+    if (Platform.OS === 'web') {
+      if (window.confirm(`${title}\n\n${message}`)) void run();
+      return;
+    }
+    Alert.alert(title, message, [
+      { text: 'Batal', style: 'cancel' },
+      { text: 'Hapus', style: 'destructive', onPress: () => void run() },
+    ]);
+  };
+
   const visiblePraktikan = showAllPraktikan
     ? members.praktikan
     : members.praktikan.slice(0, PREVIEW_COUNT);
@@ -424,6 +474,26 @@ export default function AslabKelasDetailScreen() {
                   <View style={[styles.badge, { backgroundColor: status.bg }]}>
                     <Text style={[styles.badgeText, { color: status.fg }]}>{status.label}</Text>
                   </View>
+                  {/* Hapus hanya untuk sesi yang belum dibuka */}
+                  {sess.status === 'SCHEDULED' ? (
+                    <TouchableOpacity
+                      style={styles.deleteSessionBtn}
+                      onPress={() => confirmCancelSession(sess)}
+                      disabled={cancellingId !== null}
+                      hitSlop={8}
+                      accessibilityLabel={`Hapus Pertemuan ${sess.sessionNumber}`}
+                    >
+                      {cancellingId === sess.id ? (
+                        <ActivityIndicator size="small" color="#DC2626" />
+                      ) : (
+                        <Ionicons
+                          name="trash-outline"
+                          size={18}
+                          color={cancellingId !== null ? '#CBD5E1' : '#DC2626'}
+                        />
+                      )}
+                    </TouchableOpacity>
+                  ) : null}
                 </View>
               );
             })
@@ -700,6 +770,15 @@ const styles = StyleSheet.create({
     fontSize: s(11),
     fontWeight: '700',
     color: COLOR_MAROON,
+  },
+  deleteSessionBtn: {
+    width: s(32),
+    height: s(32),
+    marginLeft: s(6),
+    borderRadius: s(16),
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FEF2F2',
   },
   sessionRow: {
     flexDirection: 'row',

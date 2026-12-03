@@ -367,7 +367,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     const unsubs = filters.map((filter, index) => subscribeToCollection<Session>(
       COLLECTIONS.SESSIONS, items => {
         if (!active) return;
-        result.set(index, items.filter(item => item.roomId).map(item => adaptSession(item.id, item)));
+        // Sesi yang dibatalkan (soft delete, status CANCELLED) tidak ditampilkan di jadwal mana pun
+        result.set(index, items.filter(item => item.roomId && (item.status as string) !== 'CANCELLED')
+          .map(item => adaptSession(item.id, item)));
         setSessions([...new Map([...result.values()].flat().map(item => [item.id, item])).values()]);
         setIsFirestoreConnected(true);
         setLoading(false);

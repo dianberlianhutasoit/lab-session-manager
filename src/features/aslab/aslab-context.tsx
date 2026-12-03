@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import { useAuth } from '@/context/auth-context';
 import { useSessionContext } from '@/context/session-context';
 import { resolveActiveRoom, roomMirror } from '@/utils/attendance-location';
+import { cancelCanonicalSession } from '@/features/asprak/services/session-api';
 import type {
   CourseDoc,
   FineDoc,
@@ -73,6 +74,8 @@ interface AslabContextValue {
   deleteCourse: (courseId: string) => Promise<void>;
   createLab: (input: AslabLabFormInput) => Promise<LabDoc>;
   createSession: (input: AslabSessionInput) => Promise<SprintSessionDoc>;
+  /** Soft delete sesi (status CANCELLED) lewat backend; hanya sesi Terjadwal tanpa dependensi. */
+  cancelSession: (sessionId: string) => Promise<void>;
   updateLab: (labId: string, input: AslabLabFormInput) => Promise<LabDoc>;
   deleteLab: (labId: string) => Promise<void>;
   createRoom: (input: RoomFormInput) => Promise<RoomDoc>;
@@ -344,6 +347,19 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     return created;
   }, []);
 
+  const cancelSession = useCallback(async (sessionId: string) => {
+    const target = sessions.find((item) => item.id === sessionId);
+    if (!target) throw new Error('Sesi tidak ditemukan.');
+    if (target.status !== 'SCHEDULED') {
+      throw new Error('Hanya sesi yang belum dibuka (Terjadwal) yang dapat dihapus.');
+    }
+    await cancelCanonicalSession(sessionId);
+    // Native: listener realtime membuang sesi CANCELLED; web: perbarui state lokal
+    if (Platform.OS === 'web') {
+      setSessions((prev) => prev.filter((item) => item.id !== sessionId));
+    }
+  }, [sessions]);
+
   const updateLab = useCallback(
     async (labId: string, input: AslabLabFormInput) => {
       const existing = labs.find((l) => l.id === labId);
@@ -509,6 +525,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       deleteCourse,
       createLab,
       createSession,
+      cancelSession,
       updateLab,
       deleteLab,
       createRoom,
@@ -523,6 +540,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       createSession,
+      cancelSession,
       courses,
       rooms,
       createRoom,

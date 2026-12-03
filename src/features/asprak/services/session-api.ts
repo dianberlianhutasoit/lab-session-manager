@@ -44,6 +44,14 @@ export async function getSessionQr(sessionId: string): Promise<SessionQr | null>
   }
 }
 
+/**
+ * Soft delete sesi (status CANCELLED) lewat backend. Hanya Aslab dan hanya sesi SCHEDULED
+ * tanpa presensi, denda, atau pengajuan izin aktif.
+ */
+export async function cancelCanonicalSession(sessionId: string): Promise<void> {
+  await requestSession<{ id: string; status: string }>('cancel', { sessionId });
+}
+
 export async function firestoreSaveCanonicalSession(record: CanonicalSession, edit = false): Promise<string> {
   return (await requestSession<{ id: string }>('schedule', { ...record, edit })).id;
 }
