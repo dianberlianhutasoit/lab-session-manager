@@ -220,7 +220,7 @@ Snapshot:
 - Penutupan menyimpan aktor/waktu dan audit log, serta menyelesaikan ketidakhadiran sesuai kebijakan roster yang disepakati.
 - Penghapusan sesi terjadwal memeriksa dependensi. Jangan menghapus sesi berhistori secara fisik.
 - **Soft delete sesi (V2.2):** `POST /api/sessions/cancel` dengan body `{sessionId}`. Hanya Aslab, hanya sesi `SCHEDULED`, dan ditolak bila sudah ada presensi, denda, atau pengajuan izin yang belum `REJECTED`. Backend mengubah status menjadi `CANCELLED`, mengisi `cancelledAt`/`cancelledBy`/`updatedAt`/`lastUpdatedBy`, dan menulis `session_status_logs` (`SCHEDULED → CANCELLED`) dalam satu transaksi. Dokumen tidak dihapus fisik.
-- Sesi `CANCELLED` tidak ditampilkan di aplikasi, tidak dihitung dalam pemeriksaan bentrok ruangan, tidak dapat dibuka, dan tidak menerima pengajuan izin baru (Rules). Penjadwalan ulang dengan `labId`/`sessionNumber` yang sama menimpa dokumen `CANCELLED` sehingga field pembatalan hilang.
+- Sesi `CANCELLED` tidak ditampilkan di aplikasi, tidak dihitung dalam pemeriksaan bentrok ruangan, tidak dapat dibuka, dan tidak menerima pengajuan izin baru (endpoint izin hanya menerima sesi `SCHEDULED`/`OPEN`). Penjadwalan ulang dengan `labId`/`sessionNumber` yang sama menimpa dokumen `CANCELLED` sehingga field pembatalan hilang.
 - Kandidat bentrok pada lokasi sama memenuhi `existing.startAt < proposed.endAt && existing.endAt > proposed.startAt`. Query harus mencakup sesi yang mulai sebelum rentang tetapi masih berlangsung. Jika larangan bentrok diwajibkan, gunakan mekanisme atomik untuk mencegah race condition. Backend menolak bentrok secara atomik sesuai bagian 13.
 - Hentikan `assistantId`, `classId`, `scheduleId`, `configSnapshot`, `geofenceSnapshot` setelah semua pembaca/penulis disesuaikan. `asprakId` adalah field penugasan tunggal; aktor aktual disimpan terpisah.
 
@@ -309,6 +309,8 @@ Contoh presensi terlambat (mengasumsikan menit terlambat dihitung setelah tolera
 | `reviewedAt` | string ISO | C |
 
 Kategori: `SAKIT`, `DISPENSASI`, `IZIN_AKADEMIK`, `LAINNYA`. Status: `PENDING → APPROVED / REJECTED`.
+
+Pengajuan baru melalui `POST /api/attendance/leave-requests` dengan Firebase ID Token dan body `{sessionId, reason, category, sentiment?, aiAnalysis?}`. Backend memeriksa membership aktif dan status aktual `SCHEDULED` atau `OPEN`, kemudian menyimpan satu izin per Praktikan–sesi dalam transaksi. Izin lama tetap menggunakan ID asal dan ikut diperiksa untuk mencegah duplikasi. Klien Firestore tidak dapat membuat izin langsung. Asprak yang berwenang tetap dapat meninjau izin `PENDING` setelah sesi `CLOSED`.
 
 Pengaju harus berhak mengikuti sesi. Review dilakukan Asprak yang berwenang; AI hanya bahan pertimbangan. Persetujuan menghasilkan/memperbarui presensi EXCUSED, menjaga metadata check-in, dan mengubah denda unpaid yang memenuhi syarat menjadi waived. Denda pending harus direkonsiliasi; paid tidak otomatis direfund. Status izin, presensi, denda terkait dijaga konsisten dan atomik apabila memungkinkan. Penolakan tidak mengubah presensi/denda yang sah. Pertahankan nama `userId` dan `reviewNote`.
 

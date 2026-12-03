@@ -1,3 +1,4 @@
+import { submitLeaveRequest } from '@/features/presensi/services/leave-api';
 import React, {
   createContext,
   useCallback,
@@ -31,7 +32,6 @@ import {
   firestoreCreateLab,
   firestoreDeleteLab,
   firestorePayFine,
-  firestoreSubmitLeaveRequest,
   firestoreUpdateLab,
   subscribeToCollection,
 } from '@/services/firestore-service';
@@ -816,42 +816,26 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const student = profile;
       const session = sessions.find(item => item.id === data.sessionId);
       if (!session?.labId) throw new Error('Kelas sesi tidak tersedia.');
-      const now = new Date().toISOString();
-      const requestId = `leave-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-
-      const newPermission: Permission = {
-        id: requestId,
-        sessionId: data.sessionId,
-        userId: student.id,
-        studentName: student?.name ?? 'Praktikan',
-        studentEmail: student?.email ?? 'praktikan@example.test',
-        reason: data.reason,
-        sentiment: data.sentiment,
-        category: data.category,
-        aiAnalysis: data.aiAnalysis,
-        status: 'PENDING',
-        createdAt: now,
-      };
-
-      const newLeaveRequest: LeaveRequest = {
-        id: requestId,
-        sessionId: data.sessionId,
-        userId: student.id,
-        labId: session.labId,
-        userName: student?.name ?? 'Praktikan',
-        userEmail: student?.email ?? 'praktikan@example.test',
+      if (session.status === 'CLOSED') {
+        throw new Error('Sesi praktikum telah ditutup. Pengajuan izin baru tidak lagi tersedia.');
+      }
+      if (session.status !== 'SCHEDULED' && session.status !== 'OPEN') throw new Error('Sesi tidak tersedia.');
+      const newLeaveRequest = await submitLeaveRequest({
+        sessionId: data.sessionId, reason: data.reason,
         category: data.category === 'AKADEMIK' ? 'IZIN_AKADEMIK' :
           data.category === 'SAKIT' || data.category === 'DISPENSASI' || data.category === 'IZIN_AKADEMIK'
             ? data.category : 'LAINNYA',
-        reason: data.reason,
-        status: 'PENDING',
-        submittedAt: now,
         sentiment: data.sentiment,
         aiAnalysis: data.aiAnalysis,
+      });
+      const requestId = newLeaveRequest.id;
+      const newPermission: Permission = {
+        id: requestId, sessionId: newLeaveRequest.sessionId, userId: student.id,
+        studentName: student.name, studentEmail: student.email,
+        reason: newLeaveRequest.reason, category: newLeaveRequest.category,
+        sentiment: newLeaveRequest.sentiment, aiAnalysis: newLeaveRequest.aiAnalysis,
+        status: 'PENDING', createdAt: newLeaveRequest.submittedAt ?? '',
       };
-
-      if (!isFirebaseConfigured) throw new Error('Firestore belum dikonfigurasi.');
-      await firestoreSubmitLeaveRequest(newLeaveRequest);
       setPermissions((prev) => prev.some(item => item.id === requestId) ? prev : [newPermission, ...prev]);
       setLeaveRequests((prev) => prev.some(item => item.id === requestId) ? prev : [newLeaveRequest, ...prev]);
       markRealtimeSync();

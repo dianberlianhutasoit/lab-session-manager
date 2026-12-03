@@ -427,7 +427,7 @@ async function main() {
   };
   await expectAccess('Izin V2 menolak lab yang tidak sesuai sesi', 403,
     () => writeSingle(praktikanA, 'leave_requests', canonicalLeaveId, { ...canonicalLeave, labId: labA }));
-  await expectAccess('Praktikan anggota dapat membuat izin V2 dengan userId asli', 200,
+  await expectAccess('Praktikan anggota harus memakai endpoint izin meski sesi OPEN', 403,
     () => writeSingle(praktikanA, 'leave_requests', canonicalLeaveId, canonicalLeave));
   const cancelledId = `${linkedLab}_p2`;
   const cancelledLeaveId = 'leave-' + cancelledId;

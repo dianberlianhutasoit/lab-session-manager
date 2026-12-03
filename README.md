@@ -318,3 +318,20 @@ Proyek ini dikembangkan oleh Tim Praktikum Pengembangan Perangkat Lunak (PPK):
 ---
 
 *© 2026 Lab Session Manager — Dikembangkan dengan standar kode bersih, keandalan fungsional, dan performa tinggi.*
+
+## Troubleshooting push notification
+
+1. Pastikan `PUSH_NOTIFICATIONS_ENABLED=true` di `server/.env`. Hentikan proses Express lalu jalankan kembali perintah start yang biasa digunakan. Perubahan file environment baru dibaca saat proses mulai.
+2. Periksa log startup untuk port, project Firebase yang dikonfigurasi, dan status worker. Jalankan `Invoke-RestMethod http://localhost:4000/health` dengan port aktual. Respons `ok: true` mengonfirmasi Express dapat dijangkau.
+3. Di Firestore, periksa apakah `push_devices/{uid}` tersedia untuk akun uji. Setelah memicu event aplikasi, periksa state di `push_jobs`. Simpan token tetap privat.
+
+| State | Arti |
+|---|---|
+| `queued` | Menunggu percobaan kirim atau retry. |
+| `receipt` | Expo memberi ticket dan worker menunggu hasil receipt. |
+| `delivered` | Receipt `ok` menunjukkan provider menerima pesan. Konfirmasi banner dan panel notifikasi secara langsung di HP. |
+| `skipped` | Token perangkat tidak ada atau formatnya tidak valid. |
+| `failed` | Percobaan mencapai batas atau provider mengembalikan kegagalan permanen. |
+| `unconfirmed` | Receipt belum tersedia sampai batas waktu pemeriksaan. |
+
+Untuk menguji pengiriman langsung, buka [Expo Push Notifications Tool](https://expo.dev/notifications), masukkan token milik perangkat uji sendiri, isi judul dan pesan, lalu kirim dan periksa HP. Uji ini melewati antrean Labora. Untuk memverifikasi antrean, picu event asli dari aplikasi dan periksa job terkait.

@@ -60,17 +60,23 @@ const pushSetting = process.env.PUSH_NOTIFICATIONS_ENABLED?.trim().toLowerCase()
 if (!['true', 'false'].includes(pushSetting)) {
   throw new Error('PUSH_NOTIFICATIONS_ENABLED harus bernilai true atau false.');
 }
-const stopPushWorker = pushSetting === 'true' ? startPushWorker(getFirestore()) : () => {};
-
 const portText = process.env.PORT?.trim() || '4000';
 const port = Number(portText);
 if (!Number.isInteger(port) || port < 0 || port > 65535) {
   throw new Error('PORT harus berupa bilangan bulat antara 0 dan 65535.');
 }
 const host = process.env.HOST?.trim() || '0.0.0.0';
+let stopPushWorker = () => {};
 export const server = app.listen(port, host, () => {
   const address = server.address();
   const activePort = typeof address === 'object' && address ? address.port : port;
   console.log(`[LaboraServer] Berjalan pada port ${activePort}`);
+  console.log(`[Firebase] Project: ${projectId || 'tidak ditetapkan lewat FIREBASE_PROJECT_ID'}`);
+  if (pushSetting === 'true') {
+    console.log('[Push Worker] ENABLED');
+    stopPushWorker = startPushWorker(getFirestore());
+  } else {
+    console.warn('[Push Worker] DISABLED — antrean push tidak akan diproses.');
+  }
 });
-server.once('close', stopPushWorker);
+server.once('close', () => stopPushWorker());

@@ -148,17 +148,6 @@ service cloud.firestore {
       return isStaff();
     }
 
-    function isPractitionerEnrolledInSessionLab(sessionId, studentId) {
-      let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
-      return isOwner(studentId) && isPractitioner() && exists(sessionPath) &&
-        get(sessionPath).data.labId is string &&
-        exists(/databases/$(database)/documents/labMembers/$(get(sessionPath).data.labId + '_' + studentId)) &&
-        get(/databases/$(database)/documents/labMembers/$(get(sessionPath).data.labId + '_' + studentId)).data.labId == get(sessionPath).data.labId &&
-        get(/databases/$(database)/documents/labMembers/$(get(sessionPath).data.labId + '_' + studentId)).data.userId == studentId &&
-        get(/databases/$(database)/documents/labMembers/$(get(sessionPath).data.labId + '_' + studentId)).data.role == 'praktikan' &&
-        get(/databases/$(database)/documents/labMembers/$(get(sessionPath).data.labId + '_' + studentId)).data.get('isActive', true) == true;
-    }
-
     // ===============================================================
     // Shared Nested Object Validators
     // ===============================================================
@@ -703,19 +692,8 @@ service cloud.firestore {
         isAslabOwnerOfSession(resource.data.sessionId)
       );
 
-      allow create: if isValidLeaveRequest(request.resource.data, requestId) &&
-        (
-          (
-            request.resource.data.userId == request.auth.uid &&
-            request.resource.data.status == 'PENDING' &&
-            isPractitionerEnrolledInSessionLab(request.resource.data.sessionId, request.auth.uid) &&
-            validLeaveLabForSession(request.resource.data) &&
-            !('reviewedBy' in request.resource.data) &&
-            !('reviewedByName' in request.resource.data) &&
-            !('reviewedAt' in request.resource.data) &&
-            !request.resource.data.keys().hasAny(['reviewerNote', 'reviewNote'])
-          )
-        );
+      // Backend memeriksa status sesi dan keunikan termasuk ID historis dalam satu transaksi.
+      allow create: if false;
 
       allow update: if isAssignedAsprakToSession(resource.data.sessionId) &&
         isValidLeaveRequest(request.resource.data, requestId) &&
@@ -732,14 +710,6 @@ service cloud.firestore {
           hasApprovedLeaveEffects(requestId, resource.data.sessionId, resource.data.userId));
 
       allow delete: if false;
-    }
-
-    function validLeaveLabForSession(data) {
-      let session = get(/databases/$(database)/documents/sessions/$(data.sessionId)).data;
-      // Sesi yang dibatalkan (soft delete) tidak menerima pengajuan izin baru
-      return session.get('status', '') != 'CANCELLED' &&
-        (!('roomId' in session) || data.keys().hasAll(['labId', 'category', 'submittedAt'])) &&
-        (!('labId' in data) || data.labId == session.labId);
     }
 
     // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
