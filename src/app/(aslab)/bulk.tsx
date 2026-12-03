@@ -466,7 +466,7 @@ export default function AslabBulkInsertScreen() {
           <View style={styles.stepRow}>
             <StepBadge n={1} />
             <View style={{ flex: 1 }}>
-              <Text style={styles.stepTitle}>Unduh & Siapkan Template</Text>
+              <Text style={styles.stepTitle}>Unduh Template</Text>
               <Text style={styles.stepDesc}>Gunakan template sesuai jenis data yang dipilih.</Text>
             </View>
             <TouchableOpacity
@@ -485,15 +485,6 @@ export default function AslabBulkInsertScreen() {
               )}
             </TouchableOpacity>
           </View>
-          <TouchableOpacity
-            onPress={() => void handleDownloadTemplate('csv')}
-            disabled={busyAction !== null}
-            style={styles.csvLink}
-          >
-            <Text style={styles.csvLinkText}>
-              {busyAction === 'dl-csv' ? 'Membuat template CSV...' : 'Butuh format CSV? Unduh template .csv'}
-            </Text>
-          </TouchableOpacity>
         </View>
 
         {/* ================= 2. PILIH FILE ================= */}
@@ -874,16 +865,6 @@ const styles = StyleSheet.create({
     fontSize: s(12),
     fontWeight: '700',
     color: COLOR_MAROON,
-  },
-  csvLink: {
-    marginTop: s(10),
-    alignSelf: 'flex-start',
-  },
-  csvLinkText: {
-    fontSize: s(11.5),
-    fontWeight: '600',
-    color: COLOR_MAROON,
-    textDecorationLine: 'underline',
   },
 
   /* Pilih file */
