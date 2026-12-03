@@ -6,6 +6,15 @@ class LeaveError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
+/** Izin hanya untuk pertemuan yang dimulai paling lambat 7 hari dari sekarang. */
+export const LEAVE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+function parseTime(value: unknown): number | null {
+  if (typeof value !== 'string') return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : null;
+}
+
 export async function submitLeaveRequest(req: Request, res: Response) {
   const uid = res.locals.authenticatedUserId as string;
   const { sessionId, category, sentiment, aiAnalysis } = req.body ?? {};
@@ -37,11 +46,29 @@ export async function submitLeaveRequest(req: Request, res: Response) {
       if (session.status !== 'SCHEDULED' && session.status !== 'OPEN') {
         throw new LeaveError(409, 'Sesi praktikum telah ditutup. Pengajuan izin baru tidak lagi tersedia.');
       }
-      const [lab, memberDoc] = await tx.getAll(db.collection('labs').doc(labId), db.collection('labMembers').doc(`${labId}_${uid}`));
+      const now = Date.now();
+      const endAt = parseTime(session.endAt);
+      if (endAt !== null && now >= endAt) {
+        throw new LeaveError(409, 'Waktu kelas sudah berakhir. Pengajuan izin tidak lagi tersedia.');
+      }
+      const startAt = parseTime(session.startAt);
+      if (startAt !== null && startAt > now + LEAVE_WINDOW_MS) {
+        throw new LeaveError(409, 'Izin hanya dapat diajukan untuk pertemuan dalam 7 hari ke depan.');
+      }
+      const [lab, memberDoc, attendanceDoc] = await tx.getAll(
+        db.collection('labs').doc(labId),
+        db.collection('labMembers').doc(`${labId}_${uid}`),
+        db.collection('attendances').doc(`${sessionId}_${uid}`),
+      );
       const member = memberDoc.data();
       if (!lab.exists || member?.role !== 'praktikan' || member.isActive !== true ||
           member.userId !== uid || member.labId !== labId) {
         throw new LeaveError(403, 'Anda bukan anggota aktif kelas sesi ini.');
+      }
+      // Sudah presensi (PRESENT atau EXCUSED) tidak bisa izin; ABSENT hanya ada setelah sesi ditutup
+      const attendanceStatus = attendanceDoc.data()?.status;
+      if (attendanceDoc.exists && attendanceStatus !== 'ABSENT') {
+        throw new LeaveError(409, 'Anda sudah melakukan presensi pada sesi ini, sehingga tidak dapat mengajukan izin.');
       }
       const [canonical, existing] = await Promise.all([
         tx.get(requestRef), tx.get(requests.where('sessionId', '==', sessionId)),

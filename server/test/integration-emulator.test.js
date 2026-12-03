@@ -218,6 +218,27 @@ try {
   assert.equal((await cancel(spareId, aslabOperator)).status, 200);
   assert.equal((await post('/api/sessions/transition', { sessionId: spareId, status: 'OPEN' }, asprak)).status, 409);
   assert.equal((await submitLeave(spareId, student)).status, 409);
+  // Izin ditolak bila waktu kelas sudah berakhir walau status masih OPEN
+  const endedSession = `session-ended-${suffix}`;
+  await put('sessions', endedSession, {
+    labId, roomId, asprakId: asprak.uid, status: 'OPEN',
+    startAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
+    endAt: new Date(Date.now() - 3600_000).toISOString(),
+  });
+  const endedLeave = await submitLeave(endedSession, student);
+  assert.equal(endedLeave.status, 409);
+  assert.match((await endedLeave.json()).error, /sudah berakhir/);
+  // Izin ditolak untuk pertemuan lebih dari 7 hari ke depan
+  const farSession = `session-far-${suffix}`;
+  await put('sessions', farSession, {
+    labId, roomId, asprakId: asprak.uid, status: 'SCHEDULED',
+    startAt: new Date(Date.now() + 8 * 24 * 3600_000).toISOString(),
+    endAt: new Date(Date.now() + 8 * 24 * 3600_000 + 3600_000).toISOString(),
+  });
+  const farLeave = await submitLeave(farSession, student);
+  assert.equal(farLeave.status, 409);
+  assert.match((await farLeave.json()).error, /7 hari/);
+  assert.equal((await db.collection('leave_requests').where('sessionId', 'in', [endedSession, farSession]).get()).size, 0);
   // Nomor pertemuan yang dibatalkan dapat dijadwalkan ulang; field pembatalan hilang
   const rescheduled = await save(spare);
   assert.equal(rescheduled.status, 200, await rescheduled.clone().text());
@@ -326,10 +347,16 @@ try {
   assert.equal((await post('/api/push/event', leaveEvent, asprak)).status, 204);
   assert.equal((await listJobs(student.uid)).length, 3);
   assert.equal((await post('/api/attendance/check-in', coords, student)).status, 201);
+  // Sudah presensi (terlambat sekalipun) tidak bisa mengajukan izin
   const lateLeaveResponse = await submitLeave(sessionId, student);
-  assert.equal(lateLeaveResponse.status, 201);
-  const lateLeave = await lateLeaveResponse.json();
-  assert.equal((await submitLeave(sessionId, student)).status, 409);
+  assert.equal(lateLeaveResponse.status, 409);
+  assert.match((await lateLeaveResponse.json()).error, /sudah melakukan presensi/);
+  // Izin lama (dibuat sebelum aturan ini) tetap diuji lewat fixture untuk alur persetujuan di bawah
+  const lateLeave = { id: `leave-legacy-${suffix}` };
+  await put('leave_requests', lateLeave.id, {
+    id: lateLeave.id, sessionId, labId, userId: student.uid, reason: 'Izin lama fixture emulator',
+    category: 'SAKIT', status: 'PENDING', submittedAt: new Date().toISOString(),
+  });
   const absentLeaveResponse = await submitLeave(sessionId, absentStudent);
   assert.equal(absentLeaveResponse.status, 201);
   const { id: absentLeaveId } = await absentLeaveResponse.json();
