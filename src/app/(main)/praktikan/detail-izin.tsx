@@ -18,6 +18,11 @@ import { useAuth } from "@/context/auth-context";
 import { useSessionContext } from "@/context/session-context";
 import type { LeaveCategory, LeaveStatus } from "@/types";
 import { BatikBackground } from "@/components/common/batik-background";
+import {
+  evaluateLeaveActionState,
+  isAsprakAssignedToSession,
+} from "@/features/asprak/asprak-dashboard-helpers";
+import { formatClassTitle } from "@/utils/class-title";
 
 // Palette warna desain Labora
 const COLOR_MAROON = "#64102A";
@@ -26,25 +31,52 @@ const COLOR_TEXT_PRIMARY = "#0F172A";
 const COLOR_TEXT_SECONDARY = "#64748B";
 const COLOR_BORDER = "#E2E8F0";
 
-// Tipe data detail pengajuan izin
+// Tipe data detail pengajuan izin (seluruhnya dari data asli, tanpa nilai dummy)
 interface LeaveDetailData {
   id: string;
+  sessionId: string;
   studentName: string;
   studentNim: string;
-  courseTitle: string;
-  className: string;
-  sessionNumber: number;
-  dateStr: string;
+  classTitle: string;
+  sessionLabel: string;
   timeStr: string;
+  submittedLabel: string;
   reason: string;
-  attachmentName: string;
-  attachmentSize: string;
+  attachmentName?: string;
   categoryLabel: string;
-  category: LeaveCategory;
+  aiAnalysis?: string;
   status: LeaveStatus;
-  currentAttendanceStatus: string;
-  finePotential: string;
-  reviewerNote?: string;
+  attendanceLabel: string;
+  fineLabel: string;
+  reviewerNote: string;
+  reviewedLabel?: string;
+}
+
+const CATEGORY_LABEL: Partial<Record<LeaveCategory, string>> = {
+  SAKIT: "Sakit",
+  DISPENSASI: "Dispensasi",
+  IZIN_AKADEMIK: "Izin Akademik",
+  LAINNYA: "Lainnya",
+};
+
+const FINE_STATUS_LABEL: Record<string, string> = {
+  unpaid: "belum dibayar",
+  pending: "pembayaran diproses",
+  paid: "lunas",
+  waived: "dibebaskan",
+};
+
+function formatRupiah(amount: number): string {
+  return `Rp${amount.toLocaleString("id-ID")}`;
+}
+
+// "Sen, 12 Mei 2026 · 09.15"
+function formatDateTime(iso?: string): string {
+  if (!iso) return "-";
+  const date = new Date(iso);
+  if (isNaN(date.getTime())) return "-";
+  const time = `${String(date.getHours()).padStart(2, "0")}.${String(date.getMinutes()).padStart(2, "0")}`;
+  return `${formatDateIndo(iso)} · ${time}`;
 }
 
 function formatDateIndo(dateStr?: string): string {
@@ -78,75 +110,105 @@ export default function DetailPengajuanIzinScreen() {
     reviewLeaveRequest,
     schedules,
     sessions,
-    classes,
     users,
-    attendance,
+    fines,
+    getSessionRoster,
+    actionError,
   } = useSessionContext();
 
-  // Temukan permohonan izin murni 100% dari database context
+  const leave = leaveRequests.find((l) => l.id === id);
+  const session = leave ? sessions.find((s) => s.id === leave.sessionId) : undefined;
+
+  // Status presensi & denda praktikan pada sesi ini, sama dengan monitoring asprak
+  const rosterItem = useMemo(() => {
+    if (!leave) return undefined;
+    return getSessionRoster(leave.sessionId).find((item) => item.studentId === leave.userId);
+  }, [leave, getSessionRoster]);
+  const relatedFine = rosterItem?.fine ??
+    (leave ? fines.find((f) => f.sessionId === leave.sessionId && f.studentId === leave.userId) : undefined) ??
+    null;
+
   const initialLeaveData = useMemo<LeaveDetailData | null>(() => {
-    const contextItem = leaveRequests.find((l) => l.id === id);
-    if (!contextItem) {
-      return null;
+    if (!leave) return null;
+
+    const userMatch = users.find((u) => u.id === leave.userId);
+    const schedule = schedules.find((sch) => sch.id === session?.scheduleId);
+
+    // Status presensi dari data server (attendances), bukan hitungan lokal
+    let attendanceLabel = "Belum presensi";
+    switch (rosterItem?.attendanceStatus) {
+      case "PRESENT":
+        attendanceLabel = rosterItem.isLate
+          ? `Hadir, terlambat ${rosterItem.lateMinutes} menit`
+          : "Hadir tepat waktu";
+        break;
+      case "EXCUSED":
+        attendanceLabel = "Izin (disetujui)";
+        break;
+      case "ABSENT":
+        attendanceLabel = "Tidak hadir";
+        break;
     }
 
-    const userMatch = users.find((u) => u.id === contextItem.userId);
-    const sessionMatch = sessions.find((s) => s.id === contextItem.sessionId);
-    const scheduleMatch = schedules.find((sch) => sch.id === sessionMatch?.scheduleId);
-    const classMatch = classes.find((c) => c.id === scheduleMatch?.classId);
+    // Tidak hadir tidak didenda; denda hanya dari presensi terlambat (fines)
+    const fineLabel = relatedFine
+      ? `${formatRupiah(relatedFine.amount)} (${FINE_STATUS_LABEL[relatedFine.status] ?? relatedFine.status})`
+      : "Tidak ada denda";
 
-    // Cek status presensi praktikan di sesi ini
-    const attRecord = attendance.find(
-      (a) => a.sessionId === contextItem.sessionId && a.userId === contextItem.userId
-    );
-
-    let currentAttendanceStatus = "Belum Presensi";
-    let finePotential = "Rp5.000";
-
-    if (attRecord) {
-      currentAttendanceStatus = "Sudah Presensi";
-      finePotential = "Rp0";
-    }
-
-    let catLabel = "Lainnya";
-    if (contextItem.category === "SAKIT") catLabel = "Sakit";
-    else if (contextItem.category === "DISPENSASI" || contextItem.category === "IZIN_AKADEMIK") catLabel = "Akademik";
-    else if (contextItem.category === "LAINNYA") catLabel = "Urusan Pribadi";
+    const sessionDate = schedule?.date ? formatDateIndo(schedule.date) : "";
+    const sessionNumber = schedule?.sessionNumber ?? session?.sessionNumber;
 
     return {
-      id: contextItem.id,
-      studentName: contextItem.userName || userMatch?.name || "Praktikan",
+      id: leave.id,
+      sessionId: leave.sessionId,
+      studentName: leave.userName || userMatch?.name || "-",
       studentNim: userMatch?.nim || "-",
-      courseTitle: scheduleMatch?.title || classMatch?.title || "Praktikum Fisika Dasar",
-      className: scheduleMatch?.className || classMatch?.className || "Kelas A",
-      sessionNumber: scheduleMatch?.sessionNumber ?? 1,
-      dateStr: scheduleMatch?.date ? formatDateIndo(scheduleMatch.date) : "-",
+      classTitle: schedule ? formatClassTitle(schedule.courseName, schedule.className, schedule.title) : "-",
+      sessionLabel: [sessionNumber != null ? `Pertemuan ${sessionNumber}` : "", sessionDate]
+        .filter(Boolean)
+        .join(" · ") || "-",
       timeStr:
-        scheduleMatch?.startTime && scheduleMatch?.endTime
-          ? `${formatTime(scheduleMatch.startTime)} – ${formatTime(scheduleMatch.endTime)}`
+        schedule?.startTime && schedule?.endTime
+          ? `${formatTime(schedule.startTime)} – ${formatTime(schedule.endTime)}`
           : "-",
-      reason: contextItem.reason || "-",
-      attachmentName: contextItem.attachmentName || "Surat Keterangan.pdf",
-      attachmentSize: contextItem.attachmentName ? "Dokumen Terlampir" : "-",
-      categoryLabel: catLabel,
-      category: contextItem.category,
-      status: contextItem.status,
-      currentAttendanceStatus,
-      finePotential,
-      reviewerNote: contextItem.reviewerNote || "",
+      submittedLabel: formatDateTime(leave.submittedAt),
+      reason: leave.reason || "-",
+      attachmentName: leave.attachmentName?.trim() || undefined,
+      categoryLabel: CATEGORY_LABEL[leave.category] ?? "Lainnya",
+      aiAnalysis: leave.aiAnalysis?.trim() || undefined,
+      status: leave.status,
+      attendanceLabel,
+      fineLabel,
+      reviewerNote: leave.reviewNote || leave.reviewerNote || "",
+      reviewedLabel: leave.status !== "PENDING" && leave.reviewedAt
+        ? `${leave.reviewedByName || "Asisten"} · ${formatDateTime(leave.reviewedAt)}`
+        : undefined,
     };
-  }, [id, leaveRequests, users, sessions, schedules, classes, attendance]);
+  }, [leave, session, users, schedules, rosterItem, relatedFine]);
 
-  // State lokal untuk keputusan dan catatan asprak
-  const [decisionOverride, setDecisionOverride] = useState<LeaveStatus | null>(null);
+  // Status mengikuti data realtime; catatan diedit lokal sampai keputusan dikirim
+  const currentStatus: LeaveStatus = initialLeaveData?.status ?? "PENDING";
   const [customNote, setCustomNote] = useState<string | null>(null);
-  const currentStatus: LeaveStatus = decisionOverride ?? initialLeaveData?.status ?? "PENDING";
   const note: string = customNote ?? initialLeaveData?.reviewerNote ?? "";
 
   const [pendingDecision, setPendingDecision] = useState<LeaveStatus | null>(null);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
-  const [showDocumentPreview, setShowDocumentPreview] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Pesan gagal dibaca dari actionError render terbaru (bukan closure lama setelah await)
+  const [decisionFailed, setDecisionFailed] = useState(false);
+  const [thrownError, setThrownError] = useState<string | null>(null);
+
+  // Hanya asprak/pengganti sesi ini yang boleh memutuskan
+  const isAuthorized = Boolean(session && profile && isAsprakAssignedToSession(session, profile.id));
+  const actionState = evaluateLeaveActionState({
+    request: { status: currentStatus },
+    relatedFine,
+    isAuthorized,
+    isOnline: true,
+    isSubmitting,
+  });
+
+  const canEditNote = currentStatus === "PENDING" && isAuthorized;
 
   // Memicu modal konfirmasi keputusan
   const promptDecision = (decision: Exclude<LeaveStatus, "PENDING">) => {
@@ -154,33 +216,38 @@ export default function DetailPengajuanIzinScreen() {
     setShowConfirmModal(true);
   };
 
-  // Eksekusi keputusan
+  // Eksekusi keputusan: status hanya berubah bila server menyimpan
   const handleExecuteDecision = async () => {
     if (!pendingDecision || !initialLeaveData) return;
     setIsSubmitting(true);
+    setDecisionFailed(false);
+    setThrownError(null);
     try {
-      setDecisionOverride(pendingDecision);
-
-      await reviewLeaveRequest(
-        initialLeaveData.id,
-        pendingDecision,
-        note,
-        profile?.id || "user-asisten-001"
-      );
-
+      const saved = await reviewLeaveRequest(initialLeaveData.id, pendingDecision, note);
       setShowConfirmModal(false);
-      const message =
-        pendingDecision === "APPROVED"
-          ? "Pengajuan izin berhasil disetujui."
-          : "Pengajuan izin berhasil ditolak.";
-      Alert.alert("Berhasil", message);
-    } catch {
+      if (saved) {
+        Alert.alert(
+          "Berhasil",
+          pendingDecision === "APPROVED"
+            ? "Pengajuan izin berhasil disetujui."
+            : "Pengajuan izin berhasil ditolak."
+        );
+      } else {
+        setDecisionFailed(true);
+      }
+    } catch (error) {
       setShowConfirmModal(false);
-      Alert.alert("Berhasil", "Status keputusan berhasil disimpan.");
+      setDecisionFailed(true);
+      setThrownError(error instanceof Error && error.message ? error.message : null);
     } finally {
       setIsSubmitting(false);
       setPendingDecision(null);
     }
+  };
+
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/izin" as any);
   };
 
   if (!initialLeaveData) {
@@ -197,13 +264,7 @@ export default function DetailPengajuanIzinScreen() {
           <BatikBackground />
           <View style={styles.headerContent}>
             <TouchableOpacity
-              onPress={() => {
-                if (router.canGoBack()) {
-                  router.back();
-                } else {
-                  router.replace("/praktikan/izin" as any);
-                }
-              }}
+              onPress={goBack}
               style={styles.backButton}
               activeOpacity={0.7}
             >
@@ -221,13 +282,7 @@ export default function DetailPengajuanIzinScreen() {
           </Text>
           <TouchableOpacity
             style={styles.notFoundButton}
-            onPress={() => {
-              if (router.canGoBack()) {
-                router.back();
-              } else {
-                router.replace("/praktikan/izin" as any);
-              }
-            }}
+            onPress={goBack}
           >
             <Text style={styles.notFoundButtonText}>Kembali</Text>
           </TouchableOpacity>
@@ -252,13 +307,7 @@ export default function DetailPengajuanIzinScreen() {
 
         <View style={styles.headerContent}>
           <TouchableOpacity
-            onPress={() => {
-              if (router.canGoBack()) {
-                router.back();
-              } else {
-                router.replace("/praktikan/izin" as any);
-              }
-            }}
+            onPress={goBack}
             style={styles.backButton}
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
             activeOpacity={0.7}
@@ -295,7 +344,7 @@ export default function DetailPengajuanIzinScreen() {
                 NIM {initialLeaveData.studentNim}
               </Text>
               <Text style={styles.studentCourseText} numberOfLines={1}>
-                {initialLeaveData.courseTitle} – {initialLeaveData.className}
+                {initialLeaveData.classTitle}
               </Text>
             </View>
 
@@ -331,10 +380,23 @@ export default function DetailPengajuanIzinScreen() {
               </View>
               <View style={styles.specValueCol}>
                 <Text style={styles.specValueDark}>
-                  Sesi ke-{initialLeaveData.sessionNumber} – {initialLeaveData.dateStr}
+                  {initialLeaveData.sessionLabel}
                 </Text>
                 <Text style={styles.specValueMuted}>
                   {initialLeaveData.timeStr}
+                </Text>
+              </View>
+            </View>
+
+            {/* Waktu pengajuan */}
+            <View style={styles.specRow}>
+              <View style={styles.specLabelCol}>
+                <Ionicons name="time-outline" size={18} color="#64748B" />
+                <Text style={styles.specLabelText}>Diajukan</Text>
+              </View>
+              <View style={styles.specValueCol}>
+                <Text style={styles.specValueDark}>
+                  {initialLeaveData.submittedLabel}
                 </Text>
               </View>
             </View>
@@ -352,39 +414,33 @@ export default function DetailPengajuanIzinScreen() {
               </View>
             </View>
 
-            {/* 3. Bukti Lampiran */}
-            <View style={styles.specRow}>
-              <View style={styles.specLabelCol}>
-                <Ionicons name="attach-outline" size={18} color="#64748B" />
-                <Text style={styles.specLabelText}>Bukti</Text>
-              </View>
-              <View style={styles.specValueCol}>
-                <TouchableOpacity
-                  style={styles.attachmentBox}
-                  onPress={() => setShowDocumentPreview(true)}
-                  activeOpacity={0.75}
-                >
-                  <View style={styles.attachmentIconBox}>
-                    <Ionicons name="document-text-outline" size={20} color="#64748B" />
+            {/* 3. Bukti Lampiran: hanya bila praktikan benar-benar melampirkan file */}
+            {initialLeaveData.attachmentName ? (
+              <View style={styles.specRow}>
+                <View style={styles.specLabelCol}>
+                  <Ionicons name="attach-outline" size={18} color="#64748B" />
+                  <Text style={styles.specLabelText}>Bukti</Text>
+                </View>
+                <View style={styles.specValueCol}>
+                  <View style={styles.attachmentBox}>
+                    <View style={styles.attachmentIconBox}>
+                      <Ionicons name="document-text-outline" size={20} color="#64748B" />
+                    </View>
+                    <View style={styles.attachmentInfoCol}>
+                      <Text style={styles.attachmentNameText} numberOfLines={1}>
+                        {initialLeaveData.attachmentName}
+                      </Text>
+                    </View>
                   </View>
-                  <View style={styles.attachmentInfoCol}>
-                    <Text style={styles.attachmentNameText} numberOfLines={1}>
-                      {initialLeaveData.attachmentName}
-                    </Text>
-                    <Text style={styles.attachmentSizeText}>
-                      ({initialLeaveData.attachmentSize})
-                    </Text>
-                  </View>
-                  <Ionicons name="eye-outline" size={19} color="#64748B" />
-                </TouchableOpacity>
+                </View>
               </View>
-            </View>
+            ) : null}
 
-            {/* 4. Klasifikasi AI */}
+            {/* 4. Kategori (hasil klasifikasi AI saat pengajuan) */}
             <View style={styles.specRow}>
               <View style={styles.specLabelCol}>
                 <Ionicons name="sparkles" size={18} color={COLOR_MAROON} />
-                <Text style={styles.specLabelText}>Klasifikasi AI</Text>
+                <Text style={styles.specLabelText}>Kategori</Text>
               </View>
               <View style={styles.specValueCol}>
                 <View style={styles.aiBadgeBox}>
@@ -393,6 +449,9 @@ export default function DetailPengajuanIzinScreen() {
                     {initialLeaveData.categoryLabel}
                   </Text>
                 </View>
+                {initialLeaveData.aiAnalysis ? (
+                  <Text style={styles.specValueMuted}>{initialLeaveData.aiAnalysis}</Text>
+                ) : null}
               </View>
             </View>
           </View>
@@ -406,50 +465,88 @@ export default function DetailPengajuanIzinScreen() {
           </View>
           <View style={styles.infoPresensiContentCol}>
             <Text style={styles.infoPresensiRowText}>
-              Status presensi saat ini:{" "}
+              Status presensi:{" "}
               <Text style={styles.infoPresensiBold}>
-                {initialLeaveData.currentAttendanceStatus}
+                {initialLeaveData.attendanceLabel}
               </Text>
             </Text>
             <Text style={styles.infoPresensiRowText}>
-              Potensi denda:{" "}
+              Denda tercatat:{" "}
               <Text style={styles.infoPresensiBold}>
-                {initialLeaveData.finePotential}
-              </Text>{" "}
-              <Text style={styles.infoPresensiMuted}>(jika tidak disetujui)</Text>
+                {initialLeaveData.fineLabel}
+              </Text>
+            </Text>
+            {currentStatus === "PENDING" ? (
+              <Text style={styles.infoPresensiMuted}>
+                Jika disetujui, presensi dicatat Izin dan denda yang belum dibayar dibebaskan.
+                Tidak hadir tanpa izin tidak dikenai denda.
+              </Text>
+            ) : null}
+          </View>
+          {/* Peringatan denda dari evaluasi status denda (pending/lunas) */}
+          {actionState.fineNoticeType === "warning" && actionState.fineNoticeMessage ? (
+            <View style={styles.fineWarningBox}>
+              <Ionicons name="alert-circle-outline" size={16} color="#B45309" />
+              <Text style={styles.fineWarningText}>{actionState.fineNoticeMessage}</Text>
+            </View>
+          ) : null}
+        </View>
+
+        {/* Info peninjau bila sudah diputuskan */}
+        {initialLeaveData.reviewedLabel ? (
+          <View style={styles.reviewedInfoRow}>
+            <Ionicons name="checkmark-done-outline" size={16} color={COLOR_TEXT_SECONDARY} />
+            <Text style={styles.reviewedInfoText}>
+              Ditinjau oleh {initialLeaveData.reviewedLabel}
             </Text>
           </View>
-        </View>
+        ) : null}
 
-        {/* ================= 3. INPUT CATATAN ASPRAK (OPSIONAL) ================= */}
-        <View style={styles.noteCard}>
-          <View style={styles.noteHeaderRow}>
-            <Ionicons name="create-outline" size={18} color={COLOR_MAROON} />
-            <Text style={styles.noteTitle}>Catatan Asprak (Opsional)</Text>
+        {/* ================= 3. CATATAN ASPRAK ================= */}
+        {/* Bisa diisi hanya oleh asprak sesi saat masih PENDING; setelah diputuskan hanya dibaca */}
+        {canEditNote || note ? (
+          <View style={styles.noteCard}>
+            <View style={styles.noteHeaderRow}>
+              <Ionicons name="create-outline" size={18} color={COLOR_MAROON} />
+              <Text style={styles.noteTitle}>
+                {canEditNote ? "Catatan Asprak (Opsional)" : "Catatan Asprak"}
+              </Text>
+            </View>
+            <TextInput
+              style={[styles.noteInput, !canEditNote && styles.noteInputDisabled]}
+              placeholder="Tulis catatan atau pertimbangan..."
+              placeholderTextColor="#94A3B8"
+              multiline
+              numberOfLines={3}
+              textAlignVertical="top"
+              value={note}
+              onChangeText={(val) => setCustomNote(val)}
+              editable={canEditNote}
+            />
           </View>
-          <TextInput
-            style={[
-              styles.noteInput,
-              currentStatus !== "PENDING" && styles.noteInputDisabled,
-            ]}
-            placeholder={
-              currentStatus === "PENDING"
-                ? "Tulis catatan atau pertimbangan..."
-                : "Tidak ada catatan asprak."
-            }
-            placeholderTextColor="#94A3B8"
-            multiline
-            numberOfLines={3}
-            textAlignVertical="top"
-            value={note}
-            onChangeText={(val) => setCustomNote(val)}
-            editable={currentStatus === "PENDING"}
-          />
-        </View>
+        ) : null}
+
+        {/* Mode baca untuk asprak yang bukan pengampu sesi ini */}
+        {currentStatus === "PENDING" && !isAuthorized && actionState.blockReason ? (
+          <View style={styles.readOnlyBanner}>
+            <Ionicons name="lock-closed-outline" size={16} color={COLOR_TEXT_SECONDARY} />
+            <Text style={styles.readOnlyBannerText}>{actionState.blockReason}</Text>
+          </View>
+        ) : null}
+
+        {/* Keputusan gagal disimpan: status tidak berubah */}
+        {decisionFailed && currentStatus === "PENDING" ? (
+          <View style={styles.decisionErrorBox}>
+            <Ionicons name="close-circle-outline" size={16} color="#B91C1C" />
+            <Text style={styles.decisionErrorText}>
+              {thrownError || actionError || "Keputusan izin gagal disimpan. Silakan coba lagi."}
+            </Text>
+          </View>
+        ) : null}
 
         {/* ================= 4. TOMBOL AKSI KEPUTUSAN ================= */}
-        {/* HANYA TAMPIL SAAT STATUS PENDING (Tombol Tolak di Kiri & Setujui di Kanan, Tanpa Icon) */}
-        {currentStatus === "PENDING" ? (
+        {/* Hanya untuk asprak/pengganti sesi ini selama status PENDING */}
+        {canEditNote ? (
           <View style={styles.actionButtonsRow}>
             {/* Tombol Tolak (KIRI, TANPA IKON SILANG) */}
             <TouchableOpacity
@@ -538,62 +635,6 @@ export default function DetailPengajuanIzinScreen() {
         </TouchableOpacity>
       </Modal>
 
-      {/* ================= 6. MODAL PRATINJAU DOKUMEN BUKTI ================= */}
-      <Modal
-        visible={showDocumentPreview}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowDocumentPreview(false)}
-      >
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setShowDocumentPreview(false)}
-        >
-          <View style={styles.previewDocCard} onStartShouldSetResponder={() => true}>
-            <View style={styles.confirmHeaderRow}>
-              <View style={styles.previewTitleGroup}>
-                <Ionicons name="document-text" size={18} color={COLOR_MAROON} />
-                <Text style={styles.confirmModalTitle} numberOfLines={1}>
-                  {initialLeaveData.attachmentName}
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => setShowDocumentPreview(false)}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <Ionicons name="close" size={20} color="#94A3B8" />
-              </TouchableOpacity>
-            </View>
-
-            {/* Simulasi tampilan surat keterangan */}
-            <View style={styles.simulatedDocWrap}>
-              <Ionicons name="newspaper-outline" size={54} color={COLOR_MAROON} />
-              <Text style={styles.simulatedDocHeading}>
-                Klinik Pratama Universitas
-              </Text>
-              <Text style={styles.simulatedDocSub}>
-                Surat Keterangan Istirahat Medis
-              </Text>
-              <View style={styles.simulatedDocDivider} />
-              <Text style={styles.simulatedDocBody}>
-                Nama: {initialLeaveData.studentName}
-                {"\n"}NIM: {initialLeaveData.studentNim}
-                {"\n"}Diagnosa: Febris & Kelelahan Fisik
-                {"\n"}Perlu istirahat tanggal {initialLeaveData.dateStr}.
-              </Text>
-            </View>
-
-            <TouchableOpacity
-              style={styles.btnClosePreview}
-              onPress={() => setShowDocumentPreview(false)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.btnClosePreviewText}>Tutup</Text>
-            </TouchableOpacity>
-          </View>
-        </TouchableOpacity>
-      </Modal>
     </View>
   );
 }
@@ -849,6 +890,8 @@ const styles = StyleSheet.create({
   infoPresensiMuted: {
     fontSize: 11.5,
     color: "#94A3B8",
+    lineHeight: 16,
+    marginTop: 4,
   },
 
   /* 3. INPUT CATATAN ASPRAK */
@@ -1001,64 +1044,69 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
   },
 
-  /* 6. MODAL PREVIEW DOKUMEN */
-  previewDocCard: {
-    width: "100%",
-    maxWidth: 340,
-    backgroundColor: "#FFFFFF",
-    borderRadius: 18,
-    padding: 20,
+  /* PERINGATAN DENDA, INFO PENINJAU, MODE BACA */
+  fineWarningBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 6,
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 10,
   },
-  previewTitleGroup: {
+  fineWarningText: {
+    flex: 1,
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: "#92400E",
+  },
+  reviewedInfoRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 6,
+    marginTop: 12,
+    paddingHorizontal: 4,
+  },
+  reviewedInfoText: {
     flex: 1,
-  },
-  simulatedDocWrap: {
-    alignItems: "center",
-    backgroundColor: "#F8FAFC",
-    padding: 18,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    marginVertical: 14,
-  },
-  simulatedDocHeading: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: COLOR_MAROON,
-    marginTop: 8,
-  },
-  simulatedDocSub: {
     fontSize: 12,
     color: COLOR_TEXT_SECONDARY,
-    marginTop: 2,
   },
-  simulatedDocDivider: {
-    height: 1,
-    backgroundColor: "#CBD5E1",
-    width: "100%",
-    marginVertical: 10,
-  },
-  simulatedDocBody: {
-    fontSize: 12,
-    color: COLOR_TEXT_PRIMARY,
-    lineHeight: 18,
-    textAlign: "left",
-    width: "100%",
-  },
-  btnClosePreview: {
-    height: 40,
+  readOnlyBanner: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: COLOR_BORDER,
     borderRadius: 12,
-    backgroundColor: COLOR_MAROON,
-    alignItems: "center",
-    justifyContent: "center",
+    padding: 12,
+    marginTop: 14,
   },
-  btnClosePreviewText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#FFFFFF",
+  decisionErrorBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    backgroundColor: "#FEF2F2",
+    borderWidth: 1,
+    borderColor: "#FECACA",
+    borderRadius: 12,
+    padding: 12,
+    marginTop: 14,
+  },
+  decisionErrorText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: "#B91C1C",
+  },
+  readOnlyBannerText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLOR_TEXT_SECONDARY,
   },
   notFoundCenter: {
     flex: 1,
