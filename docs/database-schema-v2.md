@@ -191,7 +191,9 @@ Contoh dua dokumen dengan ID `lab-bd-a1_UID_AXEL` dan `lab-bd-a1_UID_ARGIFARI`:
 | `title` | string | O | Topik khusus |
 | `startAt` | string ISO | R | Mulai terjadwal |
 | `endAt` | string ISO | R | Selesai terjadwal |
-| `status` | string | R | SCHEDULED / OPEN / CLOSED |
+| `status` | string | R | SCHEDULED / OPEN / CLOSED / CANCELLED |
+| `cancelledAt` | string ISO | C | Saat dibatalkan (hanya CANCELLED) |
+| `cancelledBy` | string | C | UID Aslab yang membatalkan (hanya CANCELLED) |
 | `openedAt` | string ISO | C | Saat dibuka |
 | `openedBy` | string | C | UID pembuka |
 | `closedAt` | string ISO | C | Saat ditutup |
@@ -211,12 +213,14 @@ Snapshot:
 | `longitude` | number |
 | `radiusMeters` | number |
 
-- Status hanya maju `SCHEDULED → OPEN → CLOSED`. Sesi baru SCHEDULED, tanpa snapshot.
+- Status hanya maju `SCHEDULED → OPEN → CLOSED`, atau `SCHEDULED → CANCELLED` untuk soft delete. Sesi baru SCHEDULED, tanpa snapshot.
 - `endAt > startAt`; nomor pertemuan 1..totalMeetings; pasangan labId/sessionNumber unik. Asprak harus terotorisasi pada kelas.
 - Saat buka, baca kelas/lokasi aktif dan validasi referensi; bentuk snapshot, ubah status, isi openedAt/openedBy dan buat audit log secara atomik. Snapshot immutable setelah OPEN.
 - Sinkronisasi `roomId` dari kelas hanya untuk sesi SCHEDULED. OPEN/CLOSED mempertahankan lokasi dan konfigurasi historis. Jangan mengubah atribusi histori.
 - Penutupan menyimpan aktor/waktu dan audit log, serta menyelesaikan ketidakhadiran sesuai kebijakan roster yang disepakati.
 - Penghapusan sesi terjadwal memeriksa dependensi. Jangan menghapus sesi berhistori secara fisik.
+- **Soft delete sesi (V2.2):** `POST /api/sessions/cancel` dengan body `{sessionId}`. Hanya Aslab, hanya sesi `SCHEDULED`, dan ditolak bila sudah ada presensi, denda, atau pengajuan izin yang belum `REJECTED`. Backend mengubah status menjadi `CANCELLED`, mengisi `cancelledAt`/`cancelledBy`/`updatedAt`/`lastUpdatedBy`, dan menulis `session_status_logs` (`SCHEDULED → CANCELLED`) dalam satu transaksi. Dokumen tidak dihapus fisik.
+- Sesi `CANCELLED` tidak ditampilkan di aplikasi, tidak dihitung dalam pemeriksaan bentrok ruangan, tidak dapat dibuka, dan tidak menerima pengajuan izin baru (Rules). Penjadwalan ulang dengan `labId`/`sessionNumber` yang sama menimpa dokumen `CANCELLED` sehingga field pembatalan hilang.
 - Kandidat bentrok pada lokasi sama memenuhi `existing.startAt < proposed.endAt && existing.endAt > proposed.startAt`. Query harus mencakup sesi yang mulai sebelum rentang tetapi masih berlangsung. Jika larangan bentrok diwajibkan, gunakan mekanisme atomik untuk mencegah race condition. Backend menolak bentrok secara atomik sesuai bagian 13.
 - Hentikan `assistantId`, `classId`, `scheduleId`, `configSnapshot`, `geofenceSnapshot` setelah semua pembaca/penulis disesuaikan. `asprakId` adalah field penugasan tunggal; aktor aktual disimpan terpisah.
 
