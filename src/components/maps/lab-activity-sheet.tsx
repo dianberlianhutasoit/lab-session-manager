@@ -79,7 +79,7 @@ export function LabActivitySheet({ room, userLocation }: LabActivitySheetProps) 
     <View
       style={[
         styles.sheetCard,
-        { paddingBottom: Math.max(insets.bottom, 16) },
+        { paddingBottom: Math.max(insets.bottom, 24) },
         isExpanded && styles.sheetCardExpanded,
       ]}
       {...panResponder.panHandlers}
