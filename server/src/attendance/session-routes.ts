@@ -19,6 +19,9 @@ class SessionError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
+/** Status soft delete sesi: dokumen tetap ada untuk histori, tetapi tidak tampil dan tidak memakai ruangan. */
+const CANCELLED = 'CANCELLED';
+
 const overlap = (first: DocumentData, second: DocumentData) =>
   first.startAt < second.endAt && first.endAt > second.startAt;
 
@@ -30,8 +33,10 @@ async function requireFreeRoom(tx: Transaction, roomId: string, candidates: { id
   }
   const reserved = await tx.get(db.collection('sessions').where('roomId', '==', roomId));
   const moving = new Set(candidates.map(item => item.id));
+  // Sesi yang dibatalkan (soft delete) tidak lagi memakai ruangan
+  const active = reserved.docs.filter(doc => doc.data().status !== CANCELLED);
   for (const [index, candidate] of candidates.entries()) {
-    if (reserved.docs.some(doc => !moving.has(doc.id) && overlap(doc.data(), candidate.data)) ||
+    if (active.some(doc => !moving.has(doc.id) && overlap(doc.data(), candidate.data)) ||
         candidates.slice(0, index).some(item => overlap(item.data, candidate.data))) {
       throw new SessionError('Jadwal bertabrakan dengan sesi lain di ruangan ini.', 409);
     }
@@ -67,7 +72,9 @@ async function changeSchedule(actor: string, input: DocumentData) {
     if (lab.data()?.isActive !== true || lab.data()?.courseId !== courseId || lab.data()?.roomId !== roomId ||
         course.data()?.isActive !== true || !nonnegativeInt(course.data()?.totalMeetings) ||
         sessionNumber > course.data()!.totalMeetings) throw new SessionError('Relasi kelas, ruangan, atau praktikum tidak valid.', 409);
-    if (edit ? previous.data()?.status !== 'SCHEDULED' : previous.exists) {
+    // Nomor pertemuan dari sesi yang dibatalkan boleh dijadwalkan ulang (dokumen ditimpa)
+    const reusable = previous.exists && previous.data()?.status === CANCELLED;
+    if (edit ? previous.data()?.status !== 'SCHEDULED' : previous.exists && !reusable) {
       throw new SessionError('Jadwal sudah ada atau sudah berjalan.', 409);
     }
     await requireAsprakMember(tx, labId, asprakId);
@@ -78,6 +85,7 @@ async function changeSchedule(actor: string, input: DocumentData) {
       sessionNumber, startAt, endAt, ...(title === undefined ? {} : { title }), status: 'SCHEDULED',
       updatedAt: now, lastUpdatedBy: actor };
     if (edit) tx.update(ref, schedule);
+    else if (reusable) tx.set(ref, { ...schedule, createdAt: now }); // buang field pembatalan lama
     else tx.create(ref, { ...schedule, createdAt: now });
     // All writers for this room update the same document, serializing competing reservations.
     tx.update(room.ref, { scheduleRevision: FieldValue.increment(1) });
@@ -98,7 +106,8 @@ async function moveLab(actor: string, input: DocumentData) {
     const courseChanged = courseId !== undefined && courseId !== lab.data()?.courseId;
     if (lab.data()?.roomId === roomId && !courseChanged) return { roomId };
     const sessions = await tx.get(db.collection('sessions').where('labId', '==', labId));
-    if (courseChanged && (!sessions.empty ||
+    const hasLiveSessions = sessions.docs.some(doc => doc.data().status !== CANCELLED);
+    if (courseChanged && (hasLiveSessions ||
         (await tx.get(db.collection('courses').doc(courseId))).data()?.isActive !== true)) {
       throw new SessionError('Praktikum hanya dapat diganti untuk kelas tanpa sesi dan dengan praktikum aktif.', 409);
     }
@@ -183,7 +192,46 @@ async function transition(actor: string, input: DocumentData) {
   });
 }
 
-for (const [path, handler] of [['/schedule', changeSchedule], ['/move-lab', moveLab], ['/transition', transition]] as const) {
+/**
+ * Soft delete sesi: hanya Aslab, hanya sesi SCHEDULED, dan hanya jika belum ada dependensi
+ * (presensi, denda, atau pengajuan izin yang belum ditolak). Dokumen tetap ada berstatus CANCELLED.
+ */
+async function cancelSession(actor: string, input: DocumentData) {
+  const { sessionId } = input;
+  if (!validId(sessionId)) throw new SessionError('Sesi tidak valid.', 400);
+  const db = getFirestore();
+  const sessionRef = db.collection('sessions').doc(sessionId);
+  return db.runTransaction(async tx => {
+    const [session, user] = await tx.getAll(sessionRef, db.collection('users').doc(actor));
+    if (user.data()?.role !== 'aslab') throw new SessionError('Hanya Aslab yang dapat menghapus sesi.', 403);
+    const data = session.data();
+    if (!data) throw new SessionError('Sesi tidak ditemukan.', 404);
+    if (data.status === CANCELLED) return { id: sessionId, status: CANCELLED };
+    if (data.status !== 'SCHEDULED') {
+      throw new SessionError('Hanya sesi yang belum dibuka (Terjadwal) yang dapat dihapus.', 409);
+    }
+    const [attendances, fines, leaves] = await Promise.all([
+      tx.get(db.collection('attendances').where('sessionId', '==', sessionId).limit(1)),
+      tx.get(db.collection('fines').where('sessionId', '==', sessionId).limit(1)),
+      tx.get(db.collection('leave_requests').where('sessionId', '==', sessionId)),
+    ]);
+    if (!attendances.empty || !fines.empty) {
+      throw new SessionError('Sesi sudah memiliki presensi atau denda sehingga tidak dapat dihapus.', 409);
+    }
+    if (leaves.docs.some(doc => doc.data().status !== 'REJECTED')) {
+      throw new SessionError('Sesi masih memiliki pengajuan izin. Proses pengajuan tersebut terlebih dahulu.', 409);
+    }
+    const now = new Date().toISOString();
+    const logRef = db.collection('session_status_logs').doc(`${sessionId}_cancel_${Date.now()}`);
+    tx.update(sessionRef, { status: CANCELLED, cancelledAt: now, cancelledBy: actor, updatedAt: now, lastUpdatedBy: actor });
+    tx.create(logRef, { id: logRef.id, sessionId, previousStatus: 'SCHEDULED', newStatus: CANCELLED, changedAt: now,
+      changedBy: actor, changedByName: typeof user.data()?.name === 'string' ? user.data()!.name : actor, isSubstitute: false });
+    return { id: sessionId, status: CANCELLED };
+  });
+}
+
+for (const [path, handler] of [['/schedule', changeSchedule], ['/move-lab', moveLab], ['/transition', transition],
+  ['/cancel', cancelSession]] as const) {
   sessionRouter.post(path, requireFirebaseUser, async (req, res) => {
     try {
       res.json(await handler(res.locals.authenticatedUserId as string, req.body ?? {}));
