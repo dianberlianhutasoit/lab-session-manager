@@ -64,6 +64,7 @@ interface AslabMemberSheetProps {
 /**
  * Panel "Kelola Anggota" yang muncul dari bawah: tab Praktikan/Asisten,
  * cari nama/NIM, pilih banyak pengguna, lalu tambahkan sekaligus.
+ * Anggota aktif dapat dikeluarkan (soft delete) lewat tombol Keluarkan.
  */
 export function AslabMemberSheet({ visible, lab, topOffset, onClose }: AslabMemberSheetProps) {
   return (
@@ -83,12 +84,13 @@ export function AslabMemberSheet({ visible, lab, topOffset, onClose }: AslabMemb
 
 function SheetContent({ lab, topOffset, onClose }: Omit<AslabMemberSheetProps, 'visible'>) {
   const insets = useSafeAreaInsets();
-  const { labMembers, users, bulkAssignMembers } = useAslab();
+  const { labMembers, users, sessions, bulkAssignMembers, removeMember } = useAslab();
 
   const [activeTab, setActiveTab] = useState<MemberRole>('praktikan');
   const [query, setQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
 
   const activeMemberIds = useMemo(
     () =>
@@ -150,6 +152,42 @@ function SheetContent({ lab, topOffset, onClose }: Omit<AslabMemberSheetProps, '
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Keluarkan anggota (soft delete) setelah konfirmasi; riwayat presensi dan denda tetap ada. */
+  const confirmRemove = (item: CandidateRow) => {
+    const scheduledDuty =
+      activeTab === 'asprak'
+        ? sessions.filter(
+            (sess) =>
+              sess.labId === lab.id &&
+              sess.status === 'SCHEDULED' &&
+              (sess.asprakId === item.id || sess.substituteAsprakId === item.id)
+          ).length
+        : 0;
+    const warning =
+      scheduledDuty > 0
+        ? `\n\nPerhatian: ${item.name} masih menjadi asprak di ${scheduledDuty} sesi terjadwal. Sesi tersebut tidak dapat dibuka sampai asprak sesinya diganti.`
+        : '';
+    const message = `${item.name} akan dikeluarkan dari ${lab.name}. Riwayat presensi dan denda tetap tersimpan, dan anggota dapat ditambahkan kembali.${warning}`;
+    const run = async () => {
+      setRemovingId(item.id);
+      try {
+        await removeMember(lab.id, item.id);
+      } catch (err) {
+        notify('Gagal mengeluarkan anggota', err instanceof Error ? err.message : 'Coba lagi beberapa saat.');
+      } finally {
+        setRemovingId(null);
+      }
+    };
+    if (Platform.OS === 'web') {
+      if (window.confirm(`Keluarkan ${roleLabel}\n\n${message}`)) void run();
+      return;
+    }
+    Alert.alert(`Keluarkan ${roleLabel}`, message, [
+      { text: 'Batal', style: 'cancel' },
+      { text: 'Keluarkan', style: 'destructive', onPress: () => void run() },
+    ]);
   };
 
   return (
@@ -276,9 +314,23 @@ function SheetContent({ lab, topOffset, onClose }: Omit<AslabMemberSheetProps, '
                   </Text>
                 </View>
                 {item.isMember ? (
-                  <View style={styles.memberBadge}>
-                    <Text style={styles.memberBadgeText}>Sudah anggota</Text>
-                  </View>
+                  <TouchableOpacity
+                    style={styles.removeBtn}
+                    onPress={() => confirmRemove(item)}
+                    disabled={removingId !== null}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Keluarkan ${item.name}`}
+                  >
+                    {removingId === item.id ? (
+                      <ActivityIndicator size="small" color="#B91C1C" />
+                    ) : (
+                      <>
+                        <Ionicons name="person-remove-outline" size={13} color="#B91C1C" />
+                        <Text style={styles.removeBtnText}>Keluarkan</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
                 ) : null}
               </TouchableOpacity>
             );
@@ -495,16 +547,24 @@ const styles = StyleSheet.create({
     color: COLOR_TEXT_MUTED,
     marginTop: s(1),
   },
-  memberBadge: {
-    paddingHorizontal: s(8),
-    paddingVertical: s(3),
+  // Anggota aktif: tombol keluarkan (merah lembut) menggantikan label "Sudah anggota"
+  removeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(4),
+    minWidth: s(84),
+    justifyContent: 'center',
+    paddingHorizontal: s(9),
+    paddingVertical: s(5),
     borderRadius: s(10),
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
   },
-  memberBadgeText: {
-    fontSize: s(10.5),
+  removeBtnText: {
+    fontSize: s(11),
     fontWeight: '700',
-    color: COLOR_TEXT_MUTED,
+    color: '#B91C1C',
   },
 
   footer: {

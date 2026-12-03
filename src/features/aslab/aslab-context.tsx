@@ -470,7 +470,28 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  /**
+   * Keluarkan anggota (soft delete: isActive false + removedAt). Ditolak selama ada sesi OPEN
+   * yang melibatkannya: backend mewajibkan keanggotaan aktif untuk presensi (praktikan) dan
+   * untuk mengubah status sesi atau QR (asprak).
+   */
   const removeMember = useCallback(async (labId: string, userId: string) => {
+    const member = labMembers.find(
+      (m) => m.labId === labId && m.userId === userId && m.isActive !== false
+    );
+    if (!member) throw new Error('Anggota tidak ditemukan atau sudah dikeluarkan.');
+    const openSessions = sessions.filter((sess) => sess.labId === labId && sess.status === 'OPEN');
+    if (member.role === 'praktikan' && openSessions.length > 0) {
+      throw new Error(
+        'Kelas ini sedang memiliki sesi berlangsung. Keluarkan praktikan setelah sesi ditutup agar tidak tercatat tidak hadir.'
+      );
+    }
+    if (
+      member.role === 'asprak' &&
+      openSessions.some((sess) => sess.asprakId === userId || sess.substituteAsprakId === userId)
+    ) {
+      throw new Error('Asprak ini sedang bertugas di sesi yang berlangsung. Tutup sesi tersebut terlebih dahulu.');
+    }
     await removeLabMemberInFirestore(labId, userId);
     if (Platform.OS === 'web') {
       const targetId = `${labId}_${userId}`;
@@ -482,7 +503,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
         )
       );
     }
-  }, []);
+  }, [labMembers, sessions]);
 
   const transferMember = useCallback(async (payload: TransferMemberPayload) => {
     const moved = await transferLabMemberInFirestore(payload);
