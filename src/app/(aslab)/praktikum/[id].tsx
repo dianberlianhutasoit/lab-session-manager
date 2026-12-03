@@ -223,6 +223,20 @@ export default function AslabPraktikumDetailScreen() {
 
   /** Hapus kelas setelah konfirmasi (soft delete: kelas disembunyikan, data riwayat tetap ada). */
   const confirmDeleteClass = (labId: string, name: string) => {
+    // Kelas dengan sesi terjadwal/berlangsung ditolak (aturan yang sama dijaga di aslab-context)
+    const pending = sessions.filter(
+      (sess) => sess.labId === labId && (sess.status === 'SCHEDULED' || sess.status === 'OPEN')
+    );
+    if (pending.length > 0) {
+      const hasOpen = pending.some((sess) => sess.status === 'OPEN');
+      notify(
+        'Kelas masih memiliki sesi',
+        hasOpen
+          ? `Kelas "${name}" sedang memiliki sesi berlangsung. Tutup sesi tersebut terlebih dahulu.`
+          : `Kelas "${name}" masih memiliki ${pending.length} sesi terjadwal. Hapus sesi tersebut di Detail Kelas terlebih dahulu.`
+      );
+      return;
+    }
     const message = `Kelas "${name}" akan dihapus dari praktikum ini. Riwayat sesi dan presensi tetap tersimpan.`;
     const run = async () => {
       try {

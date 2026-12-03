@@ -391,7 +391,22 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     [aslabId, labs]
   );
 
+  /**
+   * Soft delete kelas (isActive: false). Ditolak bila masih ada sesi SCHEDULED atau OPEN,
+   * agar tidak ada jadwal yatim di akun asprak dan praktikan. Sesi CANCELLED/CLOSED tidak menghalangi.
+   */
   const deleteLab = useCallback(async (labId: string) => {
+    const pending = sessions.filter(
+      (sess) => sess.labId === labId && (sess.status === 'SCHEDULED' || sess.status === 'OPEN')
+    );
+    if (pending.some((sess) => sess.status === 'OPEN')) {
+      throw new Error('Kelas ini sedang memiliki sesi berlangsung. Tutup sesi tersebut terlebih dahulu.');
+    }
+    if (pending.length > 0) {
+      throw new Error(
+        `Kelas ini masih memiliki ${pending.length} sesi terjadwal. Hapus sesi tersebut di Detail Kelas terlebih dahulu.`
+      );
+    }
     await deleteLabInFirestore(labId);
     if (Platform.OS === 'web') {
       setLabs((prev) =>
@@ -400,7 +415,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
         )
       );
     }
-  }, []);
+  }, [sessions]);
 
   // ============ LABORATORIUM (ruangan) ============
 
