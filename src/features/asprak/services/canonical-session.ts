@@ -23,8 +23,6 @@ export function adaptSession(id: string, stored: Partial<CanonicalSession> & Par
     ...stored, id, scheduleId: id, classId: stored.labId,
     assistantId: stored.asprakId ?? '',
     lastUpdatedBy: stored.closedBy ?? stored.openedBy ?? stored.lastUpdatedBy,
-    configSnapshot: stored.snapshot ?? stored.configSnapshot,
-    geofenceSnapshot: stored.snapshot ?? stored.geofenceSnapshot,
   } as Session;
 }
 

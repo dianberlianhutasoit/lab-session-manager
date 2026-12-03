@@ -1,18 +1,20 @@
 import type { Coordinates, Lab, RadiusValidationResult, RoomDoc } from "@/types";
 
 export function normalizeRoomDoc(id: string, raw: Record<string, unknown>): RoomDoc | null {
-  const { name, building, latitude, longitude, radiusMeters } = raw;
+  const { name, building, latitude, longitude, radiusMeters, isActive, createdAt } = raw;
   if (typeof name !== 'string' || !name.trim() || typeof building !== 'string' ||
       !building.trim() || typeof latitude !== 'number' || !Number.isFinite(latitude) ||
       Math.abs(latitude) > 90 || typeof longitude !== 'number' || !Number.isFinite(longitude) ||
       Math.abs(longitude) > 180 || typeof radiusMeters !== 'number' ||
-      !Number.isFinite(radiusMeters) || radiusMeters <= 0 || radiusMeters > 100000) return null;
+      !Number.isFinite(radiusMeters) || radiusMeters <= 0 || radiusMeters > 100000 ||
+      typeof isActive !== 'boolean' || typeof createdAt !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.test(createdAt)) return null;
   return { id, name, building, latitude, longitude, radiusMeters,
     address: typeof raw.address === 'string' ? raw.address : undefined,
     capacity: typeof raw.capacity === 'number' ? raw.capacity : undefined,
-    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
+    createdAt,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
-    isActive: raw.isActive !== false };
+    isActive };
 }
 
 export function resolveActiveRoom(rooms: RoomDoc[], id?: string): RoomDoc | undefined {

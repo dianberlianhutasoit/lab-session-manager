@@ -158,7 +158,7 @@ export default function ScanPresensiScreen() {
   const lab = useMemo(() => sessionLabId
     ? labs.find(item => item.id === sessionLabId)
     : findLabForRoom(labs, schedule?.room), [labs, schedule?.room, sessionLabId]);
-  const pinned = session?.snapshot ?? session?.geofenceSnapshot;
+  const pinned = session?.snapshot;
   const labConfig = useMemo(() => getLabLocationForRoom(schedule?.room), [schedule?.room]);
 
   const targetCoords = useMemo(() => {

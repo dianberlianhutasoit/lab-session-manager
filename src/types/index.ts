@@ -112,6 +112,8 @@ export interface CanonicalSession {
   courseId: string;
   roomId: string;
   asprakId: string;
+  substituteAsprakId?: string | null;
+  rosterSnapshot?: string[];
   sessionNumber: number;
   title?: string;
   startAt: string;
@@ -133,8 +135,8 @@ export interface RoomDoc extends GeofenceSnapshot {
   building: string;
   address?: string;
   capacity?: number;
-  isActive?: boolean;
-  createdAt?: string;
+  isActive: boolean;
+  createdAt: string;
   updatedAt?: string;
 }
 
@@ -154,22 +156,10 @@ export interface LabMemberDoc {
 /**
  * Sprint 4 Contract — sessions/{sessionId} (Read by Dev A, Owned by Dev B)
  */
-export interface SprintSessionDoc {
+export interface SprintSessionDoc extends CanonicalSession {
   id: string;
-  labId: string;
-  courseId: string;
-  asprakId: string;
   title: string;
-  sessionNumber: number;
-  startAt: string;
-  endAt: string;
   status: SprintSessionStatus;
-  openedAt?: string;
-  closedAt?: string;
-  configSnapshot?: LabAttendanceConfig;
-  // Legacy compatibility fields
-  scheduleId?: string;
-  assistantId?: string;
 }
 
 /**
@@ -277,13 +267,14 @@ export interface Schedule {
  * SRS-07 & SRS-08: Representasi Sesi Praktikum (collection: sessions)
  */
 export interface Session {
+  substituteAsprakId?: string | null;
+  rosterSnapshot?: string[];
   title?: string;
   sessionNumber?: number;
   roomId?: string;
   snapshot?: SessionSnapshot;
   openedBy?: string;
   closedBy?: string;
-  geofenceSnapshot?: GeofenceSnapshot;
   id: string;
   classId?: string;
   labId?: string;
@@ -293,7 +284,6 @@ export interface Session {
   assistantId: string;
   startAt?: string;
   endAt?: string;
-  configSnapshot?: SessionConfigSnapshot;
   status: SessionStatus;
   openedAt?: string;
   closedAt?: string;
@@ -449,6 +439,7 @@ export interface LabClassFormInput {
  * Payload Form untuk CRUD Jadwal & Sesi Praktikum (SRS-07)
  */
 export interface SessionScheduleFormInput {
+  substituteAsprakId?: string | null;
   classId?: string;
   courseCode: string;
   title: string;

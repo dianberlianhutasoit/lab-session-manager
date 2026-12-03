@@ -46,6 +46,7 @@ export async function checkNotificationPermissionAsync(): Promise<boolean> {
 export async function registerForPushNotificationsAsync(): Promise<
   string | null
 > {
+  if (process.env.EXPO_PUBLIC_LABORA_EMULATOR === '1') return null;
   let token: string | null = null;
 
   // 1. Khusus Android: Atur notification channel wajib (Android 8.0+)

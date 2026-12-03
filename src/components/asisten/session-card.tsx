@@ -85,7 +85,7 @@ export function SessionCard({
   onEditSession,
   onDeleteSession,
 }: SessionCardProps) {
-  const { schedule, assistant, attendanceCount, openedAt, closedAt, configSnapshot } = session;
+  const { schedule, assistant, attendanceCount, openedAt, closedAt, snapshot } = session;
   const effectiveStatus = getEffectiveSessionStatus(session);
   const isOpen = effectiveStatus === 'OPEN';
   const isAuthorized = !selectedAssistantId || selectedAssistantId === 'ALL'
@@ -193,8 +193,8 @@ export function SessionCard({
             ⏱️ Aturan Denda:
           </ThemedText>
           <ThemedText type="small">
-            {configSnapshot
-              ? `Toleransi ${configSnapshot.gracePeriodMinutes} mnt • Rp${configSnapshot.lateFineAmount.toLocaleString('id-ID')}`
+            {snapshot
+              ? `Toleransi ${snapshot.gracePeriodMinutes} mnt • Rp${snapshot.lateFineAmount.toLocaleString('id-ID')}`
               : 'Mengikuti konfigurasi Lab saat dibuka'}
           </ThemedText>
         </View>

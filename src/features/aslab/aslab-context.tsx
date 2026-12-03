@@ -170,46 +170,20 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     );
 
     unsubs.push(
-      subscribeAslabCollection<SprintSessionDoc>(
+      subscribeAslabCollection<SprintSessionDoc | null>(
         ASLAB_COLLECTIONS.SESSIONS,
-        (id, data) => ({
-          id,
-          labId: typeof data.labId === 'string' ? data.labId : '',
-          courseId: typeof data.courseId === 'string' ? data.courseId : '',
-          asprakId:
-            typeof data.asprakId === 'string'
-              ? data.asprakId
-              : typeof data.assistantId === 'string'
-              ? data.assistantId
-              : '',
-          title: typeof data.title === 'string' ? data.title : `Sesi ${id}`,
-          sessionNumber: typeof data.sessionNumber === 'number' ? data.sessionNumber : 1,
-          startAt:
-            typeof data.startAt === 'string'
-              ? data.startAt
-              : typeof data.openedAt === 'string'
-              ? data.openedAt
-              : typeof data.createdAt === 'string'
-              ? data.createdAt
-              : new Date().toISOString(),
-          endAt:
-            typeof data.endAt === 'string'
-              ? data.endAt
-              : typeof data.closedAt === 'string'
-              ? data.closedAt
-              : new Date().toISOString(),
-          status:
-            data.status === 'OPEN' || data.status === 'CLOSED' || data.status === 'SCHEDULED'
-              ? data.status
-              : 'SCHEDULED',
-          openedAt: typeof data.openedAt === 'string' ? data.openedAt : undefined,
-          closedAt: typeof data.closedAt === 'string' ? data.closedAt : undefined,
-          configSnapshot: data.configSnapshot as SprintSessionDoc['configSnapshot'],
-          scheduleId: typeof data.scheduleId === 'string' ? data.scheduleId : undefined,
-          assistantId: typeof data.assistantId === 'string' ? data.assistantId : undefined,
-        }),
+        (id, data) => {
+          if (typeof data.labId !== 'string' || typeof data.courseId !== 'string' ||
+              typeof data.roomId !== 'string' || typeof data.asprakId !== 'string' ||
+              typeof data.startAt !== 'string' || typeof data.endAt !== 'string' ||
+              typeof data.sessionNumber !== 'number' ||
+              !['SCHEDULED', 'OPEN', 'CLOSED'].includes(String(data.status))) return null;
+          return {
+            ...data, id, title: typeof data.title === 'string' ? data.title : `Sesi ${id}`,
+          } as SprintSessionDoc;
+        },
         (items) => {
-          setSessions(items);
+          setSessions(items.filter((item): item is SprintSessionDoc => item !== null));
           onConnected();
         },
         onErr

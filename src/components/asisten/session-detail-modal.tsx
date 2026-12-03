@@ -151,7 +151,7 @@ export function SessionDetailModal({
     findLabForRoom(labs, schedule?.room);
   const configSnapshot = resolveSessionConfigSnapshotOptional(
     relatedLab,
-    session.configSnapshot
+    session.snapshot
   );
 
   const handleToggleWithConfirmation = () => {

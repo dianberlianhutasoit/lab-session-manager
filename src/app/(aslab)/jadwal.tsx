@@ -109,8 +109,6 @@ export default function AslabJadwalScreen() {
     classes,
     users,
     labs,
-    courses,
-    labMembers,
     loading,
     getSessionsWithDetails,
     createSessionSchedule,
@@ -582,12 +580,7 @@ export default function AslabJadwalScreen() {
       <SessionFormModal
         visible={formVisible}
         initialSession={editingSession}
-        classes={[...labs.filter(lab => lab.roomId && lab.isActive !== false).map(lab => {
-          const course = courses.find(item => item.id === lab.courseId);
-          const assistant = labMembers.find(item => item.labId === lab.id && item.role === 'asprak' && item.isActive !== false);
-          return { id: lab.id, courseCode: course?.code ?? '', title: course?.name ?? lab.name,
-            className: lab.name, room: lab.id, assistantId: assistant?.userId ?? '' };
-        }), ...classes]}
+        classes={classes}
         assistants={assistants}
         onClose={() => {
           setFormVisible(false);

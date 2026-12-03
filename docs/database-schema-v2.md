@@ -163,7 +163,7 @@ Contoh `labs/lab-bd-a1`:
 | `assignedAt` | string ISO | R | Waktu penempatan |
 | `removedAt` | string ISO/null | O | Waktu penonaktifan |
 
-Role membership harus sama dengan profil. Tidak ada membership Aslab. Satu membership per pasangan kelas dan pengguna. Perpindahan dilakukan atomik: nonaktifkan yang lama dan buat/aktifkan yang baru. Jangan mengubah atribusi histori presensi, izin, denda. Non-member tidak boleh mengikuti sesi baru. Kebijakan roster untuk sesi berjalan masih perlu diputuskan (bagian 13).
+Role membership harus sama dengan profil. Tidak ada membership Aslab. Satu membership per pasangan kelas dan pengguna. Perpindahan dilakukan atomik: nonaktifkan yang lama dan buat/aktifkan yang baru. Jangan mengubah atribusi histori presensi, izin, denda. Non-member tidak boleh mengikuti sesi baru. Roster historis mengikuti bagian 13.
 
 Contoh dua dokumen dengan ID `lab-bd-a1_UID_AXEL` dan `lab-bd-a1_UID_ARGIFARI`:
 
@@ -185,6 +185,7 @@ Contoh dua dokumen dengan ID `lab-bd-a1_UID_AXEL` dan `lab-bd-a1_UID_ARGIFARI`:
 | `courseId` | string | R | ID course untuk query |
 | `roomId` | string | R | ID lokasi untuk query |
 | `asprakId` | string | R | UID Asprak yang ditugaskan |
+| `substituteAsprakId` | string/null | O | UID Asprak pengganti yang ditunjuk Aslab |
 | `sessionNumber` | integer | R | Nomor pertemuan |
 | `title` | string | O | Topik khusus |
 | `startAt` | string ISO | R | Mulai terjadwal |
@@ -195,6 +196,7 @@ Contoh dua dokumen dengan ID `lab-bd-a1_UID_AXEL` dan `lab-bd-a1_UID_ARGIFARI`:
 | `closedAt` | string ISO | C | Saat ditutup |
 | `closedBy` | string | C | UID penutup |
 | `snapshot` | map | C | Wajib untuk OPEN dan CLOSED |
+| `rosterSnapshot` | array<string> | C | UID Praktikan aktif saat sesi dibuka, immutable |
 | `createdAt` | string ISO | R | Waktu dibuat |
 | `updatedAt` | string ISO | O | Waktu pembaruan |
 
@@ -214,10 +216,10 @@ Snapshot:
 - Sinkronisasi `roomId` dari kelas hanya untuk sesi SCHEDULED. OPEN/CLOSED mempertahankan lokasi dan konfigurasi historis. Jangan mengubah atribusi histori.
 - Penutupan menyimpan aktor/waktu dan audit log, serta menyelesaikan ketidakhadiran sesuai kebijakan roster yang disepakati.
 - Penghapusan sesi terjadwal memeriksa dependensi. Jangan menghapus sesi berhistori secara fisik.
-- Kandidat bentrok pada lokasi sama memenuhi `existing.startAt < proposed.endAt && existing.endAt > proposed.startAt`. Query harus mencakup sesi yang mulai sebelum rentang tetapi masih berlangsung. Jika larangan bentrok diwajibkan, gunakan mekanisme atomik untuk mencegah race condition. Kebijakan bentrok masih terbuka.
+- Kandidat bentrok pada lokasi sama memenuhi `existing.startAt < proposed.endAt && existing.endAt > proposed.startAt`. Query harus mencakup sesi yang mulai sebelum rentang tetapi masih berlangsung. Jika larangan bentrok diwajibkan, gunakan mekanisme atomik untuk mencegah race condition. Backend menolak bentrok secara atomik sesuai bagian 13.
 - Hentikan `assistantId`, `classId`, `scheduleId`, `configSnapshot`, `geofenceSnapshot` setelah semua pembaca/penulis disesuaikan. `asprakId` adalah field penugasan tunggal; aktor aktual disimpan terpisah.
 
-Contoh `sessions/session-bd-a1-01` sebelum dibuka:
+Contoh `sessions/lab-bd-a1_p1` sebelum dibuka:
 
 ```json
 {"labId":"lab-bd-a1","courseId":"course-bd","roomId":"room-lab-a","asprakId":"UID_AXEL","sessionNumber":1,"startAt":"2026-12-08T02:00:00.000Z","endAt":"2026-12-08T04:00:00.000Z","status":"SCHEDULED","createdAt":"2026-12-03T00:00:00.000Z"}
@@ -226,7 +228,7 @@ Contoh `sessions/session-bd-a1-01` sebelum dibuka:
 Field tambahan ketika OPEN (dihasilkan aplikasi/backend, bukan input manual):
 
 ```json
-{"status":"OPEN","openedAt":"2026-12-08T02:00:00.000Z","openedBy":"UID_AXEL","snapshot":{"gracePeriodMinutes":15,"lateFineAmount":10000,"latitude":-7.05,"longitude":110.44,"radiusMeters":30}}
+{"status":"OPEN","openedAt":"2026-12-08T02:00:00.000Z","openedBy":"UID_AXEL","rosterSnapshot":["UID_ARGIFARI"],"snapshot":{"gracePeriodMinutes":15,"lateFineAmount":10000,"latitude":-7.05,"longitude":110.44,"radiusMeters":30}}
 ```
 
 ### 6.2 `attendances/{sessionId}_{studentId}`
@@ -256,14 +258,14 @@ Field tambahan ketika OPEN (dihasilkan aplikasi/backend, bukan input manual):
 | Izin tanpa check-in | EXCUSED | false | 0 |
 | Tidak hadir | ABSENT | false | 0 |
 
-Jika check-in terlambat kemudian berubah menjadi EXCUSED, pertahankan metadata check-in asli untuk histori; waiver denda mengikuti kebijakan pembayaran. ABSENT direpresentasikan eksplisit setelah sesi ditutup berdasarkan roster yang berlaku, tetapi mekanisme roster historis belum diputuskan.
+Jika check-in terlambat kemudian berubah menjadi EXCUSED, pertahankan metadata check-in asli untuk histori; waiver denda mengikuti kebijakan pembayaran. ABSENT direpresentasikan eksplisit setelah sesi ditutup berdasarkan roster yang berlaku, menggunakan roster historis yang diambil saat sesi dibuka.
 
 Backend memvalidasi Auth, profil/role, keanggotaan aktif sesuai kebijakan, status sesi, konfigurasi snapshot, GPS, dan keberadaan presensi. Gunakan waktu server untuk check-in. Presensi dan denda ditulis atomik; ID deterministik tidak menggantikan transaksi/create-if-absent. Praktikan tidak boleh menentukan sendiri status, nominal atau waktu. GPS client dan backend memakai snapshot yang sama. Jangan mengklaim koordinat GPS client membuktikan lokasi fisik tanpa keterbatasan (spoofing/akurasi).
 
 Contoh presensi terlambat (mengasumsikan menit terlambat dihitung setelah toleransi; belum menjadi kebijakan final):
 
 ```json
-{"sessionId":"session-bd-a1-01","labId":"lab-bd-a1","studentId":"UID_ARGIFARI","status":"PRESENT","isLate":true,"lateMinutes":7,"checkedInAt":"2026-12-08T02:22:00.000Z","latitude":-7.05,"longitude":110.44,"accuracy":8,"distanceMeters":12,"method":"LOCATION"}
+{"sessionId":"lab-bd-a1_p1","labId":"lab-bd-a1","studentId":"UID_ARGIFARI","status":"PRESENT","isLate":true,"lateMinutes":7,"checkedInAt":"2026-12-08T02:22:00.000Z","latitude":-7.05,"longitude":110.44,"accuracy":8,"distanceMeters":12,"method":"LOCATION"}
 ```
 
 ### 6.3 `leave_requests/{requestId}`
@@ -312,7 +314,7 @@ Status lowercase: `unpaid`, `pending`, `paid`, `waived`. Satu denda keterlambata
 Contoh:
 
 ```json
-{"sessionId":"session-bd-a1-01","labId":"lab-bd-a1","studentId":"UID_ARGIFARI","amount":10000,"reason":"Keterlambatan presensi","status":"unpaid","createdAt":"2026-12-08T02:22:00.000Z"}
+{"sessionId":"lab-bd-a1_p1","labId":"lab-bd-a1","studentId":"UID_ARGIFARI","amount":10000,"reason":"Keterlambatan presensi","status":"unpaid","createdAt":"2026-12-08T02:22:00.000Z"}
 ```
 
 ### 6.5 `payments/{orderId}`
@@ -365,10 +367,10 @@ Jenis existing: `fine_created`, `payment_success`, `payment_failed`; jenis sesi/
 Contoh:
 
 ```json
-{"sessionId":"session-bd-a1-01","previousStatus":"SCHEDULED","newStatus":"OPEN","changedBy":"UID_AXEL","changedByName":"Axel","isSubstitute":false,"changedAt":"2026-12-08T02:00:00.000Z"}
+{"sessionId":"lab-bd-a1_p1","previousStatus":"SCHEDULED","newStatus":"OPEN","changedBy":"UID_AXEL","changedByName":"Axel","isSubstitute":false,"changedAt":"2026-12-08T02:00:00.000Z"}
 ```
 
-Log transisi sah dibuat atomik bersama perubahan status, immutable terhadap pengguna biasa. Sistem menentukan aktor dan isSubstitute berdasarkan penugasan dan otorisasi. Audit log bukan pengganti status terkini di sessions. Kebijakan Asprak pengganti masih perlu dikunci.
+Log transisi sah dibuat atomik bersama perubahan status, immutable terhadap pengguna biasa. Sistem menentukan aktor dan isSubstitute berdasarkan penugasan dan otorisasi. Audit log bukan pengganti status terkini di sessions. Otorisasi Asprak pengganti mengikuti bagian 13.
 
 ## 7. Infrastruktur
 
@@ -498,19 +500,13 @@ Rules target memvalidasi field, tipe, role, ownership, referensi, transisi statu
 
 `session_status_logs` **tetap dipertahankan**. Hentikan semua pembacaan, penulisan, listener, dual-write, fallback, mapper, query dan Rules legacy hanya setelah konsumen aktif dimigrasikan. Tidak ada fallback data dummy yang boleh ditampilkan sebagai data nyata saat database kosong. Jangan menghapus fitur bisnis yang masih dibutuhkan hanya untuk memenuhi jumlah collection.
 
-## 13. Keputusan bisnis yang masih terbuka (checkpoint Tahap 1)
+## 13. Keputusan bisnis final
 
-Dokumen ini tidak mengotorisasi Codex menetapkan kebijakan berikut secara sepihak. Identifikasi perilaku existing, dampak, alternatif, dan usulan minimal untuk persetujuan tim sebelum implementasi terkait.
-
-| Keputusan | Pertanyaan yang harus dikunci |
-|---|---|
-| Keterlambatan | Acuan startAt atau openedAt; batas toleransi inklusif; lateMinutes sejak mulai atau setelah toleransi; pembulatan; batas waktu check-in. Contoh 7 menit di atas bukan keputusan final. |
-| Roster historis / ABSENT | Roster berlaku pada saat apa; bagaimana menangani perpindahan/aktivasi ulang anggota ketika sesi OPEN; mekanisme menyimpan atau merekonstruksi roster; pembuatan ABSENT dan koreksi izin. |
-| Presensi manual | Apakah diperlukan; siapa berwenang; alasan/audit; apakah dapat melewati geofence. Jangan mengaktifkan MANUAL tanpa persetujuan. |
-| Asprak pengganti | Siapa boleh membuka/menutup sesi dan bagaimana otorisasi pengganti diberikan tanpa mengganti histori penugasan. |
-| Bentrok jadwal | Apakah bentrok lokasi, kelas, dan/atau Asprak wajib dicegah atau hanya diperingatkan; strategi atomik jika wajib. Jangan menambah modul reservasi. |
-
-Jika penyelesaian kebijakan memerlukan field/collection baru, ajukan perubahan kontrak secara eksplisit sebelum coding. Untuk ABSENT, jangan hanya memakai membership saat ini sebagai histori semua sesi. Untuk check-in, pertahankan keamanan dan validasi backend meskipun snapshot mengurangi query master.
+- **Terlambat:** backend menghitung deadline dari `startAt + snapshot.gracePeriodMinutes`. Tepat pada deadline masih tepat waktu. Setelah deadline, `lateMinutes = Math.max(0, Math.ceil((checkedInAtMs - deadlineMs) / 60000))`. Waktu check-in berasal dari server. Nominal denda tetap berasal dari snapshot.
+- **Roster:** saat dibuka, backend menyimpan `rosterSnapshot` berisi UID Praktikan aktif yang terverifikasi. Check-in mensyaratkan roster dan membership aktif. Penutupan menulis ABSENT hanya bagi anggota roster tanpa dokumen presensi. PRESENT dan EXCUSED tetap utuh. Izin yang disetujui dapat mengoreksi ABSENT menjadi EXCUSED. Sesi dengan roster di atas 450 ditolak saat dibuka agar penutupan muat dalam transaksi.
+- **Presensi:** backend hanya menyediakan check-in LOCATION dengan validasi geofence. Tidak ada presensi manual.
+- **Pengganti:** Aslab dapat memilih satu Asprak aktif dari kelas sebagai `substituteAsprakId`. Asprak utama dan pengganti diverifikasi saat transisi. `asprakId` tetap menunjuk penanggung jawab, sementara `openedBy`, `closedBy`, dan `session_status_logs.isSubstitute` mencatat aktor aktual.
+- **Bentrok:** pembuatan, edit, dan perpindahan ruangan menolak overlap dengan `existing.startAt < proposed.endAt && existing.endAt > proposed.startAt`. Jadwal bersebelahan diizinkan. Sesi yang sama dikecualikan saat edit. Backend mengunci jadwal per ruang melalui transaksi dan perubahan `rooms.scheduleRevision`, field internal yang tidak dapat ditulis oleh klien.
 
 ## 14. Rencana implementasi dan checkpoint
 
@@ -569,6 +565,88 @@ Urutan input master:
 Master diisi oleh kelompok secara manual setelah implementasi dan Rules target siap. Nama praktikum, kelas, koordinat, radius, toleransi, nominal denda, dan membership diputuskan kelompok. Jadwal dibuat melalui aplikasi; sesi dibuka/ditutup melalui aktor berwenang. Jangan mengisi histori presensi, izin, fine, payment, audit log, notification, atau push job palsu. Pertahankan push_devices existing selama valid; token baru dikelola aplikasi.
 
 ## 17. Status kontrak dan acuan
+
+### Validasi field master
+
+Rules mewajibkan `rooms.isActive` (boolean), `rooms.createdAt` (string ISO), dan `labMembers.assignedAt` (string ISO) pada pembuatan dan perubahan dokumen. Form ruangan dan alur penempatan atau transfer anggota menulis field tersebut. Dokumen ruangan yang belum lengkap tidak dipakai untuk Maps dan snapshot sesi. Periksa ruangan dan membership lama sebelum deployment, lalu lengkapi nilai yang bisa diverifikasi. Field waktu historis memerlukan sumber yang dapat dibuktikan.
+
+### Cold start Android dengan Firebase Emulator
+
+Gunakan USB debugging, Android SDK, dan terminal dari root project. Mode ini memakai APK dengan ID aplikasi terpisah, project `demo-labora`, serta backend yang hanya membuka port loopback. Biarkan APK reguler tertutup selama uji. Gunakan checkout yang direktori `android/`-nya belum dibuat. Jika direktori itu sudah ada, gunakan salinan lokal terpisah yang membawa working tree agar hasil native build reguler tetap aman.
+
+1. Mulai Auth dan Firestore Emulator tanpa impor data. Tunggu Emulator UI siap di `http://127.0.0.1:4001`.
+
+   ```powershell
+   firebase emulators:start --only auth,firestore --project demo-labora
+   ```
+
+2. Di terminal kedua, dari root project, build backend. Jalankan hasil build dengan working directory sementara agar `dotenv` tidak mengambil `server/.env`.
+
+   ```powershell
+   npm --prefix server run build
+   if ($LASTEXITCODE -ne 0) { throw 'Build backend gagal' }
+   $laboraEntry = (Resolve-Path server/dist/index.js).Path
+   $laboraRunDir = Join-Path ([IO.Path]::GetTempPath()) ('labora-emu-' + [guid]::NewGuid())
+   New-Item -ItemType Directory -Path $laboraRunDir | Out-Null
+   $env:FIREBASE_PROJECT_ID = 'demo-labora'
+   $env:LABORA_COLD_START = '1'
+   $env:GCLOUD_PROJECT = 'demo-labora'
+   $env:FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080'
+   $env:FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099'
+   $env:PUSH_NOTIFICATIONS_ENABLED = 'false'
+   $env:HOST = '127.0.0.1'
+   $env:PORT = '4002'
+   foreach ($laboraVar in @('FIREBASE_CONFIG', 'GOOGLE_APPLICATION_CREDENTIALS',
+       'FIREBASE_CLIENT_EMAIL', 'FIREBASE_PRIVATE_KEY', 'DOTENV_CONFIG_PATH',
+       'MIDTRANS_SERVER_KEY', 'MIDTRANS_SIGNATURE_SECRET_KEY')) {
+     Remove-Item "Env:$laboraVar" -ErrorAction SilentlyContinue
+   }
+   Push-Location $laboraRunDir
+   try { node $laboraEntry } finally { Pop-Location }
+   ```
+
+3. Di terminal ketiga, set konfigurasi proses dan buat descriptor Android dummy di direktori sementara. Jalankan perintah dari root project.
+
+   ```powershell
+   $env:EXPO_NO_DOTENV = '1'
+   $env:EXPO_PUBLIC_LABORA_EMULATOR = '1'
+   $env:EXPO_PUBLIC_FIREBASE_PROJECT_ID = 'demo-labora'
+   $env:EXPO_PUBLIC_FIREBASE_API_KEY = 'demo-key'
+   $env:EXPO_PUBLIC_PAYMENT_API_URL = 'http://127.0.0.1:4002'
+   $env:GOOGLE_SERVICES_JSON = Join-Path ([IO.Path]::GetTempPath()) ('labora-demo-' + [guid]::NewGuid() + '.json')
+   @{
+     project_info = @{ project_number = '123456789012'; project_id = 'demo-labora' }
+     client = @(@{
+       client_info = @{
+         mobilesdk_app_id = '1:123456789012:android:abcdef0123456789'
+         android_client_info = @{ package_name = 'com.dianberlianhutasoit.labsessionmanager.emulator' }
+       }
+       api_key = @(@{ current_key = 'demo-key' })
+     })
+     configuration_version = '1'
+   } | ConvertTo-Json -Depth 8 | Set-Content -Encoding ascii -LiteralPath $env:GOOGLE_SERVICES_JSON
+   adb devices
+   foreach ($laboraPort in 8080, 8081, 9099, 4002) {
+     adb reverse "tcp:$laboraPort" "tcp:$laboraPort"
+     if ($LASTEXITCODE -ne 0) { throw "ADB reverse gagal untuk port $laboraPort" }
+   }
+   npx expo run:android --device --no-bundler
+   if ($LASTEXITCODE -eq 0) { npx expo start --dev-client --localhost --clear }
+   ```
+
+4. Buka **Labora Emulator** di HP. Untuk uji login dan empty state setelah login, buat akun uji di Auth Emulator UI, lalu buat profil `users/{authUid}` di Firestore Emulator UI dengan email uji, nama, role resmi, dan `createdAt` string ISO. Ulangi untuk tiap role. Biarkan collection bisnis kosong. Pastikan daftar kelas, jadwal, presensi, dan tagihan tidak menampilkan data contoh. Catat layar, role, dan log apabila ada error. Akun dan profil uji hanya berlaku pada instance emulator ini.
+
+5. Setelah selesai, tutup Expo, backend dan emulator. Jika APK reguler perlu digunakan kembali, buka terminal baru dengan environment reguler. Direktori native hasil build demo hanya digunakan untuk APK uji.
+
+### Cutover pada Tahap 5
+
+- Alur aktif menggunakan 14 koleksi: `users`, `courses`, `rooms`, `labs`, `labMembers`, `sessions`, `attendances`, `leave_requests`, `fines`, `payments`, `notifications`, `session_status_logs`, `push_devices`, dan `push_jobs`.
+- Jadwal ketiga role berasal dari `sessions`. Aslab dapat membaca seluruh sesi, Asprak memakai filter `asprakId`, dan Praktikan membaca sesi per kelas dengan keanggotaan aktif. Praktikan dengan presensi milik sendiri masih dapat membaca detail sesi untuk konteks tagihan historis.
+- Nama kelas dan jadwal pada model tampilan berasal dari proyeksi data V2. `classes`, `schedules`, `attendance`, `permissions`, dan `status_logs` sudah keluar dari akses runtime dan aturan Firestore. Nama lama masih dapat muncul pada pengujian penolakan atau dokumentasi migrasi.
+- Pembukaan sesi menyimpan snapshot dan audit log dalam transaksi yang sama. GPS client dan backend membaca snapshot tersebut. Perubahan ruangan setelah sesi dibuka hanya memengaruhi sesi berikutnya.
+- `firestore.indexes.json` mencantumkan indeks untuk filter `labMembers(userId, isActive)` dan `payments(studentId, fineId)`. `firebase.json` menunjuk ke file indeks dan rules yang sama dengan acuan repository.
+- Rules memakai role dari profil Firestore. Backend memverifikasi identitas dan otorisasi domain sebelum menggunakan Admin SDK. Presensi PRESENT, pembuatan denda, lifecycle pembayaran, dan antrean push dikelola backend.
+- Keputusan final pada bagian 13 berlaku. Uji emulator membuktikan otorisasi dan kontrak data. GPS fisik, kamera, transaksi Sandbox aktual dan push ke perangkat memerlukan uji perangkat atau layanan tersendiri.
 
 Spesifikasi ini mengemas draf V2 dan lima koreksi yang disepakati dalam diskusi. Field/enum baru, penghapusan mirror, dan penghentian legacy adalah target refactor, bukan sesuatu yang diasumsikan sudah didukung oleh Rules aktif. Baseline teknis: [docs/database-schema.md pada commit 31cb809](https://github.com/dianberlianhutasoit/lab-session-manager/blob/31cb809/docs/database-schema.md). Jangan menyatakan baseline sudah terintegrasi ke dev tanpa verifikasi.
 

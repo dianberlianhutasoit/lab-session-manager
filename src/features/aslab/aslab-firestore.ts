@@ -38,7 +38,7 @@ import type {
 } from '@/types';
 import type { AslabLabFormInput, CourseFormInput, TransferMemberPayload } from './types';
 import { normalizeRoomDoc, roomMirror } from '@/utils/attendance-location';
-import { firestoreSaveCanonicalSession } from '@/services/firestore-service';
+import { firestoreSaveCanonicalSession, moveCanonicalLabRoom } from '@/features/asprak/services/session-api';
 
 export const ASLAB_COLLECTIONS = {
   USERS: 'users',
@@ -434,6 +434,8 @@ export async function updateLabInFirestore(
 ): Promise<LabDoc> {
   const db = getFirestoreInstance();
   const labDoc = buildLabDocument(labId, aslabId, await applyRoom(input), existingCreatedAt);
+
+  if (labDoc.roomId) await moveCanonicalLabRoom(labId, labDoc.roomId, labDoc.courseId);
 
   if (db) {
     await setDoc(doc(db, ASLAB_COLLECTIONS.LABS, labId), serializeLabMaster(labDoc), { merge: true });
