@@ -38,6 +38,7 @@ import {
   updateLabInFirestore,
   updateUserRoleInFirestore,
 } from './aslab-firestore';
+import { planLegacyRoomMigration, roomToFormInput } from './lab-place';
 import type {
   AslabLabFormInput,
   CourseFormInput,
@@ -79,6 +80,11 @@ interface AslabContextValue {
   updateRoom: (roomId: string, input: RoomFormInput) => Promise<RoomDoc>;
   /** Soft delete; ditolak bila masih ada kelas aktif di ruangan ini. */
   deleteRoom: (roomId: string) => Promise<void>;
+  /**
+   * Menempatkan kelas lama (tanpa roomId) ke laboratorium: memakai laboratorium dengan
+   * nama sama bila ada, atau membuat laboratorium baru dari data lokasi kelas.
+   */
+  migrateLegacyClasses: () => Promise<{ createdRooms: number; linkedClasses: number }>;
   bulkCreateLabs: (
     courseId: string,
     inputs: Omit<AslabLabFormInput, 'courseId'>[]
@@ -446,6 +452,41 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     [labs]
   );
 
+  const migrateLegacyClasses = useCallback(async () => {
+    const plan = planLegacyRoomMigration(labs, rooms);
+    let createdRooms = 0;
+    let linkedClasses = 0;
+
+    for (const group of plan.groups) {
+      let room = group.existingRoom;
+      if (!room) {
+        room = await createRoomInFirestore(group.input);
+        createdRooms += 1;
+      }
+      // Simpan ulang ruangan tanpa perubahan sekaligus menyalin lokasinya ke kelas-kelas lama
+      const saved = await updateRoomInFirestore(
+        room.id,
+        roomToFormInput(room),
+        group.labIds,
+        room.createdAt
+      );
+      linkedClasses += group.labIds.length;
+
+      if (Platform.OS === 'web') {
+        const patch = roomLocationFields(saved);
+        setRooms((prev) =>
+          [...prev.filter((r) => r.id !== saved.id), saved].sort((a, b) =>
+            a.name.localeCompare(b.name)
+          )
+        );
+        setLabs((prev) =>
+          prev.map((lab) => (group.labIds.includes(lab.id) ? { ...lab, ...patch } : lab))
+        );
+      }
+    }
+    return { createdRooms, linkedClasses };
+  }, [labs, rooms]);
+
   const bulkCreateLabs = useCallback(
     async (courseId: string, inputs: Omit<AslabLabFormInput, 'courseId'>[]) => {
       const created = await bulkCreateLabsInFirestore(aslabId, courseId, inputs);
@@ -558,6 +599,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       createRoom,
       updateRoom,
       deleteRoom,
+      migrateLegacyClasses,
       bulkCreateLabs,
       assignMember,
       bulkAssignMembers,
@@ -572,6 +614,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       createRoom,
       updateRoom,
       deleteRoom,
+      migrateLegacyClasses,
       labs,
       labMembers,
       users,
