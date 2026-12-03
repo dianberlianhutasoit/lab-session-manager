@@ -66,6 +66,7 @@ import type {
   User,
 } from '@/types';
 import { normalizeRoomDoc, resolveActiveRoom, roomMirror } from "@/utils/attendance-location";
+import { getLeaveBlockReason } from "@/utils/leave-eligibility";
 
 function getSessionScheduleTimes(input: SessionScheduleFormInput) {
   const date = input.date.trim();
@@ -831,10 +832,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const student = profile;
       const session = sessions.find(item => item.id === data.sessionId);
       if (!session?.labId) throw new Error('Kelas sesi tidak tersedia.');
-      if (session.status === 'CLOSED') {
-        throw new Error('Sesi praktikum telah ditutup. Pengajuan izin baru tidak lagi tersedia.');
-      }
-      if (session.status !== 'SCHEDULED' && session.status !== 'OPEN') throw new Error('Sesi tidak tersedia.');
+      // Ditutup, waktu kelas berakhir, lebih dari 7 hari ke depan, atau sudah presensi
+      const blockReason = getLeaveBlockReason(session, student.id, attendance);
+      if (blockReason) throw new Error(blockReason);
       const newLeaveRequest = await submitLeaveRequest({
         sessionId: data.sessionId, reason: data.reason,
         category: data.category === 'AKADEMIK' ? 'IZIN_AKADEMIK' :
@@ -857,7 +857,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
       return newPermission;
     },
-    [profile, sessions, markRealtimeSync]
+    [profile, sessions, attendance, markRealtimeSync]
   );
 
   // SRS-11: Filter riwayat izin milik praktikan tertentu

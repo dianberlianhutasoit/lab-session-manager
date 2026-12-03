@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -19,6 +19,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSessionContext } from '@/context/session-context';
 import type { PermissionCategory } from '@/types';
 import { BatikBackground } from '@/components/common/batik-background';
+import { getLeaveBlockReason } from '@/utils/leave-eligibility';
 
 // Palette warna desain Labora
 const COLOR_MAROON = '#64102A';
@@ -42,14 +43,24 @@ export default function IzinScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
   const { sessionId } = useLocalSearchParams<{ sessionId?: string }>();
-  const { schedules, sessions, labMembers, currentStudentId, leaveRequests, addPermission } = useSessionContext();
+  const { schedules, sessions, labMembers, currentStudentId, leaveRequests, attendance, addPermission } = useSessionContext();
+  const requestedSessionIds = useMemo(
+    () => new Set(leaveRequests.filter(item => item.userId === currentStudentId).map(item => item.sessionId)),
+    [leaveRequests, currentStudentId]
+  );
+  // Waktu acuan syarat izin, diperbarui tiap menit agar sesi yang baru berakhir ikut hilang
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
   const availableSessions = useMemo<SessionOption[]>(() => {
     const labIds = new Set(labMembers.filter(member => member.userId === currentStudentId &&
       member.role === 'praktikan' && member.isActive === true).map(member => member.labId));
-    const requested = new Set(leaveRequests.filter(item => item.userId === currentStudentId).map(item => item.sessionId));
     return sessions.flatMap(sess => {
-      if (!sess.labId || !labIds.has(sess.labId) || requested.has(sess.id) ||
-          (sess.status !== 'SCHEDULED' && sess.status !== 'OPEN')) return [];
+      // Sesi kelas sendiri, belum pernah diajukan, belum presensi, belum berakhir, dan maksimal 7 hari ke depan
+      if (!sess.labId || !labIds.has(sess.labId) || requestedSessionIds.has(sess.id) ||
+          getLeaveBlockReason(sess, currentStudentId, attendance, now)) return [];
       const sch = schedules.find(item => item.id === sess.scheduleId);
       if (!sch) return [];
       // "Sistem Operasi A1": nama praktikum + nama kelas (tanpa dobel bila nama kelas sudah memuatnya)
@@ -64,11 +75,18 @@ export default function IzinScreen() {
         className: labName || '–', dateStr: sch.date,
         timeStr: `${sch.startTime}–${sch.endTime} WIB`, roomStr: place || sch.room }];
     });
-  }, [sessions, schedules, labMembers, currentStudentId, leaveRequests]);
+  }, [sessions, schedules, labMembers, currentStudentId, requestedSessionIds, attendance, now]);
   const [selectedSessionId, setSelectedSessionId] = useState(sessionId ?? '');
   const selectedId = selectedSessionId;
   const selectedSession = availableSessions.find(item => item.id === selectedId);
-  const selectedClosed = sessions.some(item => item.id === selectedId && item.status === 'CLOSED');
+  // Sesi dari parameter (mis. tombol izin di detail sesi) yang tidak memenuhi syarat: tampilkan alasannya
+  const selectedBlockedMessage = useMemo(() => {
+    if (!selectedId || selectedSession) return null;
+    const sess = sessions.find(item => item.id === selectedId);
+    if (!sess) return null;
+    if (requestedSessionIds.has(sess.id)) return 'Anda sudah pernah mengajukan izin untuk sesi ini.';
+    return getLeaveBlockReason(sess, currentStudentId, attendance, now);
+  }, [selectedId, selectedSession, sessions, requestedSessionIds, currentStudentId, attendance, now]);
   const [isSessionModalVisible, setIsSessionModalVisible] = useState(false);
 
   // Form state
@@ -298,7 +316,7 @@ export default function IzinScreen() {
             >
               <Text style={styles.dropdownText} numberOfLines={1}>
                 {selectedSession ? `${selectedSession.courseTitle} – Pertemuan ke-${selectedSession.sessionNumber}`
-                  : selectedClosed ? 'Sesi praktikum telah ditutup. Pengajuan izin baru tidak lagi tersedia.'
+                  : selectedBlockedMessage ? selectedBlockedMessage
                     : 'Pilih sesi yang masih menerima pengajuan izin'}
               </Text>
               <Ionicons name="chevron-down" size={18} color="#64748B" />
