@@ -23,7 +23,6 @@ import { LaboraColors } from "@/constants/theme";
 import { useSessionContext } from "@/context/session-context";
 import {
   buildMapRooms,
-  getRoomActivity,
   matchesRoomQuery,
   type MapRoom,
 } from "@/features/maps/room-map";
@@ -36,7 +35,7 @@ const FOCUS_DELTA = 0.0035;
 export default function MapsScreen() {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
-  const { rooms, labs, classes, sessions, schedules, users } = useSessionContext();
+  const { rooms, labs, classes } = useSessionContext();
   // roomId dari detail sesi ("Lihat Lokasi Lab") untuk langsung fokus ke ruangan sesi
   const { roomId: roomIdParam } = useLocalSearchParams<{ roomId?: string }>();
 
@@ -62,13 +61,6 @@ export default function MapsScreen() {
     mapsApiKey !== "YOUR_GOOGLE_MAPS_API_KEY" &&
     mapsApiKey !== "your_google_maps_api_key",
   );
-
-  // Waktu acuan sesi berikutnya, diperbarui tiap menit
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
 
   // Satu marker per ruangan (rooms), bukan per kelas
   const mapRooms = useMemo(
@@ -115,17 +107,9 @@ export default function MapsScreen() {
     [mapRooms, searchQuery, filterBuilding],
   );
 
-  // Ruangan aktif untuk panel (cadangan: ruangan pertama hasil filter)
+  // Ruangan yang diklik; null (tanpa panel detail) sampai pengguna memilih lab
   const activeRoom =
-    mapRooms.find((room) => room.id === selectedRoomId) ??
-    filteredRooms[0] ??
-    mapRooms[0] ??
-    null;
-
-  const getActivity = useCallback(
-    (roomId: string) => getRoomActivity(roomId, sessions, schedules, now),
-    [sessions, schedules, now],
-  );
+    mapRooms.find((room) => room.id === selectedRoomId) ?? null;
 
   // Region awal: ruangan dari parameter, atau ruangan pertama
   const defaultRegion: Region = useMemo(() => {
@@ -266,19 +250,6 @@ export default function MapsScreen() {
     );
   }, []);
 
-  const handleNavigateToPresensi = (sessionId: string) => {
-    router.push({
-      pathname: "/praktikan/presensi",
-      params: { sessionId },
-    } as any);
-  };
-
-  // Sesi berlangsung & berikutnya di ruangan aktif (semua kelas)
-  const activeRoomActivity = useMemo(() => {
-    if (!activeRoom) return { ongoing: null, next: null };
-    return getActivity(activeRoom.id);
-  }, [activeRoom, getActivity]);
-
   const isMapPlatformAvailable = Platform.OS !== "web";
 
   return (
@@ -393,6 +364,11 @@ export default function MapsScreen() {
               provider={Platform.OS === "android" ? PROVIDER_GOOGLE : undefined}
               initialRegion={defaultRegion}
               onRegionChangeComplete={(region) => setCurrentRegion(region)}
+              // Ketuk area kosong peta menutup detail lab (ketukan pada marker diabaikan)
+              onPress={(event) => {
+                if (event.nativeEvent.action === "marker-press") return;
+                setSelectedRoomId(null);
+              }}
               showsUserLocation={false}
               showsMyLocationButton={false}
               showsCompass={false}
@@ -402,8 +378,7 @@ export default function MapsScreen() {
                 <LabMarker
                   key={room.id}
                   room={room}
-                  isSelected={activeRoom?.id === room.id}
-                  hasOngoingOpenSession={getActivity(room.id).ongoing !== null}
+                  isSelected={selectedRoomId === room.id}
                   onPress={() => handleSelectRoom(room)}
                 />
               ))}
@@ -471,11 +446,7 @@ export default function MapsScreen() {
                 <LabActivitySheet
                   key={activeRoom.id}
                   room={activeRoom}
-                  activity={activeRoomActivity}
                   userLocation={userLocation}
-                  users={users}
-                  now={now}
-                  onNavigateToPresensi={handleNavigateToPresensi}
                 />
               </View>
             ) : null}
@@ -492,7 +463,6 @@ export default function MapsScreen() {
                 handleSelectRoom(room);
               }
             }}
-            getRoomActivity={getActivity}
             userLocation={userLocation}
             isMapAvailable={isMapPlatformAvailable}
             onRetryMap={() => setViewMode("map")}

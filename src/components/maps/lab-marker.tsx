@@ -7,7 +7,6 @@ import type { MapRoom } from '@/features/maps/room-map';
 interface LabMarkerProps {
   room: MapRoom;
   isSelected: boolean;
-  hasOngoingOpenSession: boolean;
   onPress: () => void;
 }
 
@@ -15,7 +14,6 @@ interface LabMarkerProps {
 export const LabMarker = React.memo(function LabMarker({
   room,
   isSelected,
-  hasOngoingOpenSession,
   onPress,
 }: LabMarkerProps) {
   return (
@@ -34,6 +32,9 @@ export const LabMarker = React.memo(function LabMarker({
       ) : null}
 
       <Marker
+        // Tampilan marker kustom di-cache peta (terutama Android); key berganti saat dipilih
+        // agar marker digambar ulang dan badge maroon langsung terlihat
+        key={isSelected ? `${room.id}-selected` : room.id}
         coordinate={{
           latitude: room.latitude,
           longitude: room.longitude,
@@ -58,8 +59,6 @@ export const LabMarker = React.memo(function LabMarker({
             >
               {room.name}
             </Text>
-            {/* Titik hijau: ada sesi yang sedang dibuka di ruangan ini */}
-            {hasOngoingOpenSession ? <View style={styles.liveDot} /> : null}
           </View>
 
           {/* Pin Icon with Teardrop Shape */}
@@ -89,13 +88,6 @@ const styles = StyleSheet.create({
   markerContainer: {
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  liveDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: '#16A34A',
-    marginLeft: 4,
   },
   labelBadge: {
     flexDirection: 'row',

@@ -10,16 +10,14 @@ import {
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import type { UserCoordinates } from '@/hooks/use-location';
-import { formatDistance, getDistanceInMeters } from './lab-activity-sheet';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { matchesRoomQuery, type MapRoom, type RoomActivity } from '@/features/maps/room-map';
+import { matchesRoomQuery, type MapRoom } from '@/features/maps/room-map';
 
 interface MapFallbackListProps {
   rooms: MapRoom[];
   selectedRoomId: string | null;
   onSelectRoom: (room: MapRoom) => void;
-  getRoomActivity: (roomId: string) => RoomActivity;
   userLocation: UserCoordinates | null;
   onRetryMap?: () => void;
   isMapAvailable?: boolean;
@@ -30,7 +28,6 @@ export function MapFallbackList({
   rooms,
   selectedRoomId,
   onSelectRoom,
-  getRoomActivity,
   userLocation,
   onRetryMap,
   isMapAvailable = true,
@@ -93,17 +90,6 @@ export function MapFallbackList({
         ) : (
           filteredRooms.map((room) => {
             const isSelected = selectedRoomId === room.id;
-            const activity = getRoomActivity(room.id);
-
-            const distance = userLocation
-              ? getDistanceInMeters(
-                  userLocation.latitude,
-                  userLocation.longitude,
-                  room.latitude,
-                  room.longitude
-                )
-              : null;
-            const isWithinRadius = distance !== null && distance <= room.radiusMeters;
 
             return (
               <Pressable
@@ -131,67 +117,20 @@ export function MapFallbackList({
                     >
                       🏢 {room.building}
                     </ThemedText>
-                    {room.classTitles.length > 0 ? (
-                      <ThemedText
-                        type="small"
-                        themeColor="textSecondary"
-                        style={styles.cardBuilding}
-                        numberOfLines={2}
-                      >
-                        🎓 {room.classTitles.join(', ')}
-                      </ThemedText>
-                    ) : null}
                   </View>
 
-                  {activity.ongoing ? (
-                    <View style={styles.badgeLive}>
-                      <ThemedText type="smallBold" style={styles.badgeLiveText}>SESI DIBUKA</ThemedText>
-                    </View>
-                  ) : (
-                    <View style={styles.badgeRadius}>
-                      <ThemedText type="small" themeColor="textSecondary">
-                        R: {room.radiusMeters}m
-                      </ThemedText>
-                    </View>
-                  )}
+                  <View style={styles.badgeRadius}>
+                    <ThemedText type="small" themeColor="textSecondary">
+                      R: {room.radiusMeters}m
+                    </ThemedText>
+                  </View>
                 </View>
 
-                {/* Sesi berlangsung / berikutnya dari semua kelas di ruangan ini */}
-                {activity.ongoing ? (
-                  <View style={styles.activityRow}>
-                    <ThemedText type="smallBold" style={styles.activityLabel}>🔴 Sedang Aktif:</ThemedText>
-                    <ThemedText type="small" style={styles.activityTitle} numberOfLines={1}>
-                      {activity.ongoing.classTitle} ({activity.ongoing.schedule.startTime} -{' '}
-                      {activity.ongoing.schedule.endTime})
-                    </ThemedText>
-                  </View>
-                ) : activity.next ? (
-                  <View style={styles.activityRow}>
-                    <ThemedText type="smallBold" style={styles.activityLabelNext}>⏭️ Berikutnya:</ThemedText>
-                    <ThemedText type="small" style={styles.activityTitle} numberOfLines={1}>
-                      {activity.next.classTitle} ({activity.next.schedule.date} {activity.next.schedule.startTime})
-                    </ThemedText>
-                  </View>
-                ) : (
-                  <ThemedText type="small" themeColor="textSecondary" style={styles.idleText}>
-                    Belum ada sesi terjadwal di ruangan ini.
-                  </ThemedText>
-                )}
-
-                {/* Alamat / koordinat & jarak */}
+                {/* Alamat / koordinat */}
                 <View style={styles.footerRow}>
                   <ThemedText type="small" themeColor="textSecondary" style={styles.coordsText} numberOfLines={1}>
                     {room.address ? `📍 ${room.address}` : `🌐 ${room.latitude.toFixed(4)}, ${room.longitude.toFixed(4)}`}
                   </ThemedText>
-
-                  {distance !== null ? (
-                    <ThemedText
-                      type="smallBold"
-                      style={{ color: isWithinRadius ? '#16A34A' : '#D97706' }}
-                    >
-                      📏 {formatDistance(distance)} {isWithinRadius ? '(Dalam Radius)' : ''}
-                    </ThemedText>
-                  ) : null}
 
                   <Pressable
                     style={styles.directRouteBtn}
@@ -277,48 +216,11 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 2,
   },
-  badgeLive: {
-    backgroundColor: '#DCFCE7',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  badgeLiveText: {
-    color: '#16A34A',
-    fontSize: 10,
-  },
   badgeRadius: {
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,
     backgroundColor: 'rgba(0,0,0,0.04)',
-  },
-  activityRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    marginBottom: 6,
-    gap: 4,
-    backgroundColor: 'rgba(0,0,0,0.03)',
-  },
-  activityLabel: {
-    fontSize: 11,
-    color: '#DC2626',
-  },
-  activityLabelNext: {
-    fontSize: 11,
-    color: '#2563EB',
-  },
-  activityTitle: {
-    fontSize: 11,
-    flex: 1,
-  },
-  idleText: {
-    fontSize: 11,
-    fontStyle: 'italic',
-    marginBottom: 4,
   },
   footerRow: {
     flexDirection: 'row',
