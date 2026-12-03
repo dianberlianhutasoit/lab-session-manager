@@ -42,6 +42,9 @@ try {
   isNativeCameraAvailable = false;
 }
 
+/** Format token QR presensi dari server (sama dengan isQrToken di backend). */
+const QR_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
 const COLOR_MAROON = "#64102A";
 const COLOR_BG = "#FDFBF9";
 const COLOR_TEXT_PRIMARY = "#0F172A";
@@ -325,6 +328,17 @@ export default function ScanPresensiScreen() {
       if (!session || !practitioner) return;
       if (!isGpsActive || !currentCoords) throw new Error("Aktifkan GPS dan ambil lokasi perangkat.");
 
+      // Token QR presensi dari server: 43 karakter base64url (32 byte acak)
+      const qrToken = (data ?? "").trim();
+      if (!QR_TOKEN_PATTERN.test(qrToken)) {
+        setIsCameraActive(false);
+        Alert.alert(
+          "QR Tidak Dikenali",
+          "Ini bukan QR presensi Labora. Pindai QR yang ditampilkan Asprak untuk sesi ini."
+        );
+        return;
+      }
+
       const success = await recordAttendance(
         session.id,
         practitioner.id,
@@ -332,7 +346,7 @@ export default function ScanPresensiScreen() {
         {
           ...currentCoords,
           distanceMeters: distance || 0,
-          qrToken: data,
+          qrToken,
         }
       );
 
@@ -353,10 +367,16 @@ export default function ScanPresensiScreen() {
           ]
         );
       } else {
+        setIsCameraActive(false);
         Alert.alert("Gagal", "QR Code tidak valid atau presensi gagal dicatat.");
       }
-    } catch {
-      Alert.alert("Gagal", "Terjadi kesalahan saat memproses presensi.");
+    } catch (error) {
+      // Tampilkan alasan dari server, mis. "QR tidak berlaku untuk sesi ini."
+      setIsCameraActive(false);
+      Alert.alert(
+        "Presensi Gagal",
+        error instanceof Error && error.message ? error.message : "Terjadi kesalahan saat memproses presensi."
+      );
     } finally {
       setIsScanning(false);
     }

@@ -1,6 +1,14 @@
 import { firebaseAuth } from '@/services/firebase';
 import type { CanonicalSession, SessionQr, SessionStatusLog } from '@/types';
 
+/** Error dari server sesi beserta status HTTP-nya (mis. 404 = QR belum dibuat). */
+export class SessionApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = 'SessionApiError';
+  }
+}
+
 async function requestSession<T>(path: string, input?: object): Promise<T> {
   const baseUrl = process.env.EXPO_PUBLIC_PAYMENT_API_URL?.trim().replace(/\/+$/, '');
   const user = firebaseAuth?.currentUser;
@@ -11,7 +19,9 @@ async function requestSession<T>(path: string, input?: object): Promise<T> {
     body: JSON.stringify(input),
   });
   const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error || `Server sesi mengembalikan HTTP ${response.status}.`);
+  if (!response.ok) {
+    throw new SessionApiError(payload.error || `Server sesi mengembalikan HTTP ${response.status}.`, response.status);
+  }
   return payload as T;
 }
 
@@ -19,12 +29,19 @@ export function generateSessionQr(sessionId: string) {
   return requestSession<SessionQr>('qr/generate', { sessionId });
 }
 
+/** Selalu membuat token baru; QR sebelumnya langsung tidak berlaku. */
 export function regenerateSessionQr(sessionId: string) {
   return requestSession<SessionQr>('qr/regenerate', { sessionId });
 }
 
-export function getSessionQr(sessionId: string) {
-  return requestSession<SessionQr>(`qr/${encodeURIComponent(sessionId)}`);
+/** Token QR yang masih aktif, atau null jika asprak belum membuatnya. */
+export async function getSessionQr(sessionId: string): Promise<SessionQr | null> {
+  try {
+    return await requestSession<SessionQr>(`qr/${encodeURIComponent(sessionId)}`);
+  } catch (error) {
+    if (error instanceof SessionApiError && error.status === 404) return null;
+    throw error;
+  }
 }
 
 export async function firestoreSaveCanonicalSession(record: CanonicalSession, edit = false): Promise<string> {

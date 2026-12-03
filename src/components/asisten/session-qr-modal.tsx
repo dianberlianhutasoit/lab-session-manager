@@ -1,6 +1,9 @@
-import React, { useMemo } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
   Modal,
+  Platform,
   StyleSheet,
   View,
   Pressable,
@@ -10,6 +13,8 @@ import { ThemedView } from '@/components/themed-view';
 import { QRDisplay } from '@/components/common/qr-display';
 import { Spacing } from '@/constants/theme';
 import type { SessionWithDetails } from '@/context/session-context';
+import { getSessionQr, regenerateSessionQr } from '@/features/asprak/services/session-api';
+import type { SessionQr } from '@/types';
 
 interface SessionQRModalProps {
   visible: boolean;
@@ -17,31 +22,108 @@ interface SessionQRModalProps {
   onClose: () => void;
 }
 
+interface LoadedQr {
+  sessionId: string;
+  qr: SessionQr | null;
+  error: string | null;
+}
+
+function formatIssuedAt(iso: string) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '-';
+  return date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+}
+
+function confirmRegenerate(onConfirm: () => void) {
+  const title = 'Generate Ulang QR?';
+  const message = 'QR yang sedang ditampilkan akan langsung tidak berlaku. Praktikan yang belum presensi harus memindai QR baru.';
+  if (Platform.OS === 'web') {
+    if (window.confirm(`${title}\n\n${message}`)) onConfirm();
+    return;
+  }
+  Alert.alert(title, message, [
+    { text: 'Batal', style: 'cancel' },
+    { text: 'Generate Ulang', style: 'destructive', onPress: onConfirm },
+  ]);
+}
+
+/**
+ * QR presensi sesi. Token dibuat dan disimpan server (session_qr/{sessionId}):
+ * - buka modal  -> GET token aktif (tidak membatalkan QR yang sedang dipindai)
+ * - Generate QR -> regenerate: selalu token baru, QR lama langsung batal
+ * - sesi ditutup -> server menghapus token, QR mati
+ */
 export function SessionQRModal({
   visible,
   session,
   onClose,
 }: SessionQRModalProps) {
-  const qrToken = useMemo(() => {
-    if (!session) return '';
-    return JSON.stringify({
-      sessionId: session.id,
-      scheduleId: session.scheduleId,
-      room: session.schedule?.room ?? '',
-      code: `QR-${session.id}`,
-    });
-  }, [session]);
+  // Hasil terakhir dari server, ditandai ID sesinya agar tidak tertukar antar sesi
+  const [loaded, setLoaded] = useState<LoadedQr | null>(null);
+  const [generating, setGenerating] = useState(false);
+
+  const sessionId = session?.id;
+  const isOpen = session?.status === 'OPEN';
+  const active = visible && Boolean(sessionId) && isOpen;
+
+  // Buka modal: ambil QR aktif dari server (tidak membuat token baru)
+  useEffect(() => {
+    if (!active || !sessionId) return;
+    let cancelled = false;
+    getSessionQr(sessionId)
+      .then((result) => {
+        if (!cancelled) setLoaded({ sessionId, qr: result, error: null });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setLoaded({ sessionId, qr: null, error: err instanceof Error ? err.message : 'Gagal memuat QR.' });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, sessionId]);
+
+  const current = active && loaded?.sessionId === sessionId ? loaded : null;
+  const qr = current?.qr ?? null;
+  const error = current?.error ?? null;
+  const loading = generating || (active && !current);
+
+  const generate = useCallback(async () => {
+    if (!sessionId) return;
+    setGenerating(true);
+    try {
+      setLoaded({ sessionId, qr: await regenerateSessionQr(sessionId), error: null });
+    } catch (err) {
+      setLoaded((prev) => ({
+        sessionId,
+        qr: prev?.sessionId === sessionId ? prev.qr : null,
+        error: err instanceof Error ? err.message : 'Gagal membuat QR.',
+      }));
+    } finally {
+      setGenerating(false);
+    }
+  }, [sessionId]);
+
+  const handleGeneratePress = () => {
+    if (qr) confirmRegenerate(() => void generate());
+    else void generate();
+  };
+
+  // Lupakan QR saat modal ditutup agar pembukaan berikutnya memuat ulang dari server
+  const handleClose = () => {
+    setLoaded(null);
+    onClose();
+  };
 
   if (!session) return null;
-
-  const isOpen = session.status === 'OPEN';
 
   return (
     <Modal
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onClose}>
+      onRequestClose={handleClose}>
       <View style={styles.overlay}>
         <ThemedView type="backgroundElement" style={styles.container}>
           {/* Header */}
@@ -54,7 +136,7 @@ export function SessionQRModal({
                 Tampilkan QR ini ke praktikan di laboratorium
               </ThemedText>
             </View>
-            <Pressable onPress={onClose} style={styles.closeButton}>
+            <Pressable onPress={handleClose} style={styles.closeButton}>
               <ThemedText style={styles.closeIcon}>✕</ThemedText>
             </Pressable>
           </View>
@@ -69,40 +151,71 @@ export function SessionQRModal({
             </ThemedText>
             <View style={[styles.statusBadge, isOpen ? styles.statusOpen : styles.statusClosed]}>
               <ThemedText style={[styles.statusText, isOpen ? styles.textOpen : styles.textClosed]}>
-                {isOpen ? 'SESI AKTIF (OPEN)' : 'SESI DITUTUP (CLOSED)'}
+                {isOpen ? 'SESI AKTIF (OPEN)' : session.status === 'CLOSED' ? 'SESI DITUTUP (CLOSED)' : 'SESI BELUM DIBUKA'}
               </ThemedText>
             </View>
           </View>
 
           {/* QR Display */}
           <View style={styles.qrWrapper}>
-            {isOpen ? (
-              <QRDisplay value={qrToken} size={210} />
-            ) : (
+            {!isOpen ? (
               <View style={styles.qrDisabled}>
                 <ThemedText style={styles.lockIcon}>🔒</ThemedText>
                 <ThemedText type="smallBold" style={styles.disabledText}>
-                  Sesi praktikum belum dibuka.
+                  {session.status === 'CLOSED' ? 'Sesi praktikum sudah ditutup.' : 'Sesi praktikum belum dibuka.'}
                 </ThemedText>
                 <ThemedText type="small" themeColor="textSecondary" style={styles.disabledSubText}>
-                  Buka status sesi (OPEN) untuk mengaktifkan QR presensi.
+                  QR presensi hanya bisa dibuat saat sesi berstatus OPEN.
+                </ThemedText>
+              </View>
+            ) : loading ? (
+              <View style={styles.qrDisabled}>
+                <ActivityIndicator size="large" color="#4F8EF7" />
+              </View>
+            ) : qr ? (
+              <QRDisplay value={qr.token} size={210} />
+            ) : (
+              <View style={styles.qrDisabled}>
+                <ThemedText style={styles.lockIcon}>📷</ThemedText>
+                <ThemedText type="smallBold" style={styles.disabledText}>
+                  QR belum dibuat.
+                </ThemedText>
+                <ThemedText type="small" themeColor="textSecondary" style={styles.disabledSubText}>
+                  Tekan Generate QR untuk membuat QR presensi sesi ini.
                 </ThemedText>
               </View>
             )}
           </View>
 
-          {/* Token String */}
-          <View style={styles.tokenBox}>
-            <ThemedText type="small" themeColor="textSecondary">
-              Kode Sesi:
+          {error ? (
+            <ThemedText type="small" style={styles.errorText}>
+              {error}
             </ThemedText>
-            <ThemedText type="smallBold" style={styles.tokenText}>
-              {session.id}
-            </ThemedText>
-          </View>
+          ) : null}
+
+          {isOpen && qr && !loading ? (
+            <View style={styles.tokenBox}>
+              <ThemedText type="small" themeColor="textSecondary">
+                Dibuat pukul
+              </ThemedText>
+              <ThemedText type="smallBold" style={styles.tokenText}>
+                {formatIssuedAt(qr.issuedAt)}
+              </ThemedText>
+            </View>
+          ) : null}
 
           {/* Footer Action */}
-          <Pressable onPress={onClose} style={styles.dismissButton}>
+          {isOpen ? (
+            <Pressable
+              onPress={handleGeneratePress}
+              disabled={loading}
+              style={[styles.generateButton, loading && styles.buttonDisabled]}>
+              <ThemedText style={styles.generateButtonText}>
+                {qr ? 'Generate Ulang QR' : 'Generate QR'}
+              </ThemedText>
+            </Pressable>
+          ) : null}
+          <Pressable onPress={handleClose} style={styles.dismissButton}>
             <ThemedText style={styles.dismissButtonText}>Tutup</ThemedText>
           </Pressable>
         </ThemedView>
@@ -238,5 +351,24 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 15,
+  },
+  generateButton: {
+    width: '100%',
+    backgroundColor: '#64102A',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  generateButtonText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 15,
+  },
+  buttonDisabled: {
+    opacity: 0.6,
+  },
+  errorText: {
+    color: '#EF4444',
+    textAlign: 'center',
   },
 });
