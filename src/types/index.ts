@@ -1,6 +1,9 @@
-export type Role = "praktikan" | "asisten";
+/** Role baku aplikasi: aslab (Asisten Laboratorium), asprak (Asisten Praktikum), praktikan. */
+export type Role = "praktikan" | "asprak" | "aslab";
 
-export type SessionStatus = "OPEN" | "CLOSED";
+export type SessionStatus = "SCHEDULED" | "OPEN" | "CLOSED";
+
+export type SprintSessionStatus = "SCHEDULED" | "OPEN" | "CLOSED";
 
 export type LeaveStatus = "PENDING" | "APPROVED" | "REJECTED";
 
@@ -12,19 +15,55 @@ export type LeaveCategory =
 
 export interface User {
   id: string;
+  uid?: string;
   name: string;
   email: string;
   role: Role;
   nim?: string;
-  expoPushToken?: string | null;
+  createdAt?: string;
 }
 
 /**
- * SRS-07 Sprint 3: Representasi Data Lokasi Laboratorium (collection: labs)
+ * Sprint 4 Contract — courses/{courseId} (Owned by Dev A)
+ */
+export interface CourseDoc {
+  isActive?: boolean;
+  id: string;
+  code: string;
+  name: string;
+  /** Jumlah pertemuan praktikum dalam satu semester */
+  totalMeetings?: number;
+  /** Aturan keterlambatan default praktikum (toleransi & denda) */
+  attendanceConfig?: LabAttendanceConfig;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface LabLocation {
+  name: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+}
+
+export interface LabAttendanceConfig {
+  gracePeriodMinutes: number;
+  lateFineAmount: number;
+}
+
+/**
+ * Sprint 4 Contract — labs/{labId} (Owned by Dev A)
+ * Tetap menyertakan field kompatibilitas maps/sesi (building, latitude, longitude, radius).
  */
 export interface Lab {
   id: string;
+  roomId?: string;
+  courseId?: string;
   name: string;
+  aslabId?: string;
+  location?: LabLocation;
+  radiusMeters?: number;
+  attendanceConfig?: LabAttendanceConfig;
   code?: string;
   building: string;
   latitude: number;
@@ -37,16 +76,157 @@ export interface Lab {
   updatedAt?: string;
 }
 
-/**
- * Payload Form untuk Tambah / Edit Laboratorium
- */
-export interface LabFormInput {
+export interface LabDoc {
+  id: string;
+  courseId: string;
+  /** Ruangan (rooms) tempat kelas ini dilaksanakan */
+  roomId?: string;
   name: string;
-  code?: string;
+  aslabId: string;
+  location: LabLocation;
+  radiusMeters: number;
+  attendanceConfig: LabAttendanceConfig;
+  // Mirror flat fields for backward compatibility with existing map/session screens
   building: string;
   latitude: number;
   longitude: number;
   radius: number;
+  code?: string;
+  capacity?: number;
+  description?: string;
+  isActive?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface GeofenceSnapshot {
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+}
+
+export type SessionSnapshot = SessionConfigSnapshot & GeofenceSnapshot;
+
+/** Persisted V2 record; legacy aliases are derived only for existing readers. */
+export interface CanonicalSession {
+  labId: string;
+  courseId: string;
+  roomId: string;
+  asprakId: string;
+  substituteAsprakId?: string | null;
+  rosterSnapshot?: string[];
+  sessionNumber: number;
+  title?: string;
+  startAt: string;
+  endAt: string;
+  status: SessionStatus;
+  snapshot?: SessionSnapshot;
+  openedAt?: string;
+  openedBy?: string;
+  closedAt?: string;
+  closedBy?: string;
+  createdAt: string;
+  updatedAt?: string;
+  lastUpdatedBy?: string;
+}
+
+export interface RoomDoc extends GeofenceSnapshot {
+  id: string;
+  name: string;
+  building: string;
+  address?: string;
+  capacity?: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+/**
+ * Sprint 4 Contract — labMembers/{labId_userId} (Owned by Dev A)
+ */
+export interface LabMemberDoc {
+  id: string; // format: `${labId}_${userId}`
+  labId: string;
+  userId: string;
+  role: "praktikan" | "asprak";
+  assignedAt: string;
+  isActive?: boolean;
+  removedAt?: string | null;
+}
+
+/**
+ * Sprint 4 Contract — sessions/{sessionId} (Read by Dev A, Owned by Dev B)
+ */
+export interface SprintSessionDoc extends CanonicalSession {
+  id: string;
+  title: string;
+  status: SprintSessionStatus;
+}
+
+/**
+ * Sprint 4 Contract — attendances/{sessionId_studentId} (Read by Dev A, Owned by Dev B)
+ */
+export interface SprintAttendanceDoc {
+  id: string;
+  sessionId: string;
+  labId: string;
+  studentId: string;
+  status: "PRESENT" | "EXCUSED" | "ABSENT";
+  checkedInAt: string;
+  isLate: boolean;
+  lateMinutes: number;
+}
+
+/**
+ * Sprint 4 Contract — fines/{sessionId_studentId} (Read by Dev A)
+ */
+export type FineStatus =
+  | "unpaid"
+  | "pending"
+  | "paid"
+  | "waived"
+  | "BELUM_DIBAYAR"
+  | "MENUNGGU"
+  | "LUNAS"
+  | "DIBEBASKAN";
+
+export interface FineDoc {
+  id: string;
+  studentId: string;
+  sessionId: string;
+  labId?: string;
+  amount: number;
+  reason: string;
+  status: FineStatus;
+  createdAt: string;
+  paidAt?: string;
+  // UI and backward compatibility fields
+  userId?: string;
+  title?: string;
+  courseName?: string;
+  sessionFull?: string;
+  tolerance?: string;
+  checkInTime?: string;
+  paymentDate?: string;
+  paymentMethod?: string;
+}
+
+export type FineItem = FineDoc;
+
+/**
+ * Payload Form untuk Tambah / Edit Laboratorium
+ */
+export interface LabFormInput {
+  courseId?: string;
+  name: string;
+  code?: string;
+  building: string;
+  address?: string;
+  latitude: number;
+  longitude: number;
+  radius: number;
+  gracePeriodMinutes?: number;
+  lateFineAmount?: number;
   capacity?: number;
   description?: string;
 }
@@ -82,16 +262,35 @@ export interface Schedule {
   startTime: string;
   endTime: string;
   room: string;
+  /** Nama praktikum (courses.name). Sesi V2 saja. */
+  courseName?: string;
+  /** Nama ruangan tempat sesi (rooms.name dari session.roomId). Sesi V2 saja. */
+  roomName?: string;
+  /** Gedung ruangan (rooms.building). Sesi V2 saja. */
+  building?: string;
 }
 
 /**
  * SRS-07 & SRS-08: Representasi Sesi Praktikum (collection: sessions)
  */
 export interface Session {
+  substituteAsprakId?: string | null;
+  rosterSnapshot?: string[];
+  title?: string;
+  sessionNumber?: number;
+  roomId?: string;
+  snapshot?: SessionSnapshot;
+  openedBy?: string;
+  closedBy?: string;
   id: string;
   classId?: string;
+  labId?: string;
+  courseId?: string;
+  asprakId?: string;
   scheduleId: string;
   assistantId: string;
+  startAt?: string;
+  endAt?: string;
   status: SessionStatus;
   openedAt?: string;
   closedAt?: string;
@@ -114,7 +313,19 @@ export interface SessionStatusLog {
   changedAt: string;
 }
 
-export type AttendanceMethod = "LOCATION" | "QR" | "MANUAL";
+export interface Notification {
+  id: string;
+  isRead: boolean;
+  [key: string]: unknown;
+}
+
+export type AttendanceMethod = "QR_LOCATION" | "LOCATION" | "QR" | "MANUAL";
+
+export interface SessionQr {
+  sessionId: string;
+  token: string;
+  issuedAt: string;
+}
 
 export interface Coordinates {
   latitude: number;
@@ -139,12 +350,12 @@ export interface RadiusValidationResult {
 }
 
 export interface AttendanceLocationPayload {
+  qrToken: string;
   latitude: number;
   longitude: number;
   accuracy?: number | null;
   distanceMeters?: number;
   method?: AttendanceMethod;
-  qrCodeToken?: string;
 }
 
 export interface Attendance {
@@ -157,6 +368,11 @@ export interface Attendance {
   distanceMeters?: number;
   method?: AttendanceMethod;
   qrCodeToken?: string;
+  /** Status dari server: PRESENT, atau EXCUSED bila hadir lalu izinnya disetujui. */
+  status?: AttendanceCheckInStatus;
+  /** Keterlambatan dihitung server saat check-in (toleransi dari snapshot sesi). */
+  isLate?: boolean;
+  lateMinutes?: number;
 }
 
 export interface AttendanceRecord {
@@ -204,6 +420,8 @@ export interface Permission {
  * SRS-10: Representasi Pengajuan Izin Praktikan (collection: leave_requests)
  */
 export interface LeaveRequest {
+  labId?: string;
+  reviewNote?: string;
   id: string;
   sessionId: string;
   userId: string;
@@ -239,6 +457,7 @@ export interface LabClassFormInput {
  * Payload Form untuk CRUD Jadwal & Sesi Praktikum (SRS-07)
  */
 export interface SessionScheduleFormInput {
+  substituteAsprakId?: string | null;
   classId?: string;
   courseCode: string;
   title: string;
@@ -251,4 +470,63 @@ export interface SessionScheduleFormInput {
   room: string;
   assistantId: string;
   status?: SessionStatus;
+}
+
+// Note: FineDoc, FineItem, and FineStatus are defined above.
+
+// ==========================================
+// SPRINT 4 FROZEN SCHEMA CONTRACTS
+// ==========================================
+
+export type Sprint4Role = "aslab" | "asprak" | "praktikan";
+
+export type Sprint4SessionStatus = SessionStatus;
+
+export type AttendanceCheckInStatus = "PRESENT" | "EXCUSED" | "ABSENT";
+
+export interface SessionConfigSnapshot {
+  gracePeriodMinutes: number;
+  lateFineAmount: number;
+}
+
+export interface UserDoc {
+  uid: string;
+  name: string;
+  email: string;
+  role: Sprint4Role;
+  nim?: string;
+  createdAt: string;
+}
+
+export interface SessionDoc {
+  geofenceSnapshot?: GeofenceSnapshot;
+  id: string;
+  labId: string;
+  courseId: string;
+  asprakId: string;
+  title: string;
+  sessionNumber: number;
+  startAt: string;
+  endAt: string;
+  status: Sprint4SessionStatus;
+  openedAt?: string;
+  closedAt?: string;
+  configSnapshot: SessionConfigSnapshot;
+}
+
+export interface AttendanceDoc {
+  latitude?: number;
+  longitude?: number;
+  accuracy?: number | null;
+  distanceMeters?: number;
+  method?: AttendanceMethod;
+  id: string;
+  sessionId: string;
+  labId: string;
+  studentId: string;
+  status: AttendanceCheckInStatus;
+  leaveRequestId?: string;
+  checkedInAt?: string;
+  isLate: boolean;
+  lateMinutes: number;
 }

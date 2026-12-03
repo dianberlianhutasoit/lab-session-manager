@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
-import { getFirestore, type Firestore } from 'firebase/firestore';
+import { connectFirestoreEmulator, getFirestore, type Firestore } from 'firebase/firestore';
 
 const firebaseConfig = {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY ?? '',
@@ -9,6 +9,10 @@ const firebaseConfig = {
   messagingSenderId: process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID ?? '',
   appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID ?? '',
 };
+const emulatorMode = process.env.EXPO_PUBLIC_LABORA_EMULATOR === '1';
+if (emulatorMode && firebaseConfig.projectId !== 'demo-labora') {
+  throw new Error('Mode emulator hanya menerima project demo-labora.');
+}
 
 /**
  * Mengecek apakah kredensial Firebase Firestore sudah dikonfigurasi di environment (.env)
@@ -26,6 +30,7 @@ if (isFirebaseConfigured) {
   try {
     app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
     firestoreDb = getFirestore(app);
+    if (emulatorMode) connectFirestoreEmulator(firestoreDb, '127.0.0.1', 8080);
   } catch (error) {
     console.warn('[Firebase] Gagal menginisialisasi Firebase Firestore:', error);
     firestoreDb = null;

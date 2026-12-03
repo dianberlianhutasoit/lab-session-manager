@@ -1,19 +1,19 @@
 import React from 'react';
 import { View, StyleSheet, Text } from 'react-native';
 import { Marker, Circle } from 'react-native-maps';
-import type { Lab } from '@/types';
+import { Ionicons } from '@expo/vector-icons';
+import type { MapRoom } from '@/features/maps/room-map';
 
 interface LabMarkerProps {
-  lab: Lab;
+  room: MapRoom;
   isSelected: boolean;
-  hasOngoingOpenSession: boolean;
   onPress: () => void;
 }
 
+/** Marker satu ruangan; lingkaran radius presensi tampil saat ruangan dipilih. */
 export const LabMarker = React.memo(function LabMarker({
-  lab,
+  room,
   isSelected,
-  hasOngoingOpenSession,
   onPress,
 }: LabMarkerProps) {
   return (
@@ -21,52 +21,62 @@ export const LabMarker = React.memo(function LabMarker({
       {isSelected ? (
         <Circle
           center={{
-            latitude: lab.latitude,
-            longitude: lab.longitude,
+            latitude: room.latitude,
+            longitude: room.longitude,
           }}
-          radius={lab.radius}
-          fillColor="rgba(79, 70, 229, 0.18)"
-          strokeColor="rgba(79, 70, 229, 0.75)"
-          strokeWidth={2}
+          radius={room.radiusMeters}
+          fillColor="rgba(244, 63, 94, 0.16)"
+          strokeColor="rgba(244, 63, 94, 0.45)"
+          strokeWidth={1.5}
         />
       ) : null}
 
       <Marker
+        // Tampilan marker kustom di-cache peta (terutama Android); key berganti saat dipilih
+        // agar marker digambar ulang dan badge maroon langsung terlihat
+        key={isSelected ? `${room.id}-selected` : room.id}
         coordinate={{
-          latitude: lab.latitude,
-          longitude: lab.longitude,
+          latitude: room.latitude,
+          longitude: room.longitude,
         }}
-        title={lab.name}
-        description={`${lab.building} (Radius ${lab.radius}m)`}
+        anchor={{ x: 0.5, y: 1 }}
         onPress={onPress}
       >
-        <View
-          style={[
-            styles.customMarker,
-            isSelected && styles.markerSelected,
-            hasOngoingOpenSession && styles.markerActiveSession,
-          ]}
-        >
+        <View style={styles.markerContainer}>
+          {/* Label Badge */}
           <View
             style={[
-              styles.iconWrapper,
-              hasOngoingOpenSession && styles.iconActiveWrapper,
-              isSelected && styles.iconSelectedWrapper,
+              styles.labelBadge,
+              isSelected ? styles.labelBadgeSelected : styles.labelBadgeNormal,
             ]}
           >
-            <Text style={styles.iconText}>
-              {hasOngoingOpenSession ? '🟢' : '💻'}
+            <Text
+              style={[
+                styles.labelText,
+                isSelected ? styles.labelTextSelected : styles.labelTextNormal,
+              ]}
+              numberOfLines={1}
+            >
+              {room.name}
             </Text>
           </View>
-          <View style={styles.labelContainer}>
-            <Text style={styles.labelText} numberOfLines={1}>
-              {lab.name}
-            </Text>
-            {hasOngoingOpenSession ? (
-              <View style={styles.liveBadge}>
-                <Text style={styles.liveBadgeText}>LIVE</Text>
-              </View>
-            ) : null}
+
+          {/* Pin Icon with Teardrop Shape */}
+          <View style={styles.pinWrapper}>
+            <View
+              style={[
+                styles.pinCircle,
+                isSelected && styles.pinCircleSelected,
+              ]}
+            >
+              <Ionicons name="flask" size={14} color="#FFFFFF" />
+            </View>
+            <View
+              style={[
+                styles.pinTip,
+                isSelected && styles.pinTipSelected,
+              ]}
+            />
           </View>
         </View>
       </Marker>
@@ -75,70 +85,81 @@ export const LabMarker = React.memo(function LabMarker({
 });
 
 const styles = StyleSheet.create({
-  customMarker: {
+  markerContainer: {
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderWidth: 1.5,
-    borderColor: '#4F46E5',
+  },
+  labelBadge: {
     flexDirection: 'row',
-    gap: 4,
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 12,
+    marginBottom: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.18,
+    shadowRadius: 2,
+    elevation: 3,
+  },
+  labelBadgeNormal: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  labelBadgeSelected: {
+    backgroundColor: '#64102A',
+    borderWidth: 1,
+    borderColor: '#4A0E17',
+  },
+  labelText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  labelTextNormal: {
+    color: '#1E293B',
+  },
+  labelTextSelected: {
+    color: '#FFFFFF',
+  },
+  pinWrapper: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pinCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#64102A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.25,
-    shadowRadius: 3.84,
-    elevation: 5,
+    shadowRadius: 2.5,
+    elevation: 4,
   },
-  markerSelected: {
-    borderColor: '#2563EB',
-    backgroundColor: '#EEF2FF',
+  pinCircleSelected: {
+    backgroundColor: '#791636',
     transform: [{ scale: 1.1 }],
-    elevation: 8,
   },
-  markerActiveSession: {
-    borderColor: '#16A34A',
-    backgroundColor: '#F0FDF4',
+  pinTip: {
+    width: 0,
+    height: 0,
+    backgroundColor: 'transparent',
+    borderStyle: 'solid',
+    borderLeftWidth: 5,
+    borderRightWidth: 5,
+    borderBottomWidth: 0,
+    borderTopWidth: 7,
+    borderLeftColor: 'transparent',
+    borderRightColor: 'transparent',
+    borderTopColor: '#64102A',
+    marginTop: -2,
   },
-  iconWrapper: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: '#EEF2FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconActiveWrapper: {
-    backgroundColor: '#DCFCE7',
-  },
-  iconSelectedWrapper: {
-    backgroundColor: '#DBEAFE',
-  },
-  iconText: {
-    fontSize: 12,
-  },
-  labelContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  labelText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#1E293B',
-    maxWidth: 110,
-  },
-  liveBadge: {
-    backgroundColor: '#16A34A',
-    borderRadius: 4,
-    paddingHorizontal: 4,
-    paddingVertical: 1,
-  },
-  liveBadgeText: {
-    color: '#ffffff',
-    fontSize: 9,
-    fontWeight: '800',
+  pinTipSelected: {
+    borderTopColor: '#791636',
   },
 });

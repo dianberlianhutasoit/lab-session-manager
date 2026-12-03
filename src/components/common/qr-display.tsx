@@ -1,98 +1,56 @@
-import React, { useMemo } from 'react';
-import { View, StyleSheet } from 'react-native';
-
-// toqr menghasilkan Uint8Array (0 atau 1) dengan ukuran NxN
-let toQR: ((text: string) => Uint8Array) | null = null;
-try {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const toqrModule = require('toqr');
-  toQR = toqrModule.toQR || toqrModule.default || toqrModule;
-} catch {
-  toQR = null;
-}
+import createQrCode from 'qrcode-generator';
+import { useMemo } from 'react';
+import { View } from 'react-native';
+import Svg, { Path, Rect } from 'react-native-svg';
 
 interface QRDisplayProps {
   value: string;
   size?: number;
   bgColor?: string;
   fgColor?: string;
+  /** Quiet zone (area kosong di tepi QR) dalam satuan modul */
+  margin?: number;
 }
 
+/**
+ * QR digambar sebagai satu <Path> SVG agar ringan: satu elemen untuk seluruh
+ * modul gelap, bukan satu View per modul.
+ */
 export function QRDisplay({
   value,
   size = 200,
   bgColor = '#FFFFFF',
   fgColor = '#000000',
+  margin = 2,
 }: QRDisplayProps) {
-  const { matrix, dimension } = useMemo(() => {
-    if (!toQR || !value) {
-      return { matrix: [] as number[], dimension: 0 };
-    }
+  const qr = useMemo(() => {
+    if (!value) return null;
     try {
-      const bytes = toQR(value);
-      const dim = Math.round(Math.sqrt(bytes.length));
-      return { matrix: Array.from(bytes), dimension: dim };
+      // 0 = ukuran otomatis, 'M' = koreksi galat ~15%
+      const code = createQrCode(0, 'M');
+      code.addData(value);
+      code.make();
+      const count = code.getModuleCount();
+      let path = '';
+      for (let row = 0; row < count; row++) {
+        for (let col = 0; col < count; col++) {
+          if (code.isDark(row, col)) path += `M${col + margin} ${row + margin}h1v1h-1z`;
+        }
+      }
+      return { path, total: count + margin * 2 };
     } catch {
-      return { matrix: [] as number[], dimension: 0 };
+      return null;
     }
-  }, [value]);
+  }, [value, margin]);
 
-  if (dimension === 0) {
-    return (
-      <View
-        style={[
-          styles.container,
-          { width: size, height: size, backgroundColor: bgColor },
-        ]}
-      />
-    );
-  }
-
-  const cellSize = size / dimension;
-
-  // Kelompokkan per baris untuk rendering yang optimal
-  const rows: number[][] = [];
-  for (let r = 0; r < dimension; r++) {
-    rows.push(matrix.slice(r * dimension, (r + 1) * dimension));
+  if (!qr) {
+    return <View style={{ width: size, height: size, backgroundColor: bgColor }} />;
   }
 
   return (
-    <View
-      style={[
-        styles.container,
-        {
-          width: size,
-          height: size,
-          backgroundColor: bgColor,
-          padding: 8,
-        },
-      ]}>
-      {rows.map((row, rowIndex) => (
-        <View key={`row-${rowIndex}`} style={styles.row}>
-          {row.map((cell, colIndex) => (
-            <View
-              key={`cell-${rowIndex}-${colIndex}`}
-              style={{
-                width: cellSize,
-                height: cellSize,
-                backgroundColor: cell === 1 ? fgColor : bgColor,
-              }}
-            />
-          ))}
-        </View>
-      ))}
-    </View>
+    <Svg width={size} height={size} viewBox={`0 0 ${qr.total} ${qr.total}`}>
+      <Rect width={qr.total} height={qr.total} fill={bgColor} />
+      <Path d={qr.path} fill={fgColor} />
+    </Svg>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  row: {
-    flexDirection: 'row',
-  },
-});

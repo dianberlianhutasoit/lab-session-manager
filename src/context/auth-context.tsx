@@ -5,11 +5,13 @@ import {
   signOut,
   type User as FirebaseAuthUser,
 } from '@react-native-firebase/auth';
-import { doc, onSnapshot, runTransaction, setDoc, updateDoc } from '@react-native-firebase/firestore';
+import { doc, onSnapshot, runTransaction, setDoc } from '@react-native-firebase/firestore';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import { firebaseAuth, firestore } from '@/services/firebase';
 import { registerForPushNotificationsAsync } from '@/services/notification-service';
+import { removePushDevice, savePushDevice } from '@/features/notifications/push-device';
+import { isValidAppRole } from '@/features/asprak/role-utils';
 import type { Role, User } from '@/types';
 
 export type AuthStatus = 'loading' | 'signedOut' | 'authenticated' | 'needsProfile' | 'profileError';
@@ -27,7 +29,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 function isRole(value: unknown): value is Role {
-  return value === 'praktikan' || value === 'asisten';
+  return isValidAppRole(value);
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -66,7 +68,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         email: data.email,
         role: data.role,
         nim: typeof data.nim === 'string' ? data.nim : undefined,
-        expoPushToken: typeof data.expoPushToken === 'string' ? data.expoPushToken : null,
       });
       setStatus('authenticated');
       setError(null);
@@ -84,9 +85,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const token = await registerForPushNotificationsAsync();
         if (token && isMounted) {
-          await updateDoc(doc(firestore, 'users', authUser.uid), {
-            expoPushToken: token,
-          });
+          await savePushDevice(authUser.uid, token);
         }
       } catch (tokenErr) {
         console.warn('[AuthContext] Gagal menyinkronkan token push:', tokenErr);
@@ -143,9 +142,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setError(null);
     if (authUser) {
       try {
-        await updateDoc(doc(firestore, 'users', authUser.uid), {
-          expoPushToken: null,
-        });
+        await removePushDevice(authUser.uid);
       } catch (tokenErr) {
         console.warn('[AuthContext] Gagal membersihkan token push saat logout:', tokenErr);
       }

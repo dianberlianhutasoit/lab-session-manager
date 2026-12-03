@@ -16,7 +16,6 @@ import { useTheme } from '@/hooks/use-theme';
 import type {
   LabClass,
   SessionScheduleFormInput,
-  SessionStatus,
   User,
 } from '@/types';
 
@@ -56,7 +55,7 @@ function SessionFormContent({
   onSubmit,
 }: SessionFormModalProps) {
   const theme = useTheme();
-  const { labs } = useSessionContext();
+  const { labs, labMembers } = useSessionContext();
   const isEditing = !!initialSession;
   const defaultClass = preselectedClass ?? classes[0] ?? null;
   const sch = initialSession?.schedule;
@@ -79,7 +78,9 @@ function SessionFormContent({
     initialSession && sch?.sessionNumber !== undefined ? String(sch.sessionNumber) : '1'
   );
   const [topic, setTopic] = useState(initialSession ? sch?.topic ?? '' : '');
-  const [date, setDate] = useState(initialSession ? sch?.date ?? '2026-11-12' : '2026-11-12');
+  const [date, setDate] = useState(
+    () => sch?.date ?? new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  );
   const [startTime, setStartTime] = useState(
     initialSession ? sch?.startTime ?? '09:00' : '09:00'
   );
@@ -87,16 +88,17 @@ function SessionFormContent({
     initialSession ? sch?.endTime ?? '11:00' : '11:00'
   );
   const [room, setRoom] = useState(
-    initialSession ? sch?.room ?? '' : defaultClass?.room ?? 'Lab Komputer 1'
+    initialSession ? initialSession.labId ?? sch?.room ?? '' : defaultClass?.room ?? ''
   );
   const [assistantId, setAssistantId] = useState(
     initialSession
       ? initialSession.assistantId
-      : defaultClass?.assistantId ?? assistants[0]?.id ?? 'user-asisten-001'
+      : defaultClass?.assistantId ?? assistants[0]?.id ?? ''
   );
-  const [status, setStatus] = useState<SessionStatus>(
-    initialSession ? initialSession.status : 'CLOSED'
-  );
+  const [substituteAsprakId, setSubstituteAsprakId] = useState(initialSession?.substituteAsprakId ?? null);
+  const status = initialSession?.status ?? 'SCHEDULED';
+  const substitutes = assistants.filter(user => user.id !== assistantId && labMembers.some(member =>
+    member.labId === selectedClassId && member.userId === user.id && member.role === 'asprak' && member.isActive === true));
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -107,6 +109,7 @@ function SessionFormContent({
     setClassName(cls.className);
     setRoom(cls.room);
     setAssistantId(cls.assistantId);
+    setSubstituteAsprakId(null);
   };
 
   const handleSave = async () => {
@@ -154,6 +157,7 @@ function SessionFormContent({
         endTime: trimmedEnd,
         room: trimmedRoom,
         assistantId,
+        substituteAsprakId: substitutes.some(user => user.id === substituteAsprakId) ? substituteAsprakId : null,
         status,
       });
       onClose();
@@ -321,11 +325,11 @@ function SessionFormContent({
           {labs.length > 0 && (
             <View style={styles.pillsContainer}>
               {labs.map((l) => {
-                const isSelected = room.trim().toLowerCase() === l.name.trim().toLowerCase();
+                const isSelected = room === l.id;
                 return (
                   <Pressable
                     key={l.id}
-                    onPress={() => setRoom(l.name)}
+                    onPress={() => setRoom(l.id)}
                     style={[styles.optionPill, isSelected && styles.optionPillActive]}>
                     <ThemedText
                       type="small"
@@ -368,24 +372,27 @@ function SessionFormContent({
         </View>
 
         <View style={styles.fieldGroup}>
-          <ThemedText type="smallBold">Status Sesi</ThemedText>
+          <ThemedText type="smallBold">Asprak Pengganti</ThemedText>
           <View style={styles.pillsContainer}>
-            {(['CLOSED', 'OPEN'] as SessionStatus[]).map((st) => {
-              const isSelected = status === st;
+            {[{ id: null, name: 'Tanpa pengganti' }, ...substitutes].map(user => {
+              const selected = user.id === substituteAsprakId;
               return (
-                <Pressable
-                  key={st}
-                  onPress={() => setStatus(st)}
-                  style={[styles.optionPill, isSelected && styles.optionPillActive]}>
-                  <ThemedText
-                    type="small"
-                    style={[styles.optionPillText, isSelected && styles.optionPillTextActive]}>
-                    {st === 'OPEN' ? '🟢 OPEN (Dibuka)' : '🔴 CLOSED (Ditutup)'}
+                <Pressable key={user.id ?? 'none'} onPress={() => setSubstituteAsprakId(user.id)}
+                  style={[styles.optionPill, selected && styles.optionPillActive]}>
+                  <ThemedText type="small" style={[styles.optionPillText, selected && styles.optionPillTextActive]}>
+                    {user.name}
                   </ThemedText>
                 </Pressable>
               );
             })}
           </View>
+        </View>
+
+        <View style={styles.fieldGroup}>
+          <ThemedText type="smallBold">Status Sesi</ThemedText>
+          <ThemedText type="small">
+            {status === 'OPEN' ? 'Terbuka' : status === 'CLOSED' ? 'Ditutup' : 'Terjadwal'}
+          </ThemedText>
         </View>
       </ScrollView>
 

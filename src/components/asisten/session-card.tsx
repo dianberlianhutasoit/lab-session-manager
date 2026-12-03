@@ -9,8 +9,13 @@ import {
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { SessionStatusBadge } from './session-status-badge';
+import { requestSessionStatusConfirm } from './session-status-confirm';
 import { formatTimeWIB } from './active-sessions-banner';
 import type { SessionWithDetails } from '@/context/session-context';
+import {
+  getEffectiveSessionStatus,
+  isAsprakAssignedToSession,
+} from '@/features/asprak/asprak-dashboard-helpers';
 import type { User } from '@/types';
 import { Spacing } from '@/constants/theme';
 
@@ -38,7 +43,7 @@ export function confirmSessionStatusChange({
 }) {
   const isOpen = session.status === 'OPEN';
   const actionText = isOpen ? 'menutup' : 'membuka';
-  const courseTitle = session.schedule?.title ?? 'sesi ini';
+  const courseTitle = session.schedule?.courseName ?? session.schedule?.title ?? 'sesi ini';
   const assignedName = session.assistant?.name ?? 'Asisten Pengampu';
 
   const isDifferentAssistant =
@@ -46,6 +51,17 @@ export function confirmSessionStatusChange({
     selectedAssistantId !== 'ALL' &&
     selectedAssistantId !== session.assistantId;
 
+  // Modal bergaya aplikasi (SessionStatusConfirmHost di root layout)
+  const handled = requestSessionStatusConfirm({
+    session,
+    substituteWarning: isDifferentAssistant
+      ? { assignedName, actingName: activeAssistant?.name ?? 'Asisten Lain' }
+      : undefined,
+    onConfirm,
+  });
+  if (handled) return;
+
+  // Cadangan bila host modal belum terpasang
   const warningMessage = isDifferentAssistant
     ? `⚠️ PERINGATAN ASISTEN PENGGANTI\n\nSesi "${courseTitle}" ditugaskan kepada ${assignedName}, sedangkan akun aktif yang dipilih adalah ${activeAssistant?.name ?? 'Asisten Lain'}.\n\nApakah Anda yakin ingin tetap ${actionText} sesi ini sebagai asisten pengganti?`
     : `Apakah Anda yakin ingin ${actionText} sesi praktikum "${courseTitle}"?`;
@@ -81,8 +97,12 @@ export function SessionCard({
   onEditSession,
   onDeleteSession,
 }: SessionCardProps) {
-  const { schedule, assistant, status, attendanceCount, openedAt, closedAt } = session;
-  const isOpen = status === 'OPEN';
+  const { schedule, assistant, attendanceCount, openedAt, closedAt, snapshot } = session;
+  const effectiveStatus = getEffectiveSessionStatus(session);
+  const isOpen = effectiveStatus === 'OPEN';
+  const isAuthorized = !selectedAssistantId || selectedAssistantId === 'ALL'
+    ? true
+    : isAsprakAssignedToSession(session, selectedAssistantId);
 
   const handleToggleWithConfirmation = () => {
     confirmSessionStatusChange({
@@ -145,7 +165,7 @@ export function SessionCard({
             </View>
           ) : null}
         </View>
-        <SessionStatusBadge status={status} size="small" isUpdating={isUpdating} />
+        <SessionStatusBadge status={effectiveStatus} size="small" isUpdating={isUpdating} />
       </View>
 
       {/* Main Info: Title & Topic */}
@@ -177,6 +197,17 @@ export function SessionCard({
           </ThemedText>
           <ThemedText type="small">
             {schedule?.date} ({schedule?.startTime} - {schedule?.endTime})
+          </ThemedText>
+        </View>
+
+        <View style={styles.metaRow}>
+          <ThemedText type="small" themeColor="textSecondary">
+            ⏱️ Aturan Denda:
+          </ThemedText>
+          <ThemedText type="small">
+            {snapshot
+              ? `Toleransi ${snapshot.gracePeriodMinutes} mnt • Rp${snapshot.lateFineAmount.toLocaleString('id-ID')}`
+              : 'Mengikuti konfigurasi Lab saat dibuka'}
           </ThemedText>
         </View>
 
@@ -251,12 +282,12 @@ export function SessionCard({
         ) : null}
 
         <Pressable
-          disabled={isUpdating}
+          disabled={isUpdating || !isAuthorized}
           onPress={handleToggleWithConfirmation}
           style={({ pressed }) => [
             styles.toggleButton,
             isOpen ? styles.toggleButtonClose : styles.toggleButtonOpen,
-            isUpdating && styles.disabledButton,
+            (isUpdating || !isAuthorized) && styles.disabledButton,
             pressed && styles.pressed,
           ]}>
           <ThemedText type="smallBold" style={styles.toggleButtonText}>

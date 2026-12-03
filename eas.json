@@ -13,7 +13,9 @@
         "buildType": "apk"
       },
       "env": {
-        "EAS_BUILD_DISABLE_NPM_CACHE": "1"
+        "EAS_BUILD_DISABLE_NPM_CACHE": "1",
+        "NPM_CONFIG_LEGACY_PEER_DEPS": "true",
+        "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY": "AIzaSyA2tIUim_FpW1ytktRUwDast34TJlD0Swo"
       }
     },
     "preview": {
@@ -22,6 +24,10 @@
       "environment": "preview",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "NPM_CONFIG_LEGACY_PEER_DEPS": "true",
+        "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY": "AIzaSyA2tIUim_FpW1ytktRUwDast34TJlD0Swo"
       }
     },
     "production": {

@@ -5,6 +5,7 @@ import { useColorScheme } from "react-native";
 import { useEffect } from "react";
 
 import { AnimatedSplashOverlay } from "@/components/animated-icon";
+import { SessionStatusConfirmHost } from "@/components/asisten/session-status-confirm";
 import { ErrorBoundary } from "@/components/common/error-boundary";
 import { NotificationPermissionBanner } from "@/components/common/notification-permission-banner";
 import { OfflineBanner } from "@/components/common/offline-banner";
@@ -34,7 +35,10 @@ export default function RootLayout() {
             <Stack screenOptions={{ headerShown: false }}>
               <Stack.Screen name="(auth)" />
               <Stack.Screen name="(main)" />
+              <Stack.Screen name="(aslab)" />
             </Stack>
+            {/* Modal konfirmasi buka/tutup sesi (dipakai confirmSessionStatusChange) */}
+            <SessionStatusConfirmHost />
           </SessionProvider>
         </AuthProvider>
       </ThemeProvider>

@@ -1,152 +1,760 @@
 rules_version = '2';
 
+// Kontrak Database V2: docs/database-schema-v2.md
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ==========================================
-    // HELPER FUNCTIONS (Fungsi Keamanan)
-    // ==========================================
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
 
-    // Memeriksa apakah pengguna sudah login via Firebase Auth
     function isAuthenticated() {
       return request.auth != null;
     }
 
-    // Memeriksa apakah UID pengguna sesuai dengan dokumen pemilik
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    // Mengambil data pengguna dari koleksi users
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        !('uid' in resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 3 &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidLatitude(val) {
+      return val is number && val >= -90 && val <= 90;
+    }
+
+    function isValidLongitude(val) {
+      return val is number && val >= -180 && val <= 180;
+    }
+
+    function isValidTimestampOrIso(val) {
+      return val is timestamp ||
+        (val is string && val.size() >= 1 && val.size() <= 64);
+    }
+
+    function isRequiredIsoDate(value) {
+      return value is string &&
+        value.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$');
+    }
+
+    function isValidOptionalTimestampOrIso(data, field) {
+      return !(field in data) || isValidTimestampOrIso(data[field]);
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        (data[field] is string &&
+          data[field].size() >= minLen &&
+          data[field].size() <= maxLen);
+    }
+
+    function isValidNullableString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // ===============================================================
+    // Strict Role Helpers (Sprint 4 RBAC)
+    // ===============================================================
+
+    function hasUserDoc() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
     function getUserData() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
-    // Memeriksa apakah pengguna memiliki role 'asisten'
-    function isAssistant() {
-      return isAuthenticated() && (
-        request.auth.token.role == 'asisten' ||
-        getUserData().role == 'asisten'
-      );
+    function hasProfileRole(role) {
+      return hasUserDoc() &&
+        'role' in getUserData() &&
+        getUserData().role == role;
     }
 
-    // Memeriksa apakah pengguna memiliki role 'praktikan'
+    function isAslab() {
+      return isAuthenticated() && hasProfileRole('aslab');
+    }
+
+    // [DIUBAH] Hanya tiga role baku: aslab, asprak, praktikan
+    function isAsprak() {
+      return isAuthenticated() && hasProfileRole('asprak');
+    }
+
     function isPractitioner() {
+      return isAuthenticated() && hasProfileRole('praktikan');
+    }
+
+    function isStaff() {
       return isAuthenticated() && (
-        request.auth.token.role == 'praktikan' ||
-        getUserData().role == 'praktikan'
+        (hasUserDoc() && 'role' in getUserData() && getUserData().role in ['aslab', 'asprak'])
       );
     }
 
-    // ==========================================
-    // 1. KOLEKSI USERS (SRS-02)
-    // ==========================================
+    // [DIUBAH] Setiap aslab berhak mengelola SEMUA lab (tidak dibatasi aslabId pembuat lab).
+    function isAslabOwnerOfLab(labId) {
+      return isAslab() &&
+        exists(/databases/$(database)/documents/labs/$(labId));
+    }
+
+    function isAslabOwnerOfSession(sessionId) {
+      let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
+      return isAuthenticated() && exists(sessionPath) &&
+        get(sessionPath).data.labId is string &&
+        isAslabOwnerOfLab(get(sessionPath).data.labId);
+    }
+
+    function isAssignedAsprakToSession(sessionId) {
+      let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
+      return isAsprak() && exists(sessionPath) && (
+        (get(sessionPath).data.asprakId == request.auth.uid ||
+          get(sessionPath).data.get('substituteAsprakId', null) == request.auth.uid)
+      );
+    }
+
+    function isAsprakAssignedToSession(sessionId) {
+      return isAssignedAsprakToSession(sessionId);
+    }
+
+    function isAssistant() {
+      return isStaff();
+    }
+
+    // ===============================================================
+    // Shared Nested Object Validators
+    // ===============================================================
+
+    function isValidAttendanceConfig(cfg) {
+      return cfg is map &&
+        cfg.keys().hasAll(['gracePeriodMinutes', 'lateFineAmount']) &&
+        cfg.keys().hasOnly(['gracePeriodMinutes', 'lateFineAmount']) &&
+        cfg.gracePeriodMinutes is number &&
+        cfg.gracePeriodMinutes >= 0 &&
+        cfg.gracePeriodMinutes <= 1440 &&
+        cfg.lateFineAmount is number &&
+        cfg.lateFineAmount >= 0 &&
+        cfg.lateFineAmount <= 100000000;
+    }
+
+    function isValidLabLocation(loc) {
+      return loc is map &&
+        loc.keys().hasOnly(['name', 'address', 'latitude', 'longitude']) &&
+        isValidOptionalString(loc, 'name', 0, 200) &&
+        isValidOptionalString(loc, 'address', 0, 400) &&
+        (!('latitude' in loc) || isValidLatitude(loc.latitude)) &&
+        (!('longitude' in loc) || isValidLongitude(loc.longitude));
+    }
+
+    function isAttendanceOwner(data) {
+      return ('studentId' in data && data.studentId == request.auth.uid) ||
+        ('userId' in data && data.userId == request.auth.uid);
+    }
+
+    function isApprovedLeaveForAttendance(leaveRequestId, sessionId, studentId) {
+      let leavePath = /databases/$(database)/documents/leave_requests/$(leaveRequestId);
+      return leaveRequestId is string && existsAfter(leavePath) &&
+        getAfter(leavePath).data.status == 'APPROVED' &&
+        getAfter(leavePath).data.sessionId == sessionId &&
+        getAfter(leavePath).data.userId == studentId &&
+        getAfter(leavePath).data.reviewedBy == request.auth.uid;
+    }
+
+    function hasApprovedLeaveEffects(requestId, sessionId, studentId) {
+      let id = sessionId + '_' + studentId;
+      let attendance = getAfter(/databases/$(database)/documents/attendances/$(id)).data;
+      let fine = /databases/$(database)/documents/fines/$(id);
+      return attendance.status == 'EXCUSED' &&
+        attendance.leaveRequestId == requestId &&
+        attendance.sessionId == sessionId && attendance.studentId == studentId &&
+        (!exists(fine) || (
+          get(fine).data.status != 'pending' &&
+          (get(fine).data.status != 'unpaid' || getAfter(fine).data.status == 'waived')
+        ));
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['name', 'email', 'role']) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'name', 'email', 'role',
+          'nim', 'createdAt', 'updatedAt', 'expoPushToken'
+        ]) &&
+        (!('id' in data) || (data.id is string && data.id == userId && data.id.size() <= 128)) &&
+        (!('uid' in data) || (data.uid is string && data.uid == userId && data.uid.size() <= 128)) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        isValidEmail(data.email) &&
+        data.role in ['aslab', 'asprak', 'praktikan'] &&
+        isValidNullableString(data, 'nim', 50) &&
+        isValidOptionalTimestampOrIso(data, 'createdAt') &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt') &&
+        isValidNullableString(data, 'expoPushToken', 512);
+    }
+
+    // [DIUBAH] Praktikum: tambah totalMeetings & attendanceConfig
+    function isValidCourse(data, courseId) {
+      return data.keys().hasAll(['code', 'name']) &&
+        data.keys().hasOnly([
+          'id', 'code', 'name', 'totalMeetings', 'attendanceConfig', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        (!('id' in data) || (data.id is string && data.id == courseId && data.id.size() <= 128)) &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 32 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 150 &&
+        (!('totalMeetings' in data) ||
+          (data.totalMeetings is int && data.totalMeetings >= 1 && data.totalMeetings <= 50)) &&
+        (!('isActive' in data) || data.isActive is bool) &&
+        (!('attendanceConfig' in data) || isValidAttendanceConfig(data.attendanceConfig)) &&
+        isValidOptionalTimestampOrIso(data, 'createdAt') &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function isValidLab(data, labId) {
+      return data.keys().hasAll(['name']) &&
+        // [DIUBAH] roomId: ruangan (rooms) tempat kelas dilaksanakan
+        data.keys().hasOnly([
+          'id', 'courseId', 'roomId', 'name', 'aslabId', 'location',
+          'radiusMeters', 'attendanceConfig', 'code', 'building',
+          'latitude', 'longitude', 'radius', 'capacity',
+          'description', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        (!('id' in data) || (data.id is string && data.id == labId && data.id.size() <= 128)) &&
+        isValidOptionalString(data, 'courseId', 0, 128) &&
+        isValidOptionalString(data, 'roomId', 0, 128) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 150 &&
+        isValidOptionalString(data, 'aslabId', 0, 128) &&
+        (!('location' in data) || isValidLabLocation(data.location)) &&
+        (
+          data.get('roomId', '') != '' ||
+          ('radiusMeters' in data && data.radiusMeters is number && data.radiusMeters > 0 && data.radiusMeters <= 100000) ||
+          ('radius' in data && data.radius is number && data.radius > 0 && data.radius <= 100000)
+        ) &&
+        (!('radiusMeters' in data) || (data.radiusMeters is number && data.radiusMeters > 0 && data.radiusMeters <= 100000)) &&
+        (!('radius' in data) || (data.radius is number && data.radius > 0 && data.radius <= 100000)) &&
+        (!('attendanceConfig' in data) || isValidAttendanceConfig(data.attendanceConfig)) &&
+        isValidOptionalString(data, 'code', 0, 32) &&
+        isValidOptionalString(data, 'building', 0, 200) &&
+        (!('latitude' in data) || isValidLatitude(data.latitude)) &&
+        (!('longitude' in data) || isValidLongitude(data.longitude)) &&
+        (!('capacity' in data) || (data.capacity is number && data.capacity >= 0 && data.capacity <= 10000)) &&
+        isValidOptionalString(data, 'description', 0, 1000) &&
+        (!('isActive' in data) || data.isActive is bool) &&
+        isValidOptionalTimestampOrIso(data, 'createdAt') &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    // [DIUBAH] Laboratorium sebagai ruangan fisik (koleksi rooms)
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll(['name', 'building', 'latitude', 'longitude', 'radiusMeters', 'isActive', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'name', 'building', 'address', 'latitude', 'longitude',
+          'radiusMeters', 'capacity', 'isActive', 'createdAt', 'updatedAt', 'scheduleRevision'
+        ]) &&
+        (!('id' in data) || (data.id is string && data.id == roomId && data.id.size() <= 128)) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.building is string && data.building.size() >= 1 && data.building.size() <= 100 &&
+        isValidOptionalString(data, 'address', 0, 200) &&
+        isValidLatitude(data.latitude) &&
+        isValidLongitude(data.longitude) &&
+        data.radiusMeters is number && data.radiusMeters > 0 && data.radiusMeters <= 100000 &&
+        (!('capacity' in data) || (data.capacity is number && data.capacity >= 0 && data.capacity <= 10000)) &&
+        data.isActive is bool &&
+        isRequiredIsoDate(data.createdAt) &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function matchesLabMemberRole(data) {
+      let profile = getAfter(/databases/$(database)/documents/users/$(data.userId));
+      let role = profile.data.get('role', '');
+      // [DIUBAH] Role pengguna harus sama persis dengan role keanggotaan (asprak / praktikan)
+      return role == data.role;
+    }
+
+    function canActivateLabMember(data) {
+      return get(/databases/$(database)/documents/labs/$(data.labId)).data.get('isActive', true) == true &&
+        matchesLabMemberRole(data);
+    }
+
+    function isValidLabMember(data, memberId) {
+      return data.keys().hasAll(['labId', 'userId', 'role', 'assignedAt']) &&
+        data.keys().hasOnly(['id', 'labId', 'userId', 'role', 'assignedAt', 'isActive', 'removedAt']) &&
+        data.labId is string && data.labId.size() >= 1 && data.labId.size() <= 128 &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        memberId == data.labId + '_' + data.userId &&
+        (!('id' in data) || (data.id is string && data.id == memberId)) &&
+        data.role in ['praktikan', 'asprak'] &&
+        isRequiredIsoDate(data.assignedAt) &&
+        (!('isActive' in data) || data.isActive is bool) &&
+        isValidNullableString(data, 'removedAt', 64);
+    }
+
+
+
+    function isValidStatusLog(data, logId) {
+      return data.keys().hasAll(['sessionId', 'previousStatus', 'newStatus', 'changedBy', 'changedAt']) &&
+        data.keys().hasOnly([
+          'id', 'sessionId', 'previousStatus', 'newStatus',
+          'changedBy', 'changedByName', 'isSubstitute', 'changedAt'
+        ]) &&
+        (!('id' in data) || (data.id is string && data.id == logId && data.id.size() <= 128)) &&
+        data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 &&
+        data.previousStatus in ['SCHEDULED', 'OPEN', 'CLOSED'] &&
+        data.newStatus in ['SCHEDULED', 'OPEN', 'CLOSED', 'CANCELLED'] &&
+        data.changedBy is string && data.changedBy.size() >= 1 && data.changedBy.size() <= 128 &&
+        isValidOptionalString(data, 'changedByName', 0, 120) &&
+        (!('isSubstitute' in data) || data.isSubstitute is bool) &&
+        isValidTimestampOrIso(data.changedAt);
+    }
+
+
+    function isValidGeofenceSnapshot(snapshot) {
+      return snapshot is map && snapshot.keys().hasOnly(['latitude', 'longitude', 'radiusMeters']) &&
+        isValidLatitude(snapshot.latitude) && isValidLongitude(snapshot.longitude) &&
+        snapshot.radiusMeters is number && snapshot.radiusMeters > 0 && snapshot.radiusMeters <= 100000;
+    }
+
+    function hasActiveRoom(lab) {
+      return lab.get('roomId', '') == '' ||
+        (exists(/databases/$(database)/documents/rooms/$(lab.roomId)) &&
+         get(/databases/$(database)/documents/rooms/$(lab.roomId)).data.get('isActive', true) != false);
+    }
+
+    function hasCanonicalLabCourse(lab) {
+      let courseId = lab.get('courseId', '');
+      return lab.get('roomId', '') == '' ||
+        (courseId != '' && 'attendanceConfig' in lab &&
+          get(/databases/$(database)/documents/courses/$(courseId)).data.get('isActive', true) == true);
+    }
+
+
+
+
+    function isValidAttendance(data, attendanceId) {
+      return data.keys().hasAll(['sessionId']) &&
+        data.keys().hasOnly([
+          'id', 'sessionId', 'labId', 'studentId', 'userId', 'status',
+          'checkedInAt', 'recordedAt', 'isLate', 'lateMinutes',
+          'latitude', 'longitude', 'accuracy', 'distanceMeters',
+          'method', 'qrCodeToken', 'leaveRequestId', 'createdAt', 'updatedAt'
+        ]) &&
+        (!('id' in data) || (data.id is string && data.id == attendanceId && data.id.size() <= 256)) &&
+        data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 &&
+        (
+          ('studentId' in data && data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128) ||
+          ('userId' in data && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128)
+        ) &&
+        isValidOptionalString(data, 'labId', 0, 128) &&
+        isValidOptionalString(data, 'studentId', 1, 128) &&
+        isValidOptionalString(data, 'userId', 1, 128) &&
+        (!('status' in data) || data.status in ['PRESENT', 'EXCUSED', 'ABSENT']) &&
+        isValidOptionalTimestampOrIso(data, 'checkedInAt') &&
+        isValidOptionalTimestampOrIso(data, 'recordedAt') &&
+        (!('isLate' in data) || data.isLate is bool) &&
+        (!('lateMinutes' in data) || (data.lateMinutes is number && data.lateMinutes >= 0 && data.lateMinutes <= 1440)) &&
+        (!('latitude' in data) || isValidLatitude(data.latitude)) &&
+        (!('longitude' in data) || isValidLongitude(data.longitude)) &&
+        (!('accuracy' in data) || data.accuracy == null || (data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100000)) &&
+        (!('distanceMeters' in data) || (data.distanceMeters is number && data.distanceMeters >= 0 && data.distanceMeters <= 1000000)) &&
+        (!('method' in data) || data.method in ['LOCATION', 'QR_LOCATION', 'QR', 'MANUAL']) &&
+        isValidOptionalString(data, 'qrCodeToken', 0, 512) &&
+        isValidOptionalString(data, 'leaveRequestId', 1, 256) &&
+        isValidOptionalTimestampOrIso(data, 'createdAt') &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function isValidFine(data, fineId) {
+      return data.keys().hasAll(['studentId', 'sessionId', 'labId', 'amount', 'reason', 'status', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'studentId', 'sessionId', 'labId', 'amount', 'reason',
+          'status', 'createdAt', 'paidAt', 'waivedAt', 'waivedBy', 'updatedAt'
+        ]) &&
+        (!('id' in data) || (data.id is string && data.id == fineId && data.id.size() <= 256)) &&
+        data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128 &&
+        data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 &&
+        data.labId is string && data.labId.size() >= 1 && data.labId.size() <= 128 &&
+        fineId == data.sessionId + '_' + data.studentId &&
+        data.amount is number && data.amount >= 0 && data.amount <= 100000000 &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 500 &&
+        data.status in ['unpaid', 'pending', 'paid', 'waived'] &&
+        isValidTimestampOrIso(data.createdAt) &&
+        isValidOptionalTimestampOrIso(data, 'paidAt') &&
+        isValidOptionalTimestampOrIso(data, 'waivedAt') &&
+        isValidOptionalString(data, 'waivedBy', 0, 128) &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function isValidNotification(data, notificationId) {
+      return data.keys().hasAll(['userId', 'title', 'body', 'type', 'isRead', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'title', 'body', 'type', 'data', 'isRead', 'createdAt'
+        ]) &&
+        (!('id' in data) || (data.id is string && data.id == notificationId && data.id.size() <= 128)) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 1000 &&
+        data.type in ['fine_created', 'payment_success', 'payment_failed'] &&
+        (!('data' in data) || (data.data is map && data.data.keys().size() <= 20)) &&
+        data.isRead is bool &&
+        isValidTimestampOrIso(data.createdAt);
+    }
+
+    function isValidLeaveRequest(data, requestId) {
+      return data.keys().hasAll(['sessionId', 'userId', 'reason', 'status']) &&
+        data.keys().hasOnly([
+          'id', 'sessionId', 'labId', 'userId', 'userName', 'userEmail', 'category',
+          'reason', 'attachmentName', 'status', 'submittedAt',
+          'reviewedBy', 'reviewedByName', 'reviewedAt', 'reviewerNote', 'reviewNote',
+          'sentiment', 'aiAnalysis'
+        ]) &&
+        (!('id' in data) || (data.id is string && data.id == requestId && data.id.size() <= 128)) &&
+        data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 &&
+        isValidOptionalString(data, 'labId', 1, 128) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        isValidOptionalString(data, 'userName', 0, 120) &&
+        isValidOptionalString(data, 'userEmail', 0, 254) &&
+        (!('category' in data) || data.category in ['SAKIT', 'DISPENSASI', 'IZIN_AKADEMIK', 'LAINNYA']) &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 2000 &&
+        isValidOptionalString(data, 'attachmentName', 0, 255) &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        isValidOptionalTimestampOrIso(data, 'submittedAt') &&
+        isValidOptionalString(data, 'reviewedBy', 0, 128) &&
+        isValidOptionalString(data, 'reviewedByName', 0, 120) &&
+        isValidOptionalTimestampOrIso(data, 'reviewedAt') &&
+        isValidOptionalString(data, 'reviewerNote', 0, 1000) &&
+        isValidOptionalString(data, 'reviewNote', 0, 1000) &&
+        (!('sentiment' in data) || data.sentiment == null || data.sentiment in ['positif', 'netral', 'negatif']) &&
+        isValidOptionalString(data, 'aiAnalysis', 0, 1000);
+    }
+
+
+    // ===============================================================
+    // 1. USERS (Strict Anti-Escalation RBAC)
+    // ===============================================================
     match /users/{userId} {
-      // Semua pengguna login bisa membaca profil dasar sesama pengguna/asisten
-      allow read: if isAuthenticated();
-      // Pengguna hanya bisa mendaftarkan profil miliknya sendiri saat awal registrasi
-      allow create: if isAuthenticated() && isOwner(userId);
-      // Pemilik profil dapat memperbarui profil miliknya, TETAPI field 'role' bersifat immutable
-      // (mencegah privilege escalation dari praktikan menjadi asisten)
-      allow update: if isAuthenticated() && isOwner(userId) &&
-        request.resource.data.role == resource.data.role;
-      allow delete: if false; // Profil tidak boleh sembarangan dihapus
-    }
+      allow read: if isAuthenticated() && (isOwner(userId) || isStaff());
 
-    // ==========================================
-    // 2. KOLEKSI CLASSES & SCHEDULES (SRS-07)
-    // ==========================================
-    match /classes/{classId} {
-      // Praktikan dan asisten dapat melihat daftar kelas
-      allow read: if isAuthenticated();
-      // Hanya role Asisten yang berhak membuat, mengedit, atau menghapus kelas
-      allow write: if isAssistant();
-    }
-
-    match /schedules/{scheduleId} {
-      // Praktikan dan asisten dapat melihat jadwal praktikum
-      allow read: if isAuthenticated();
-      // Hanya role Asisten yang berhak membuat, mengedit, atau menghapus jadwal
-      allow write: if isAssistant();
-    }
-
-    // ==========================================
-    // 3. KOLEKSI SESSIONS & STATUS LOGS (SRS-07 & SRS-08)
-    // ==========================================
-    match /sessions/{sessionId} {
-      // Praktikan dan asisten dapat melihat jadwal & status sesi
-      allow read: if isAuthenticated();
-      // Hanya role Asisten yang berhak membuka/menutup sesi (OPEN/CLOSED) atau mengubah jadwal
-      allow write: if isAssistant();
-    }
-
-    match /status_logs/{logId} {
-      // Praktikan dan asisten dapat membaca riwayat status sesi
-      allow read: if isAuthenticated();
-      // Hanya role Asisten yang berhak mencatat riwayat perubahan status sesi
-      allow write: if isAssistant();
-    }
-
-    // ==========================================
-    // 4. KOLEKSI ATTENDANCE (Presensi Praktikan - SRS-05 & SRS-06)
-    // ==========================================
-    match /attendance/{attendanceId} {
-      // Praktikan bisa melihat riwayat presensi miliknya; Asisten bisa melihat rekap semua presensi
-      allow read: if isAuthenticated() && (
-        resource.data.userId == request.auth.uid || isAssistant()
-      );
-
-      // Praktikan hanya bisa mencatat kehadiran atas nama dirinya sendiri
+      // Self-registration is strictly locked to role == 'praktikan';
+      // Aslab may provision/seed user accounts.
       allow create: if isAuthenticated() &&
-        request.resource.data.userId == request.auth.uid;
+        isValidUser(request.resource.data, userId) && (
+          (isOwner(userId) && uidUnchanged() && request.resource.data.role == 'praktikan') ||
+          isAslab()
+        );
 
-      // Hanya Asisten yang diizinkan mengoreksi atau menghapus data kehadiran
-      allow update, delete: if isAssistant();
+      // Owners can update their own profile without altering role, uid, or createdAt;
+      // Aslab may manage user records.
+      allow update: if isAuthenticated() &&
+        isValidUser(request.resource.data, userId) && (
+          (
+            isOwner(userId) &&
+            uidNotModified() &&
+            request.resource.data.role == resource.data.role &&
+            (!('createdAt' in resource.data) || areImmutableFieldsUnchanged(['createdAt']))
+          ) ||
+          isAslab()
+        );
+
+      allow delete: if false;
     }
 
-    // ==========================================
-    // 5. KOLEKSI LEAVE_REQUESTS & PERMISSIONS (Pengajuan Izin - SRS-10 s/d SRS-14)
-    // ==========================================
-    match /leave_requests/{requestId} {
-      // Praktikan hanya bisa membaca izin miliknya; Asisten bisa membaca seluruh pengajuan izin
-      allow read: if isAuthenticated() && (
-        resource.data.userId == request.auth.uid || isAssistant()
-      );
-
-      // Praktikan membuat pengajuan izin:
-      // - Wajib milik dirinya sendiri (userId == request.auth.uid)
-      // - Status awal WAJIB 'PENDING'
-      allow create: if isAuthenticated() &&
-        request.resource.data.userId == request.auth.uid &&
-        request.resource.data.status == 'PENDING';
-
-      // Keputusan Izin (SRS-10):
-      // Hanya Asisten yang berhak mengubah status pengajuan izin (APPROVED / REJECTED)
-      allow update: if isAssistant();
-
-      // Izin hanya bisa dihapus oleh asisten jika diperlukan
-      allow delete: if isAssistant();
+    // ===============================================================
+    // 2. DEV A OWNED COLLECTIONS (courses, labs, labMembers)
+    // ===============================================================
+    match /courses/{courseId} {
+      allow read: if isAuthenticated();
+      allow create: if isAslab() &&
+        request.resource.data.keys().hasAll(['totalMeetings', 'isActive', 'createdAt']) &&
+        isValidCourse(request.resource.data, courseId);
+      allow update: if isAslab() && isValidCourse(request.resource.data, courseId);
+      allow delete: if false;
     }
 
-    match /permissions/{permissionId} {
-      allow read: if isAuthenticated() && (
-        resource.data.userId == request.auth.uid || isAssistant()
-      );
-      allow create: if isAuthenticated() &&
-        request.resource.data.userId == request.auth.uid &&
-        request.resource.data.status == 'PENDING';
-      allow update, delete: if isAssistant();
+    // [DIUBAH] Laboratorium (ruangan): semua pengguna login boleh membaca,
+    // hanya aslab yang menulis; penghapusan lewat isActive: false (soft delete).
+    match /rooms/{roomId} {
+      allow read: if isAuthenticated();
+      allow create: if isAslab() && isValidRoom(request.resource.data, roomId) &&
+        !('scheduleRevision' in request.resource.data);
+      allow update: if isAslab() && isValidRoom(request.resource.data, roomId) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['scheduleRevision']);
+      allow delete: if false;
     }
 
-    // ==========================================
-    // 6. KOLEKSI LABS (Laboratorium - SRS-07 Sprint 3)
-    // ==========================================
     match /labs/{labId} {
-      // Praktikan dan asisten dapat membaca informasi lokasi laboratorium
       allow read: if isAuthenticated();
-      // Hanya role Asisten yang berhak membuat, mengubah, atau menghapus laboratorium
-      allow write: if isAssistant();
+      allow create: if isAslab() &&
+        request.resource.data.aslabId == request.auth.uid &&
+        isValidLab(request.resource.data, labId) && hasActiveRoom(request.resource.data) &&
+        hasCanonicalLabCourse(request.resource.data);
+      allow update: if isAslabOwnerOfLab(labId) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['roomId', 'courseId']) &&
+        (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['aslabId']) ||
+          (!('aslabId' in resource.data) && request.resource.data.aslabId == '')
+        ) &&
+        isValidLab(request.resource.data, labId) &&
+        (request.resource.data.get('isActive', true) == false ||
+          (hasActiveRoom(request.resource.data) && hasCanonicalLabCourse(request.resource.data)));
+      allow delete: if false;
     }
+
+    match /labMembers/{memberId} {
+      allow read: if isStaff() ||
+        (isPractitioner() && resource.data.userId == request.auth.uid);
+      allow create: if isValidLabMember(request.resource.data, memberId) &&
+        isAslabOwnerOfLab(request.resource.data.labId) &&
+        canActivateLabMember(request.resource.data);
+      allow update: if isAslabOwnerOfLab(resource.data.labId) &&
+        request.resource.data.labId == resource.data.labId &&
+        request.resource.data.userId == resource.data.userId &&
+        (request.resource.data.role == resource.data.role ||
+          (resource.data.get('isActive', true) == false && request.resource.data.get('isActive', true) == true)) &&
+        isValidLabMember(request.resource.data, memberId) &&
+        (request.resource.data.get('isActive', true) == false || canActivateLabMember(request.resource.data));
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 3. CLASSES, SCHEDULES, SESSIONS & STATUS LOGS
+    // ===============================================================
+
+
+    match /sessions/{sessionId} {
+      allow list: if canReadSession(resource.data);
+      allow get: if canReadSession(resource.data) ||
+        (isPractitioner() &&
+          exists(/databases/$(database)/documents/attendances/$(sessionId + '_' + request.auth.uid)));
+      allow create, update, delete: if false;
+    }
+
+    function canReadSession(session) {
+      return isAslab() || (isAsprak() && (session.asprakId == request.auth.uid || session.substituteAsprakId == request.auth.uid)) ||
+        (isPractitioner() && isActiveStudentInLab(session.labId));
+    }
+
+    function isActiveStudentInLab(labId) {
+      let id = labId + '_' + request.auth.uid;
+      let member = get(/databases/$(database)/documents/labMembers/$(id)).data;
+      return member.labId == labId && member.userId == request.auth.uid &&
+        member.role == 'praktikan' && member.get('isActive', true) == true;
+    }
+
+    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
+
+    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
+    match /session_status_logs/{logId} {
+      allow read: if isAuthenticated() && (
+        isAslab() ||
+        isAssignedAsprakToSession(resource.data.sessionId) ||
+        isAslabOwnerOfSession(resource.data.sessionId)
+      );
+      allow create, update, delete: if false;
+    }
+
+    // ===============================================================
+    // 4. ATTENDANCES
+    // ===============================================================
+    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
+    match /attendances/{attendanceId} {
+      allow read: if isAuthenticated() && (
+        isAslab() ||
+        isAttendanceOwner(resource.data) ||
+        isAssignedAsprakToSession(resource.data.sessionId) ||
+        isAslabOwnerOfSession(resource.data.sessionId)
+      );
+
+      // Presensi PRESENT hanya dibuat backend setelah verifikasi GPS dan waktu server.
+      allow create: if isValidAttendance(request.resource.data, attendanceId) && (
+        isAssignedAsprakToSession(request.resource.data.sessionId) &&
+        request.resource.data.status == 'EXCUSED' &&
+          attendanceId == request.resource.data.sessionId + '_' + request.resource.data.studentId &&
+          request.resource.data.id == attendanceId &&
+          request.resource.data.labId == get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.labId &&
+          request.resource.data.isLate == false && request.resource.data.lateMinutes == 0 &&
+          !request.resource.data.keys().hasAny(['checkedInAt', 'recordedAt', 'latitude', 'longitude', 'accuracy',
+            'distanceMeters', 'method', 'qrCodeToken']) &&
+          isApprovedLeaveForAttendance(
+            request.resource.data.leaveRequestId,
+            request.resource.data.sessionId,
+            request.resource.data.studentId
+          )
+      );
+
+      allow update: if isAssignedAsprakToSession(resource.data.sessionId) &&
+        isValidAttendance(request.resource.data, attendanceId) &&
+        resource.data.status in ['PRESENT', 'ABSENT'] && request.resource.data.status == 'EXCUSED' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'leaveRequestId']) &&
+        request.resource.data.sessionId == resource.data.sessionId &&
+        request.resource.data.studentId == resource.data.studentId &&
+        isApprovedLeaveForAttendance(
+          request.resource.data.leaveRequestId,
+          request.resource.data.sessionId,
+          request.resource.data.studentId
+        );
+
+      allow delete: if false;
+    }
+
+    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
+
+    // ===============================================================
+    // 5. FINES & PAYMENTS (Sprint 4 Dev B & Dev C)
+    // ===============================================================
+    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
+    match /fines/{fineId} {
+      allow read: if isAuthenticated() && (
+        isAslab() ||
+        resource.data.studentId == request.auth.uid ||
+        isAssignedAsprakToSession(resource.data.sessionId) ||
+        isAslabOwnerOfLab(resource.data.labId)
+      );
+      allow create: if false;
+      allow update: if isAssignedAsprakToSession(resource.data.sessionId) &&
+        isValidFine(request.resource.data, fineId) &&
+        resource.data.status == 'unpaid' && request.resource.data.status == 'waived' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
+        request.resource.data.studentId == resource.data.studentId &&
+        request.resource.data.sessionId == resource.data.sessionId &&
+        request.resource.data.amount == resource.data.amount &&
+        getAfter(/databases/$(database)/documents/attendances/$(fineId)).data.status == 'EXCUSED' &&
+        getAfter(/databases/$(database)/documents/attendances/$(fineId)).data.leaveRequestId is string;
+      allow delete: if false;
+    }
+
+    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
+    match /payments/{paymentId} {
+      allow read: if isAuthenticated() && (
+        isAslab() ||
+        resource.data.studentId == request.auth.uid ||
+        isAslabOwnerOfLab(get(/databases/$(database)/documents/fines/$(resource.data.fineId)).data.labId)
+      );
+      // Writes are strictly restricted to server-side Firebase Admin SDK (Midtrans webhook/charge)
+      allow create, update, delete: if false;
+    }
+
+    // ===============================================================
+    // 6. NOTIFICATIONS (Sprint 4 Dev C)
+    // ===============================================================
+    match /notifications/{notificationId} {
+      allow read: if isAuthenticated() &&
+        resource.data.userId == request.auth.uid;
+
+      allow create: if false;
+
+      // Owner may only toggle isRead; all other fields must remain untouched
+      allow update: if isAuthenticated() &&
+        resource.data.userId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']) &&
+        request.resource.data.isRead is bool &&
+        isValidNotification(request.resource.data, notificationId);
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 7. LEAVE REQUESTS & PERMISSIONS
+    // ===============================================================
+    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
+    match /leave_requests/{requestId} {
+      allow read: if isAuthenticated() && (
+        isAslab() ||
+        resource.data.userId == request.auth.uid ||
+        isAssignedAsprakToSession(resource.data.sessionId) ||
+        isAslabOwnerOfSession(resource.data.sessionId)
+      );
+
+      // Backend memeriksa status sesi dan keunikan termasuk ID historis dalam satu transaksi.
+      allow create: if false;
+
+      allow update: if isAssignedAsprakToSession(resource.data.sessionId) &&
+        isValidLeaveRequest(request.resource.data, requestId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'reviewNote'
+        ]) &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.sessionId == resource.data.sessionId &&
+        resource.data.status == 'PENDING' &&
+        request.resource.data.status in ['APPROVED', 'REJECTED'] &&
+        request.resource.data.reviewedBy == request.auth.uid &&
+        isValidTimestampOrIso(request.resource.data.reviewedAt) &&
+        (request.resource.data.status == 'REJECTED' ||
+          hasApprovedLeaveEffects(requestId, resource.data.sessionId, resource.data.userId));
+
+      allow delete: if false;
+    }
+
+    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
+
+    // ===============================================================
+    match /push_devices/{userId} {
+      allow get, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId) &&
+        request.resource.data.keys().hasOnly(['token']) &&
+        request.resource.data.token is string &&
+        request.resource.data.token.size() <= 255 &&
+        request.resource.data.token.matches('^(Expo|Exponent)PushToken\\[[A-Za-z0-9_-]+\\]$');
+    }
+
+    // Default Deny Catch-All (includes server-only push_jobs)
+    // ===============================================================
+    match /session_qr/{sessionId} {
+      allow get: if canReadSessionQr(sessionId);
+      allow list, create, update, delete: if false;
+    }
+
+    function canReadSessionQr(sessionId) {
+      let session = get(/databases/$(database)/documents/sessions/$(sessionId)).data;
+      return isAuthenticated() && session.status == 'OPEN' &&
+        resource.data.sessionId == sessionId && resource.data.labId == session.labId &&
+        exists(/databases/$(database)/documents/labs/$(session.labId)) &&
+        (isAslab() || (isAsprak() &&
+          (session.asprakId == request.auth.uid || session.get('substituteAsprakId', null) == request.auth.uid) &&
+          isActiveQrAsprak(session.labId)));
+    }
+
+    function isActiveQrAsprak(labId) {
+      let memberId = labId + '_' + request.auth.uid;
+      let member = get(/databases/$(database)/documents/labMembers/$(memberId)).data;
+      return member.get('isActive', false) == true && member.role == 'asprak' &&
+        member.labId == labId && member.userId == request.auth.uid;
+    }
+
+    match /push_jobs/{jobId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
   }
 }
-

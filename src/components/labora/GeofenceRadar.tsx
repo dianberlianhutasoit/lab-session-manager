@@ -10,6 +10,7 @@ interface GeofenceRadarProps {
   maxRadius?: number;
   labName?: string;
   isWithinRadius?: boolean;
+  locationAvailable?: boolean;
   onTargetPress?: () => void;
   onLayersPress?: () => void;
   onRecenter?: () => void;
@@ -21,6 +22,7 @@ export function GeofenceRadar({
   maxRadius,
   labName = 'Lab Jaringan',
   isWithinRadius = true,
+  locationAvailable = true,
   onTargetPress,
   onLayersPress,
   onRecenter,
@@ -122,7 +124,9 @@ export function GeofenceRadar({
           <Feather name="check-circle" size={14} color="#10B981" />
           <View style={{ marginLeft: 6 }}>
             <Text style={styles.distanceLabel}>Jarak ke Laboratorium</Text>
-            <Text style={styles.distanceValue}>{distanceMeters.toFixed(1)} Meter</Text>
+            <Text style={styles.distanceValue}>
+              {locationAvailable ? `${distanceMeters.toFixed(1)} Meter` : 'Belum tersedia'}
+            </Text>
           </View>
         </View>
 
@@ -135,7 +139,9 @@ export function GeofenceRadar({
         {/* User Tag Label */}
         <View style={[styles.userTag, { top: userY - 26, left: userX - 28 }]}>
           <View style={styles.userDotSmall} />
-          <Text style={styles.userTagText}>Kamu ({distanceMeters.toFixed(1)}m)</Text>
+          <Text style={styles.userTagText}>
+            {locationAvailable ? `Kamu (${distanceMeters.toFixed(1)}m)` : 'Lokasi kamu'}
+          </Text>
         </View>
 
         {/* Floating Controls */}
@@ -170,12 +176,18 @@ export function GeofenceRadar({
           </View>
           <View style={{ marginLeft: 10 }}>
             <Text style={styles.statusTitle}>
-              {isWithinRadius ? 'Dalam Radius Valid' : 'Di Luar Radius'}
+              {!locationAvailable
+                ? 'Lokasi belum terverifikasi'
+                : isWithinRadius
+                  ? 'Dalam Radius Valid'
+                  : 'Di Luar Radius'}
             </Text>
             <Text style={styles.statusSub}>
-              {isWithinRadius
-                ? `Toleransi maksimal ${maxRadiusMeters} meter terpenuhi`
-                : `Jarak Anda (${distanceMeters.toFixed(1)}m) melebihi batas toleransi`}
+              {!locationAvailable
+                ? 'Aktifkan GPS untuk mengukur jarak ke laboratorium'
+                : isWithinRadius
+                  ? `Toleransi maksimal ${effectiveMaxRadius} meter terpenuhi`
+                  : `Jarak Anda (${distanceMeters.toFixed(1)}m) melebihi batas toleransi`}
             </Text>
           </View>
         </View>
@@ -191,7 +203,7 @@ export function GeofenceRadar({
               { color: isWithinRadius ? '#065F46' : '#991B1B' },
             ]}
           >
-            {isWithinRadius ? 'Siap Presensi' : 'Tidak Valid'}
+            {!locationAvailable ? 'GPS belum siap' : isWithinRadius ? 'Siap Presensi' : 'Tidak Valid'}
           </Text>
         </View>
       </View>

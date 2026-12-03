@@ -1,17 +1,30 @@
 try {
   // Memastikan environment variable dari .env / .env.local dimuat ke process.env
-  require('@expo/env').load(process.cwd());
+  if (process.env.EXPO_NO_DOTENV !== '1') require('@expo/env').load(process.cwd());
 } catch {
   // Abaikan jika @expo/env sudah ditangani oleh Expo CLI
 }
 
 module.exports = ({ config }) => {
+  const emulatorMode = process.env.EXPO_PUBLIC_LABORA_EMULATOR === '1';
   // 1. Dukungan Firebase Google Services untuk Android Build (EAS)
   const googleServicesFile =
     process.env.GOOGLE_SERVICES_JSON || config.android?.googleServicesFile;
 
   // 2. Pencarian Plugin react-native-maps
   const plugins = config.plugins ? [...config.plugins] : [];
+  if (emulatorMode) {
+    if (!process.env.GOOGLE_SERVICES_JSON ||
+        require(process.env.GOOGLE_SERVICES_JSON).project_info?.project_id !== 'demo-labora') {
+      throw new Error('Mode emulator membutuhkan GOOGLE_SERVICES_JSON lokal untuk demo-labora.');
+    }
+    const propertiesIndex = plugins.findIndex(plugin =>
+      Array.isArray(plugin) && plugin[0] === 'expo-build-properties');
+    const [name, options] = plugins[propertiesIndex];
+    plugins[propertiesIndex] = [name, {
+      ...options, android: { ...options.android, usesCleartextTraffic: true },
+    }];
+  }
   const existingMapsPluginIndex = plugins.findIndex((p) =>
     Array.isArray(p) ? p[0] === 'react-native-maps' : p === 'react-native-maps'
   );
@@ -35,7 +48,7 @@ module.exports = ({ config }) => {
     process.env.GOOGLE_MAPS_API_KEY ||
     existingPluginKey ||
     config.android?.config?.googleMaps?.apiKey ||
-    'NOT_CONFIGURED';
+    'AIzaSyA2tIUim_FpW1ytktRUwDast34TJlD0Swo';
 
   const mapsPluginConfig = [
     'react-native-maps',
@@ -50,8 +63,14 @@ module.exports = ({ config }) => {
 
   return {
     ...config,
+    ...(emulatorMode ? {
+      name: 'Labora Emulator',
+      scheme: 'labora-emulator',
+      updates: { ...config.updates, enabled: false },
+    } : {}),
     android: {
       ...config.android,
+      ...(emulatorMode ? { package: 'com.dianberlianhutasoit.labsessionmanager.emulator' } : {}),
       ...(googleServicesFile ? { googleServicesFile } : {}),
       config: {
         ...config.android?.config,
