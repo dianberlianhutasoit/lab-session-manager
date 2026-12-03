@@ -51,7 +51,7 @@ export default function AslabLayout() {
       <AslabNotificationsProvider>
         {/*
           Navbar kustom (AslabTabBar) hanya merender 5 tab di TAB_ITEMS, jadi rute lain
-          (notifikasi, keuangan, labs, lab/[id]) otomatis tidak tampil di navbar.
+          (notifikasi, keuangan, detail praktikum/kelas/laboratorium) otomatis tidak tampil di navbar.
           Jangan pakai `href: null`: di Expo Router SDK 58 opsi itu menjadi `hidden: true`
           dan navigasi ke rute tersebut dialihkan (halaman tidak terbuka).
           backBehavior="history" agar tombol kembali pulang ke halaman asal.
@@ -68,8 +68,6 @@ export default function AslabLayout() {
           <Tabs.Screen name="profil" options={{ title: 'Profil' }} />
           <Tabs.Screen name="notifikasi" options={{ title: 'Notifikasi' }} />
           <Tabs.Screen name="keuangan" options={{ title: 'Keuangan' }} />
-          <Tabs.Screen name="jadwal" options={{ title: 'Jadwal' }} />
-          <Tabs.Screen name="lab/[id]" options={{ title: 'Detail Laboratorium' }} />
           <Tabs.Screen name="praktikum/[id]" options={{ title: 'Detail Praktikum' }} />
           <Tabs.Screen name="kelas/[id]" options={{ title: 'Detail Kelas' }} />
           <Tabs.Screen name="laboratorium/index" options={{ title: 'Laboratorium' }} />

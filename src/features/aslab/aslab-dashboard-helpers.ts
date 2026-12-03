@@ -466,18 +466,18 @@ export function resolveSessionLabId(
   return findLabForRoom(labs, room)?.id ?? findLabByRoomAlias(labs, room)?.id;
 }
 
-/** ID placeholder rute detail lab saat lab sesi tidak ditemukan (ruang dikirim via ?room=). */
-export const UNKNOWN_LAB_ID = 'tidak-terdaftar';
-
-/** Href Detail Laboratorium untuk sebuah sesi (selalu membuka halaman detail lab). */
+/**
+ * Tujuan saat sesi di Beranda ditekan: Detail Kelas bila kelasnya dikenal,
+ * selain itu Jadwal Lab (kalender semua laboratorium).
+ */
 export function getSessionLabHref(
   session: Pick<Session, 'labId'> & { schedule?: Pick<Schedule, 'room'> },
-  labs: Lab[]
+  labs: Lab[],
+  activeClassIds: Set<string>
 ): string {
   const labId = resolveSessionLabId(session, labs);
-  if (labId) return `/(aslab)/lab/${encodeURIComponent(labId)}`;
-  const room = session.schedule?.room ?? '';
-  return `/(aslab)/lab/${UNKNOWN_LAB_ID}?room=${encodeURIComponent(room)}`;
+  if (labId && activeClassIds.has(labId)) return `/(aslab)/kelas/${encodeURIComponent(labId)}`;
+  return '/(aslab)/laboratorium?tab=jadwal';
 }
 
 export function formatRupiah(amount: number): string {

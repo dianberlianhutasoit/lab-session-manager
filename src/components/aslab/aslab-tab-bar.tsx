@@ -21,8 +21,6 @@ const TAB_ITEMS: { name: string; label: string; icon: IconName; iconActive: Icon
 const HIDDEN_ON_ROUTES = new Set([
   'notifikasi',
   'keuangan',
-  'lab/[id]',
-  'jadwal',
   'laboratorium/index',
   'laboratorium/[id]',
 ]);

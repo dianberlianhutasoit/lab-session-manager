@@ -54,7 +54,11 @@ export default function AslabHomeScreen() {
   const { profile } = useAuth();
   const { users, labs, attendance, getSessionsWithDetails, getSessionStatusLogs } =
     useSessionContext();
-  const { fines } = useAslab();
+  const { fines, labs: aslabClasses } = useAslab();
+  const activeClassIds = useMemo(
+    () => new Set(aslabClasses.filter((l) => l.isActive !== false).map((l) => l.id)),
+    [aslabClasses]
+  );
   const { unreadCount } = useAslabNotifications();
   const now = useNow();
 
@@ -113,9 +117,9 @@ export default function AslabHomeScreen() {
     setTimeout(() => setRefreshing(false), 600);
   };
 
-  // Lihat Detail → selalu membuka Detail Laboratorium dari sesi tersebut.
+  // Lihat Detail → Detail Kelas dari sesi tersebut (atau Jadwal Lab bila kelas tidak dikenal).
   const openSessionLab = (sess: SessionWithDetails) => {
-    router.push(getSessionLabHref(sess, labs) as Href);
+    router.push(getSessionLabHref(sess, labs, activeClassIds) as Href);
   };
 
   const onActiveScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
