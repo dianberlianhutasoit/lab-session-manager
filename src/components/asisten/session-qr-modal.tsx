@@ -51,12 +51,6 @@ function formatIssuedAt(iso: string) {
   return date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
 }
 
-const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
-  OPEN: { label: 'Berlangsung', bg: '#EAF8EC', fg: '#16A34A' },
-  CLOSED: { label: 'Ditutup', bg: '#FEF2F2', fg: '#B91C1C' },
-  SCHEDULED: { label: 'Belum dibuka', bg: '#F1F5F9', fg: '#475569' },
-};
-
 /**
  * QR presensi sesi. Token dibuat dan disimpan server (session_qr/{sessionId}):
  * - buka modal  -> GET token aktif (tidak membatalkan QR yang sedang dipindai)
@@ -128,21 +122,6 @@ export function SessionQRModal({ visible, session, onClose }: SessionQRModalProp
 
   if (!session) return null;
 
-  const schedule = session.schedule;
-  const status = STATUS_META[session.status] ?? STATUS_META.SCHEDULED;
-  const className = schedule?.className?.trim();
-  const details: { icon: IconName; text: string }[] = [
-    className
-      ? { icon: 'layers-outline' as IconName, text: className.toLowerCase().startsWith('kelas') ? className : `Kelas ${className}` }
-      : null,
-    schedule?.roomName
-      ? { icon: 'location-outline' as IconName, text: [schedule.roomName, schedule.building].filter(Boolean).join(' · ') }
-      : null,
-    schedule?.startTime && schedule?.endTime
-      ? { icon: 'time-outline' as IconName, text: `${schedule.startTime} – ${schedule.endTime} WIB` }
-      : null,
-  ].filter((item): item is { icon: IconName; text: string } => item !== null);
-
   // Isi area QR sesuai keadaan
   const placeholder: { icon: IconName; title: string; sub: string } | null = !isOpen
     ? {
@@ -174,28 +153,6 @@ export function SessionQRModal({ visible, session, onClose }: SessionQRModalProp
               >
                 <Ionicons name="close" size={20} color={COLOR_TEXT_MUTED} />
               </TouchableOpacity>
-            </View>
-
-            {/* Identitas sesi */}
-            <View style={styles.sessionCard}>
-              <View style={styles.sessionTopRow}>
-                <Text style={styles.meetingText}>
-                  {schedule?.sessionNumber ? `PERTEMUAN ${schedule.sessionNumber}` : 'SESI PRAKTIKUM'}
-                </Text>
-                <View style={[styles.statusPill, { backgroundColor: status.bg }]}>
-                  <View style={[styles.statusDot, { backgroundColor: status.fg }]} />
-                  <Text style={[styles.statusText, { color: status.fg }]}>{status.label}</Text>
-                </View>
-              </View>
-              <Text style={styles.courseName} numberOfLines={2}>
-                {schedule?.courseName || schedule?.title || 'Sesi Praktikum'}
-              </Text>
-              {details.map((item) => (
-                <View key={item.icon} style={styles.detailRow}>
-                  <Ionicons name={item.icon} size={14} color={COLOR_TEXT_MUTED} />
-                  <Text style={styles.detailText} numberOfLines={1}>{item.text}</Text>
-                </View>
-              ))}
             </View>
 
             {/* Area QR */}
@@ -324,60 +281,6 @@ const styles = StyleSheet.create({
   },
   closeBtn: {
     padding: s(4),
-  },
-
-  /* Identitas sesi */
-  sessionCard: {
-    backgroundColor: '#FBF9F9',
-    borderWidth: 1,
-    borderColor: COLOR_CARD_BORDER,
-    borderRadius: s(14),
-    padding: s(12),
-    gap: s(4),
-  },
-  sessionTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  meetingText: {
-    fontSize: s(11),
-    fontWeight: '700',
-    letterSpacing: 0.5,
-    color: COLOR_MAROON,
-  },
-  statusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: s(5),
-    paddingHorizontal: s(9),
-    paddingVertical: s(3),
-    borderRadius: s(12),
-  },
-  statusDot: {
-    width: s(6),
-    height: s(6),
-    borderRadius: s(3),
-  },
-  statusText: {
-    fontSize: s(11),
-    fontWeight: '700',
-  },
-  courseName: {
-    fontSize: s(15.5),
-    fontWeight: '800',
-    color: COLOR_TEXT_DARK,
-    marginBottom: s(2),
-  },
-  detailRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: s(6),
-  },
-  detailText: {
-    flex: 1,
-    fontSize: s(12.5),
-    color: COLOR_TEXT_MUTED,
   },
 
   /* Area QR */
