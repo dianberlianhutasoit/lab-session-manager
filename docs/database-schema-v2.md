@@ -101,6 +101,8 @@ Document ID = UID Auth; tidak menyimpan password. Pengguna tidak boleh menaikkan
 
 `attendanceConfig` terdiri dari `gracePeriodMinutes` (integer ≥ 0) dan `lateFineAmount` (integer rupiah ≥ 0). Default disalin saat kelas dibuat; perubahan course tidak otomatis mengubah kelas existing. Jangan mengurangi jumlah pertemuan di bawah nomor pertemuan yang sudah digunakan. Validasi keunikan kode.
 
+Hapus praktikum = soft delete (`isActive: false`, `updatedAt`). Aplikasi menolak penghapusan selama praktikum masih memiliki kelas aktif (Rules mewajibkan course aktif untuk membuat/mengedit kelas) atau sesi berstatus OPEN. Praktikum nonaktif disembunyikan dari daftar; riwayat sesi, presensi, dan denda tetap tersimpan.
+
 Contoh `courses/course-bd`:
 
 ```json
