@@ -429,6 +429,18 @@ async function main() {
     () => writeSingle(praktikanA, 'leave_requests', canonicalLeaveId, { ...canonicalLeave, labId: labA }));
   await expectAccess('Praktikan anggota dapat membuat izin V2 dengan userId asli', 200,
     () => writeSingle(praktikanA, 'leave_requests', canonicalLeaveId, canonicalLeave));
+  const cancelledId = `${linkedLab}_p2`;
+  const cancelledLeaveId = 'leave-' + cancelledId;
+  createdDocuments.push(['sessions', cancelledId], ['leave_requests', cancelledLeaveId]);
+  const cancelledSession = { ...canonical, sessionNumber: 2, status: 'SCHEDULED',
+    startAt: '2026-12-04T02:00:00.000Z', endAt: '2026-12-04T03:00:00.000Z' };
+  await putDocument('sessions', cancelledId, cancelledSession);
+  await expectAccess('Klien Aslab tidak dapat membatalkan sesi tanpa endpoint', 403,
+    () => writeSingle(aslabA, 'sessions', cancelledId, { status: 'CANCELLED' }, ['status']));
+  await putDocument('sessions', cancelledId, { ...cancelledSession, status: 'CANCELLED', cancelledAt: now, cancelledBy: aslabA.uid });
+  await expectAccess('Izin V2 ditolak untuk sesi yang dibatalkan', 403,
+    () => writeSingle(praktikanA, 'leave_requests', cancelledLeaveId,
+      { ...canonicalLeave, sessionId: cancelledId }));
   await expectAccess('Master room dapat berubah setelah sesi V2 dibuka', 200,
     () => writeSingle(aslabA, 'rooms', movedRoom, { radiusMeters: 80 }, ['radiusMeters']));
   await expectAccess('Aslab tidak dapat memalsukan lock jadwal ruangan', 403,

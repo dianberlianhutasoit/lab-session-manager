@@ -183,9 +183,38 @@ try {
   await reserved.delete();
   assert.equal((await move()).status, 200);
   assert.equal((await db.collection('sessions').doc(secondId).get()).data().roomId, destination);
+
+  // Soft delete sesi (CANCELLED): hanya Aslab, hanya SCHEDULED, dengan pemeriksaan dependensi
+  const cancel = (id, actor) => post('/api/sessions/cancel', { sessionId: id }, actor);
+  assert.equal((await cancel(secondId, asprak)).status, 403);
+  const pendingLeaveId = `cancel-leave-${suffix}`;
+  await put('leave_requests', pendingLeaveId, {
+    sessionId: secondId, labId, userId: student.uid, status: 'PENDING',
+    reason: 'Uji pembatalan', category: 'SAKIT', submittedAt: changedAt,
+  });
+  assert.equal((await cancel(secondId, aslabOperator)).status, 409);
+  await db.collection('leave_requests').doc(pendingLeaveId).update({ status: 'REJECTED' });
+  const cancelled = await cancel(secondId, aslabOperator);
+  assert.equal(cancelled.status, 200, await cancelled.clone().text());
+  const cancelledDoc = (await db.collection('sessions').doc(secondId).get()).data();
+  assert.equal(cancelledDoc.status, 'CANCELLED');
+  assert.equal(cancelledDoc.cancelledBy, aslabOperator.uid);
+  const cancelLogs = await db.collection('session_status_logs').where('sessionId', '==', secondId).get();
+  refs.push(...cancelLogs.docs.map((entry) => entry.ref));
+  assert.ok(cancelLogs.docs.some((entry) => entry.data().newStatus === 'CANCELLED'));
+  assert.equal((await cancel(secondId, aslabOperator)).status, 200);
+  assert.equal((await post('/api/sessions/transition', { sessionId: secondId, status: 'OPEN' }, asprak)).status, 409);
+  // Nomor pertemuan yang dibatalkan dapat dijadwalkan ulang; field pembatalan hilang
+  const rescheduled = await save({ ...next, sessionNumber: cancelledDoc.sessionNumber, roomId: destination });
+  assert.equal(rescheduled.status, 200, await rescheduled.clone().text());
+  const restored = (await db.collection('sessions').doc(secondId).get()).data();
+  assert.equal(restored.status, 'SCHEDULED');
+  assert.equal(restored.cancelledAt, undefined);
+
   assert.equal((await change('OPEN', outsider)).status, 403);
   const opening = await change('OPEN', substitute);
   assert.equal(opening.status, 200, await opening.clone().text());
+  assert.equal((await cancel(sessionId, aslabOperator)).status, 409);
   const opened = await opening.json();
   assert.equal(opened.session.asprakId, asprak.uid);
   assert.equal(opened.session.openedBy, substitute.uid);
