@@ -466,18 +466,18 @@ export function resolveSessionLabId(
   return findLabForRoom(labs, room)?.id ?? findLabByRoomAlias(labs, room)?.id;
 }
 
-/** ID placeholder rute detail lab saat lab sesi tidak ditemukan (ruang dikirim via ?room=). */
-export const UNKNOWN_LAB_ID = 'tidak-terdaftar';
-
-/** Href Detail Laboratorium untuk sebuah sesi (selalu membuka halaman detail lab). */
+/**
+ * Tujuan saat sesi di Beranda ditekan: Detail Kelas bila kelasnya dikenal,
+ * selain itu Jadwal Lab (kalender semua laboratorium).
+ */
 export function getSessionLabHref(
   session: Pick<Session, 'labId'> & { schedule?: Pick<Schedule, 'room'> },
-  labs: Lab[]
+  labs: Lab[],
+  activeClassIds: Set<string>
 ): string {
   const labId = resolveSessionLabId(session, labs);
-  if (labId) return `/(aslab)/lab/${encodeURIComponent(labId)}`;
-  const room = session.schedule?.room ?? '';
-  return `/(aslab)/lab/${UNKNOWN_LAB_ID}?room=${encodeURIComponent(room)}`;
+  if (labId && activeClassIds.has(labId)) return `/(aslab)/kelas/${encodeURIComponent(labId)}`;
+  return '/(aslab)/laboratorium?tab=jadwal';
 }
 
 export function formatRupiah(amount: number): string {
@@ -561,34 +561,24 @@ export interface SessionAttendanceMetrics {
   percent: number;
 }
 
-const LATE_TOLERANCE_MS = 10 * 60 * 1000;
-
 /**
  * Metrik kehadiran kartu sesi aktif — logika sama dengan beranda asprak:
- * terlambat bila presensi > jam mulai + 10 menit toleransi.
+ * hanya presensi PRESENT yang dihitung hadir, terlambat memakai `isLate`
+ * yang dihitung server dari toleransi snapshot sesi.
  */
 export function computeSessionAttendanceMetrics(
   sessionId: string,
-  startTime: string | undefined,
   attendance: Attendance[],
   totalStudents: number
 ): SessionAttendanceMetrics {
-  const records = attendance.filter((a) => a.sessionId === sessionId);
+  const records = attendance.filter(
+    (a) => a.sessionId === sessionId && (a.status === undefined || a.status === 'PRESENT')
+  );
   let late = 0;
   let ontime = 0;
 
   for (const record of records) {
-    let isLate = false;
-    if (startTime && record.recordedAt) {
-      const recDate = new Date(record.recordedAt);
-      const [startHour, startMin] = startTime.split(':').map(Number);
-      if (!Number.isNaN(recDate.getTime()) && !Number.isNaN(startHour) && !Number.isNaN(startMin)) {
-        const scheduledStart = new Date(recDate);
-        scheduledStart.setHours(startHour, startMin, 0, 0);
-        isLate = recDate.getTime() > scheduledStart.getTime() + LATE_TOLERANCE_MS;
-      }
-    }
-    if (isLate) late += 1;
+    if (record.isLate === true) late += 1;
     else ontime += 1;
   }
 

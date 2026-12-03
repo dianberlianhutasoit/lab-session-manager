@@ -328,7 +328,7 @@ service cloud.firestore {
         (!('id' in data) || (data.id is string && data.id == logId && data.id.size() <= 128)) &&
         data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 &&
         data.previousStatus in ['SCHEDULED', 'OPEN', 'CLOSED'] &&
-        data.newStatus in ['SCHEDULED', 'OPEN', 'CLOSED'] &&
+        data.newStatus in ['SCHEDULED', 'OPEN', 'CLOSED', 'CANCELLED'] &&
         data.changedBy is string && data.changedBy.size() >= 1 && data.changedBy.size() <= 128 &&
         isValidOptionalString(data, 'changedByName', 0, 120) &&
         (!('isSubstitute' in data) || data.isSubstitute is bool) &&

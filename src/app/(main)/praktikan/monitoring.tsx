@@ -15,7 +15,6 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useSessionContext } from "@/context/session-context";
-import type { AttendanceRecord, LeaveRequest } from "@/types";
 import { BatikBackground } from "@/components/common/batik-background";
 
 // Palette warna desain Labora
@@ -68,9 +67,7 @@ export default function AttendanceMonitoringScreen() {
     sessions,
     schedules,
     loading,
-    users,
-    getSessionAttendanceRecords,
-    getSessionLeaveRequests,
+    getSessionRoster,
   } = useSessionContext();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -93,90 +90,28 @@ export default function AttendanceMonitoringScreen() {
     return schedules.find((sch) => sch.id === session.scheduleId);
   }, [session, schedules]);
 
-  // Data presensi nyata dari context
-  const attendanceRecords = useMemo<AttendanceRecord[]>(() => {
-    if (!session) return [];
-    return getSessionAttendanceRecords(session.id);
-  }, [session, getSessionAttendanceRecords]);
-
-  // Data izin nyata dari context
-  const leaveRequests = useMemo<LeaveRequest[]>(() => {
-    if (!session) return [];
-    return getSessionLeaveRequests(session.id);
-  }, [session, getSessionLeaveRequests]);
-
-  // Susun daftar praktikan dari database users dengan status presensi & izin riil
+  // Daftar praktikan dari getSessionRoster (sama dengan modal detail sesi):
+  // peserta dari rosterSnapshot/anggota kelas, status & isLate dari server, denda dari koleksi fines.
   const studentList = useMemo<StudentAttendanceItem[]>(() => {
-    const realPraktikan = users.filter((u) => u.role === "praktikan");
-    if (!realPraktikan.length) return [];
+    if (!session) return [];
+    return getSessionRoster(session.id).map((item) => {
+      const recTime = item.checkedInAt ? new Date(item.checkedInAt) : null;
+      const checkInTime =
+        recTime && !isNaN(recTime.getTime())
+          ? recTime.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }).replace(":", ".")
+          : null;
+      // Denda yang dibebaskan (waived) tidak ditampilkan sebagai tagihan
+      const fineAmount = item.fine && item.fine.status !== "waived" ? item.fine.amount : 0;
 
-    // Parse jam mulai jadwal untuk mengecek status keterlambatan
-    let scheduleStartMinutes: number | null = null;
-    if (schedule?.startTime) {
-      const parts = schedule.startTime.split(":");
-      if (parts.length >= 2) {
-        scheduleStartMinutes = parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
-      }
-    }
+      let status: StudentAttendanceItem["status"] = "BELUM";
+      if (item.attendanceStatus === "PRESENT") status = item.isLate ? "TERLAMBAT" : "HADIR";
+      else if (item.attendanceStatus === "EXCUSED") status = "IZIN";
+      // Izin yang masih menunggu keputusan juga ditandai Izin; izin ditolak tetap Belum/Tidak hadir
+      else if (item.leaveRequest?.status === "PENDING") status = "IZIN";
 
-    return realPraktikan.map((student) => {
-      const studentId = student.id;
-      const studentName = student.name;
-      const studentNim = student.nim || "-";
-
-      // Cek apakah mahasiswa ini sudah presensi di session ini
-      const attRecord = attendanceRecords.find(
-        (a) => a.userId === studentId || a.userName.toLowerCase() === studentName.toLowerCase()
-      );
-
-      // Cek apakah mahasiswa ini mengajukan izin di session ini
-      const leaveRecord = leaveRequests.find(
-        (l) => l.userId === studentId || l.userName.toLowerCase() === studentName.toLowerCase()
-      );
-
-      if (attRecord) {
-        const recTime = new Date(attRecord.recordedAt);
-        const timeFormatted = isNaN(recTime.getTime())
-          ? "-"
-          : recTime.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }).replace(":", ".");
-
-        let isLate = false;
-        if (scheduleStartMinutes !== null && !isNaN(recTime.getTime())) {
-          const recMinutes = recTime.getHours() * 60 + recTime.getMinutes();
-          if (recMinutes > scheduleStartMinutes) {
-            isLate = true;
-          }
-        }
-
-        return {
-          id: studentId,
-          name: studentName,
-          nim: studentNim,
-          checkInTime: timeFormatted,
-          status: isLate ? "TERLAMBAT" : "HADIR",
-          fineAmount: isLate ? 5000 : 0,
-        };
-      }
-
-      if (leaveRecord) {
-        return {
-          id: studentId,
-          name: studentName,
-          nim: studentNim,
-          checkInTime: null,
-          status: "IZIN",
-        };
-      }
-
-      return {
-        id: studentId,
-        name: studentName,
-        nim: studentNim,
-        checkInTime: null,
-        status: "BELUM",
-      };
+      return { id: item.studentId, name: item.name, nim: item.nim || "-", checkInTime, status, fineAmount };
     });
-  }, [users, attendanceRecords, leaveRequests, schedule]);
+  }, [session, getSessionRoster]);
 
   // Statistik Presensi
   const totalCount = studentList.length;
@@ -269,7 +204,7 @@ export default function AttendanceMonitoringScreen() {
 
               <View style={styles.courseDetails}>
                 <Text style={styles.courseTitle}>
-                  {schedule?.title || "Praktikum"} – {schedule?.className || "Kelas"}
+                  {schedule?.courseName || schedule?.title || "Praktikum"} – {schedule?.className || "Kelas"}
                 </Text>
 
                 {/* Sesi/Pertemuan, Tanggal, Jam PER BARIS */}
@@ -439,9 +374,11 @@ export default function AttendanceMonitoringScreen() {
                   <View style={styles.badgeTerlambat}>
                     <Text style={styles.badgeTerlambatText}>Terlambat</Text>
                   </View>
-                  <Text style={styles.fineDendaText}>
-                    Denda: Rp{formatRupiah(item.fineAmount || 5000)}
-                  </Text>
+                  {item.fineAmount ? (
+                    <Text style={styles.fineDendaText}>
+                      Denda: Rp{formatRupiah(item.fineAmount)}
+                    </Text>
+                  ) : null}
                 </View>
               ) : null}
 

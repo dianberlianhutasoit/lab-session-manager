@@ -2,17 +2,29 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useMemo, useRef, useState } from 'react';
-import { Dimensions, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Dimensions,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AslabHeader } from '@/components/aslab/aslab-header';
 import { formatDateIndo, toLocalDateStr } from '@/components/aslab/aslab-date-picker-modal';
 import { useAslab } from '@/features/aslab/aslab-context';
 import { AslabMemberSheet } from '@/features/aslab/components/AslabMemberSheet';
-import { getLabPlace, toRoomOption } from '@/features/aslab/lab-place';
+import { buildRoomOptions, getLabPlace, toRoomOption } from '@/features/aslab/lab-place';
+import { describeSessionClash, findSessionClash } from '@/features/aslab/session-clash';
 import { useNow } from '@/features/aslab/use-now';
 import {
   AslabSessionFormModal,
+  type ClassFormValues,
   type ClassOption,
   type SessionFormValues,
 } from '@/features/aslab/components/AslabSessionFormModal';
@@ -48,6 +60,11 @@ function formatClock(date: Date): string {
   return `${String(date.getHours()).padStart(2, '0')}.${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
+function notify(title: string, message: string) {
+  if (Platform.OS === 'web') window.alert(`${title}\n\n${message}`);
+  else Alert.alert(title, message);
+}
+
 function getSessionStatus(sess: SprintSessionDoc) {
   if (sess.status === 'OPEN') return { label: 'Aktif', bg: '#DCFCE7', fg: '#15803D' };
   if (sess.status === 'CLOSED' || sess.closedAt) return { label: 'Selesai', bg: '#F1F5F9', fg: '#64748B' };
@@ -56,17 +73,21 @@ function getSessionStatus(sess: SprintSessionDoc) {
 
 export default function AslabKelasDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { courses, labs, labMembers, users, sessions, createSession } = useAslab();
+  const { courses, rooms, labs, labMembers, users, sessions, createSession, cancelSession, updateLab } =
+    useAslab();
 
   const now = useNow();
   const insets = useSafeAreaInsets();
   const [addSessionOpen, setAddSessionOpen] = useState(false);
+  const [editClassOpen, setEditClassOpen] = useState(false);
   const [memberSheetOpen, setMemberSheetOpen] = useState(false);
   const [memberSheetTop, setMemberSheetTop] = useState(0);
   // Judul kelas (ikon + "Kelas Praktikum" + nama): panel Kelola Anggota berhenti tepat di bawahnya
   const heroRef = useRef<React.ComponentRef<typeof View>>(null);
   const [showAllPraktikan, setShowAllPraktikan] = useState(false);
   const [showAllSessions, setShowAllSessions] = useState(false);
+  // ID sesi yang sedang dihapus (soft delete), untuk indikator proses dan mencegah klik ganda
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   const lab = useMemo(() => labs.find((l) => l.id === id), [labs, id]);
   const course = useMemo(
@@ -74,6 +95,21 @@ export default function AslabKelasDetailScreen() {
     [courses, lab]
   );
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
+  const roomsById = useMemo(() => new Map(rooms.map((room) => [room.id, room])), [rooms]);
+  const roomOptions = useMemo(() => buildRoomOptions(rooms), [rooms]);
+
+  // Kelas lain pada praktikum yang sama (untuk mencegah nama kelas ganda saat Edit Kelas)
+  const siblingClasses = useMemo<ClassOption[]>(() => {
+    if (!lab) return [];
+    const prefix = course ? `${course.name} - ` : '';
+    return labs
+      .filter((l) => l.courseId === lab.courseId && l.id !== lab.id && l.isActive !== false)
+      .map((l) => ({
+        labId: l.id,
+        label: prefix && l.name.startsWith(prefix) ? l.name.slice(prefix.length) : l.name,
+        room: null,
+      }));
+  }, [labs, lab, course]);
 
   const members = useMemo(() => {
     const active = labMembers.filter((m) => m.labId === id && m.isActive !== false);
@@ -125,10 +161,10 @@ export default function AslabKelasDetailScreen() {
     );
   }
 
-  const { building, labName } = getLabPlace(lab);
+  const { building, labName } = getLabPlace(lab, roomsById);
   const roomName = labName || '-';
 
-  // Label kelas tanpa awalan nama praktikum, mis. "Basis Data - A1" -> "A1"
+  // Label kelas: kontrak V2 menyimpan "A1"; awalan nama praktikum dipotong bila ada (data lama)
   const prefix = course ? `${course.name} - ` : '';
   const classLabel = prefix && lab.name.startsWith(prefix) ? lab.name.slice(prefix.length) : lab.name;
 
@@ -157,7 +193,57 @@ export default function AslabKelasDetailScreen() {
   const lockedClass: ClassOption = {
     labId: lab.id,
     label: classLabel,
-    room: toRoomOption(lab),
+    room: toRoomOption(lab, roomsById),
+  };
+
+  /**
+   * Edit Kelas: ubah nama kelas dan/atau pindahkan ke laboratorium lain.
+   * Kontrak V2: hanya sesi SCHEDULED yang ikut pindah; sesi OPEN/CLOSED tetap memakai
+   * lokasi pada snapshot-nya. Backend (move-lab) memvalidasi ulang secara atomik.
+   */
+  const handleEditClass = async (values: ClassFormValues) => {
+    const room = values.room;
+
+    // Pindah lab: sesi terjadwal kelas ini tidak boleh bentrok dengan sesi di lab tujuan
+    if (room.key !== lab.roomId) {
+      const ownSessionIds = new Set(classSessions.map((sess) => sess.id));
+      for (const sess of classSessions.filter((item) => item.status === 'SCHEDULED')) {
+        const clash = findSessionClash({
+          labId: lab.id,
+          roomId: room.key,
+          start: new Date(sess.startAt).getTime(),
+          end: new Date(sess.endAt).getTime(),
+          labs,
+          sessions,
+          excludeSessionIds: ownSessionIds,
+        });
+        if (clash) {
+          throw new Error(
+            `Tidak dapat pindah ke ${room.name}: Pertemuan ${sess.sessionNumber} kelas ini bentrok. ${describeSessionClash(clash, room.name)}`
+          );
+        }
+      }
+    }
+
+    await updateLab(lab.id, {
+      courseId: lab.courseId,
+      roomId: room.key,
+      // Kontrak V2: labs.name hanya nama kelas (mis. "A1")
+      name: values.className.trim(),
+      building: room.building,
+      address: room.name,
+      latitude: room.latitude,
+      longitude: room.longitude,
+      radiusMeters: room.radiusMeters,
+      gracePeriodMinutes:
+        lab.attendanceConfig?.gracePeriodMinutes ??
+        course?.attendanceConfig?.gracePeriodMinutes ??
+        15,
+      lateFineAmount:
+        lab.attendanceConfig?.lateFineAmount ?? course?.attendanceConfig?.lateFineAmount ?? 10000,
+      capacity: lab.capacity,
+      description: lab.description,
+    });
   };
 
   /** Ukur posisi judul kelas di layar, lalu buka panel tepat di bawahnya. */
@@ -182,6 +268,24 @@ export default function AslabKelasDetailScreen() {
     const asprakId = labMembers.find(
       (m) => m.labId === lab.id && m.role === 'asprak' && m.isActive !== false
     )?.userId;
+    // Kontrak V2: setiap sesi wajib punya asprak yang ditugaskan
+    if (!asprakId) {
+      throw new Error('Tambahkan asprak ke kelas ini lewat Kelola Anggota sebelum membuat sesi.');
+    }
+    // Waktu dimasukkan dalam WIB, disimpan sebagai ISO UTC
+    const startAt = new Date(`${values.date}T${values.startTime}:00+07:00`);
+    const endAt = new Date(`${values.date}T${values.endTime}:00+07:00`);
+
+    // Cek awal agar pesannya jelas; backend tetap memvalidasi bentrok ruangan secara atomik
+    const clash = findSessionClash({
+      labId: lab.id,
+      roomId: lab.roomId,
+      start: startAt.getTime(),
+      end: endAt.getTime(),
+      labs,
+      sessions,
+    });
+    if (clash) throw new Error(describeSessionClash(clash, labName || undefined));
 
     await createSession({
       labId: lab.id,
@@ -190,9 +294,42 @@ export default function AslabKelasDetailScreen() {
       asprakId,
       title: `Pertemuan ${values.sessionNumber}`,
       sessionNumber: values.sessionNumber,
-      startAt: new Date(`${values.date}T${values.startTime}:00+07:00`).toISOString(),
-      endAt: new Date(`${values.date}T${values.endTime}:00+07:00`).toISOString(),
+      startAt: startAt.toISOString(),
+      endAt: endAt.toISOString(),
     });
+  };
+
+  /**
+   * Hapus sesi (soft delete -> status CANCELLED) setelah konfirmasi. Hanya sesi Terjadwal;
+   * backend menolak bila sudah ada presensi, denda, atau pengajuan izin yang belum ditolak.
+   */
+  const confirmCancelSession = (sess: SprintSessionDoc) => {
+    if (cancellingId) return;
+    const start = new Date(sess.startAt);
+    const when = `${formatDateIndo(toLocalDateStr(start))} · ${formatClock(start)}`;
+    const title = 'Hapus Sesi';
+    const message =
+      `Pertemuan ${sess.sessionNumber} (${when}) akan dihapus dari jadwal. ` +
+      'Asprak dan praktikan tidak lagi melihat sesi ini, dan nomor pertemuannya dapat dijadwalkan ulang. ' +
+      'Riwayat sesi tetap tersimpan.';
+    const run = async () => {
+      setCancellingId(sess.id);
+      try {
+        await cancelSession(sess.id);
+      } catch (err) {
+        notify('Gagal menghapus sesi', err instanceof Error ? err.message : 'Coba lagi beberapa saat.');
+      } finally {
+        setCancellingId(null);
+      }
+    };
+    if (Platform.OS === 'web') {
+      if (window.confirm(`${title}\n\n${message}`)) void run();
+      return;
+    }
+    Alert.alert(title, message, [
+      { text: 'Batal', style: 'cancel' },
+      { text: 'Hapus', style: 'destructive', onPress: () => void run() },
+    ]);
   };
 
   const visiblePraktikan = showAllPraktikan
@@ -204,7 +341,13 @@ export default function AslabKelasDetailScreen() {
   return (
     <View style={styles.screen}>
       <StatusBar style="light" />
-      <AslabHeader variant="page" title="Detail Kelas" onBack={goBack} />
+      <AslabHeader
+        variant="page"
+        title="Detail Kelas"
+        onBack={goBack}
+        rightIcon="create-outline"
+        onRightPress={() => setEditClassOpen(true)}
+      />
 
       <ScrollView
         style={styles.scroll}
@@ -220,7 +363,7 @@ export default function AslabKelasDetailScreen() {
             <View style={styles.heroText}>
               <Text style={styles.heroCaption}>Kelas Praktikum</Text>
               <Text style={styles.heroTitle} numberOfLines={2}>
-                {lab.name}
+                {course ? `${course.name} - ${classLabel}` : classLabel}
               </Text>
             </View>
           </View>
@@ -331,6 +474,26 @@ export default function AslabKelasDetailScreen() {
                   <View style={[styles.badge, { backgroundColor: status.bg }]}>
                     <Text style={[styles.badgeText, { color: status.fg }]}>{status.label}</Text>
                   </View>
+                  {/* Hapus hanya untuk sesi yang belum dibuka */}
+                  {sess.status === 'SCHEDULED' ? (
+                    <TouchableOpacity
+                      style={styles.deleteSessionBtn}
+                      onPress={() => confirmCancelSession(sess)}
+                      disabled={cancellingId !== null}
+                      hitSlop={8}
+                      accessibilityLabel={`Hapus Pertemuan ${sess.sessionNumber}`}
+                    >
+                      {cancellingId === sess.id ? (
+                        <ActivityIndicator size="small" color="#DC2626" />
+                      ) : (
+                        <Ionicons
+                          name="trash-outline"
+                          size={18}
+                          color={cancellingId !== null ? '#CBD5E1' : '#DC2626'}
+                        />
+                      )}
+                    </TouchableOpacity>
+                  ) : null}
                 </View>
               );
             })
@@ -357,6 +520,17 @@ export default function AslabKelasDetailScreen() {
         }))}
         onClose={() => setAddSessionOpen(false)}
         onSubmitSession={handleAddSession}
+      />
+
+      <AslabSessionFormModal
+        visible={editClassOpen}
+        totalMeetings={course?.totalMeetings}
+        classes={siblingClasses}
+        rooms={roomOptions}
+        takenSessions={[]}
+        editingClass={lockedClass}
+        onClose={() => setEditClassOpen(false)}
+        onSubmitClass={handleEditClass}
       />
     </View>
   );
@@ -596,6 +770,15 @@ const styles = StyleSheet.create({
     fontSize: s(11),
     fontWeight: '700',
     color: COLOR_MAROON,
+  },
+  deleteSessionBtn: {
+    width: s(32),
+    height: s(32),
+    marginLeft: s(6),
+    borderRadius: s(16),
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FEF2F2',
   },
   sessionRow: {
     flexDirection: 'row',

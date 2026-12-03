@@ -2,17 +2,17 @@ import React from 'react';
 import { View, StyleSheet, Text } from 'react-native';
 import { Marker, Circle } from 'react-native-maps';
 import { Ionicons } from '@expo/vector-icons';
-import type { Lab } from '@/types';
+import type { MapRoom } from '@/features/maps/room-map';
 
 interface LabMarkerProps {
-  lab: Lab;
+  room: MapRoom;
   isSelected: boolean;
-  hasOngoingOpenSession: boolean;
   onPress: () => void;
 }
 
+/** Marker satu ruangan; lingkaran radius presensi tampil saat ruangan dipilih. */
 export const LabMarker = React.memo(function LabMarker({
-  lab,
+  room,
   isSelected,
   onPress,
 }: LabMarkerProps) {
@@ -21,10 +21,10 @@ export const LabMarker = React.memo(function LabMarker({
       {isSelected ? (
         <Circle
           center={{
-            latitude: lab.latitude,
-            longitude: lab.longitude,
+            latitude: room.latitude,
+            longitude: room.longitude,
           }}
-          radius={lab.radius || 30}
+          radius={room.radiusMeters}
           fillColor="rgba(244, 63, 94, 0.16)"
           strokeColor="rgba(244, 63, 94, 0.45)"
           strokeWidth={1.5}
@@ -32,9 +32,12 @@ export const LabMarker = React.memo(function LabMarker({
       ) : null}
 
       <Marker
+        // Tampilan marker kustom di-cache peta (terutama Android); key berganti saat dipilih
+        // agar marker digambar ulang dan badge maroon langsung terlihat
+        key={isSelected ? `${room.id}-selected` : room.id}
         coordinate={{
-          latitude: lab.latitude,
-          longitude: lab.longitude,
+          latitude: room.latitude,
+          longitude: room.longitude,
         }}
         anchor={{ x: 0.5, y: 1 }}
         onPress={onPress}
@@ -54,7 +57,7 @@ export const LabMarker = React.memo(function LabMarker({
               ]}
               numberOfLines={1}
             >
-              {lab.name}
+              {room.name}
             </Text>
           </View>
 
@@ -87,6 +90,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   labelBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 12,

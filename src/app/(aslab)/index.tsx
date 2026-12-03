@@ -54,7 +54,11 @@ export default function AslabHomeScreen() {
   const { profile } = useAuth();
   const { users, labs, attendance, getSessionsWithDetails, getSessionStatusLogs } =
     useSessionContext();
-  const { fines } = useAslab();
+  const { fines, labs: aslabClasses } = useAslab();
+  const activeClassIds = useMemo(
+    () => new Set(aslabClasses.filter((l) => l.isActive !== false).map((l) => l.id)),
+    [aslabClasses]
+  );
   const { unreadCount } = useAslabNotifications();
   const now = useNow();
 
@@ -80,7 +84,7 @@ export default function AslabHomeScreen() {
     for (const sess of activeSessions) {
       map.set(
         sess.id,
-        computeSessionAttendanceMetrics(sess.id, sess.schedule?.startTime, attendance, totalStudents)
+        computeSessionAttendanceMetrics(sess.id, attendance, totalStudents)
       );
     }
     return map;
@@ -113,9 +117,9 @@ export default function AslabHomeScreen() {
     setTimeout(() => setRefreshing(false), 600);
   };
 
-  // Lihat Detail → selalu membuka Detail Laboratorium dari sesi tersebut.
+  // Lihat Detail → Detail Kelas dari sesi tersebut (atau Jadwal Lab bila kelas tidak dikenal).
   const openSessionLab = (sess: SessionWithDetails) => {
-    router.push(getSessionLabHref(sess, labs) as Href);
+    router.push(getSessionLabHref(sess, labs, activeClassIds) as Href);
   };
 
   const onActiveScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -316,11 +320,11 @@ export default function AslabHomeScreen() {
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>Jadwal Laboratorium</Text>
           <TouchableOpacity
-            onPress={() => router.navigate('/(aslab)/jadwal' as Href)}
+            onPress={() => router.navigate('/(aslab)/laboratorium' as Href)}
             activeOpacity={0.7}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           >
-            <Text style={styles.seeAllText}>Lihat Jadwal &gt;</Text>
+            <Text style={styles.seeAllText}>Laboratorium &gt;</Text>
           </TouchableOpacity>
         </View>
 

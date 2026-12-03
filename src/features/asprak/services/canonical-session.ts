@@ -26,7 +26,21 @@ export function adaptSession(id: string, stored: Partial<CanonicalSession> & Par
   } as Session;
 }
 
-export function sessionScheduleView(session: Session, courseCode: string, labName: string): Schedule | null {
+/** Identitas tampilan sesi dari master data (courses, labs, rooms). */
+export interface SessionViewContext {
+  courseCode: string;
+  labName: string;
+  courseName?: string;
+  roomName?: string;
+  building?: string;
+}
+
+/**
+ * `title`/`room` dipertahankan untuk konsumen lama (judul sesi & nama kelas);
+ * `courseName`, `roomName`, `building` adalah identitas yang ditampilkan ke pengguna.
+ */
+export function sessionScheduleView(session: Session, context: SessionViewContext): Schedule | null {
+  const { courseCode, labName, courseName, roomName, building } = context;
   if (!session.roomId || !session.startAt || !session.endAt) return null;
   const wib = (iso: string) => new Date(Date.parse(iso) + 7 * 3600000).toISOString();
   if (!Number.isFinite(Date.parse(session.startAt)) || !Number.isFinite(Date.parse(session.endAt))) return null;
@@ -37,5 +51,8 @@ export function sessionScheduleView(session: Session, courseCode: string, labNam
     sessionNumber: session.sessionNumber, title: session.title ?? labName, topic: session.title,
     courseCode, room: labName, date: start.slice(0, 10),
     startTime: start.slice(11, 16), endTime: end.slice(11, 16),
+    ...(courseName ? { courseName } : {}),
+    ...(roomName ? { roomName } : {}),
+    ...(building ? { building } : {}),
   };
 }

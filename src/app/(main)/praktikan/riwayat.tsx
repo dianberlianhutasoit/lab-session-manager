@@ -123,22 +123,17 @@ export default function PraktikanRiwayatScreen() {
         };
       }
 
-      // Hitung keterlambatan berdasarkan waktu sesi + toleransi 10 menit
-      let isLate = false;
-      try {
-        if (item.schedule?.startTime && item.record?.recordedAt) {
-          const recDate = new Date(item.record.recordedAt);
-          if (!isNaN(recDate.getTime())) {
-            const [startHour, startMin] = item.schedule.startTime.split(':').map(Number);
-            const scheduledStart = new Date(recDate);
-            scheduledStart.setHours(startHour, startMin, 0, 0);
-            const toleranceMs = 10 * 60 * 1000;
-            if (recDate.getTime() > scheduledStart.getTime() + toleranceMs) {
-              isLate = true;
-            }
-          }
-        }
-      } catch {}
+      // Hadir lalu izinnya disetujui: status server EXCUSED, tampil sebagai Izin
+      if ('status' in item.record && item.record.status === 'EXCUSED') {
+        return {
+          ...item,
+          status: 'Izin',
+          statusType: 'izin' as AttendanceStatusType,
+        };
+      }
+
+      // Keterlambatan dari server (toleransi snapshot sesi), sama dengan yang dilihat asprak
+      const isLate = 'isLate' in item.record && item.record.isLate === true;
 
       const status = isLate ? 'Terlambat' : 'Hadir';
       const statusType: AttendanceStatusType = isLate ? 'terlambat' : 'hadir';

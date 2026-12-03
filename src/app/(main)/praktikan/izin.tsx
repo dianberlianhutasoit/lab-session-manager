@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -19,6 +19,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSessionContext } from '@/context/session-context';
 import type { PermissionCategory } from '@/types';
 import { BatikBackground } from '@/components/common/batik-background';
+import { getLeaveBlockReason } from '@/utils/leave-eligibility';
+import { formatClassTitle } from '@/utils/class-title';
 
 // Palette warna desain Labora
 const COLOR_MAROON = '#64102A';
@@ -42,25 +44,47 @@ export default function IzinScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
   const { sessionId } = useLocalSearchParams<{ sessionId?: string }>();
-  const { schedules, sessions, labMembers, currentStudentId, leaveRequests, addPermission } = useSessionContext();
+  const { schedules, sessions, labMembers, currentStudentId, leaveRequests, attendance, addPermission } = useSessionContext();
+  const requestedSessionIds = useMemo(
+    () => new Set(leaveRequests.filter(item => item.userId === currentStudentId).map(item => item.sessionId)),
+    [leaveRequests, currentStudentId]
+  );
+  // Waktu acuan syarat izin, diperbarui tiap menit agar sesi yang baru berakhir ikut hilang
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
   const availableSessions = useMemo<SessionOption[]>(() => {
     const labIds = new Set(labMembers.filter(member => member.userId === currentStudentId &&
       member.role === 'praktikan' && member.isActive === true).map(member => member.labId));
-    const requested = new Set(leaveRequests.filter(item => item.userId === currentStudentId).map(item => item.sessionId));
     return sessions.flatMap(sess => {
-      if (!sess.labId || !labIds.has(sess.labId) || requested.has(sess.id) ||
-          (sess.status !== 'SCHEDULED' && sess.status !== 'OPEN')) return [];
+      // Sesi kelas sendiri, belum pernah diajukan, belum presensi, belum berakhir, dan maksimal 7 hari ke depan
+      if (!sess.labId || !labIds.has(sess.labId) || requestedSessionIds.has(sess.id) ||
+          getLeaveBlockReason(sess, currentStudentId, attendance, now)) return [];
       const sch = schedules.find(item => item.id === sess.scheduleId);
       if (!sch) return [];
-      return [{ id: sess.id, courseTitle: sch.title, sessionNumber: sch.sessionNumber ?? 0,
-        className: sch.className ?? '–', dateStr: sch.date,
-        timeStr: `${sch.startTime}–${sch.endTime} WIB`, roomStr: sch.room }];
+      // "Sistem Operasi A1": nama praktikum + nama kelas (tanpa dobel bila nama kelas sudah memuatnya)
+      const labName = sch.className?.trim() ?? '';
+      const classTitle = formatClassTitle(sch.courseName, sch.className, sch.title);
+      const place = [sch.roomName, sch.building && sch.building !== sch.roomName ? sch.building : undefined]
+        .filter(Boolean).join(' · ');
+      return [{ id: sess.id, courseTitle: classTitle, sessionNumber: sch.sessionNumber ?? 0,
+        className: labName || '–', dateStr: sch.date,
+        timeStr: `${sch.startTime}–${sch.endTime} WIB`, roomStr: place || sch.room }];
     });
-  }, [sessions, schedules, labMembers, currentStudentId, leaveRequests]);
+  }, [sessions, schedules, labMembers, currentStudentId, requestedSessionIds, attendance, now]);
   const [selectedSessionId, setSelectedSessionId] = useState(sessionId ?? '');
   const selectedId = selectedSessionId;
   const selectedSession = availableSessions.find(item => item.id === selectedId);
-  const selectedClosed = sessions.some(item => item.id === selectedId && item.status === 'CLOSED');
+  // Sesi dari parameter (mis. tombol izin di detail sesi) yang tidak memenuhi syarat: tampilkan alasannya
+  const selectedBlockedMessage = useMemo(() => {
+    if (!selectedId || selectedSession) return null;
+    const sess = sessions.find(item => item.id === selectedId);
+    if (!sess) return null;
+    if (requestedSessionIds.has(sess.id)) return 'Anda sudah pernah mengajukan izin untuk sesi ini.';
+    return getLeaveBlockReason(sess, currentStudentId, attendance, now);
+  }, [selectedId, selectedSession, sessions, requestedSessionIds, currentStudentId, attendance, now]);
   const [isSessionModalVisible, setIsSessionModalVisible] = useState(false);
 
   // Form state
@@ -71,20 +95,22 @@ export default function IzinScreen() {
   } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Deteksi Kategori AI secara otomatis berdasarkan teks alasan
+  // Deteksi Kategori AI secara otomatis berdasarkan teks alasan.
+  // null = belum ada kata kunci yang cocok (termasuk saat alasan masih kosong).
   const detectedCategory = useMemo<{
     label: string;
     category: PermissionCategory;
     icon: keyof typeof Ionicons.glyphMap;
-  }>(() => {
+  } | null>(() => {
     const lower = reason.toLowerCase();
+    if (!lower.trim()) return null;
     if (
       lower.includes('sakit') ||
       lower.includes('demam') ||
       lower.includes('dokter') ||
       lower.includes('flu') ||
       lower.includes('rawat') ||
-      lower.includes('rs') ||
+      /\brs\b/.test(lower) ||
       lower.includes('opname') ||
       lower.includes('pusing')
     ) {
@@ -109,8 +135,7 @@ export default function IzinScreen() {
     ) {
       return { label: 'Urusan Pribadi', category: 'LAINNYA', icon: 'people' };
     }
-    // Default sesuai tampilan referensi: Sakit
-    return { label: 'Sakit', category: 'SAKIT', icon: 'heart' };
+    return null;
   }, [reason]);
 
   // Handle upload attachment (simulasi pemilihan dokumen)
@@ -151,9 +176,10 @@ export default function IzinScreen() {
       await addPermission({
           sessionId: selectedSession.id,
           reason: reason.trim(),
-          category: detectedCategory.category,
+          // Tidak terdeteksi dikirim sebagai LAINNYA (kategori yang diterima server)
+          category: detectedCategory?.category ?? 'LAINNYA',
           sentiment: 'netral',
-          aiAnalysis: `Kategori AI: ${detectedCategory.label}`,
+          aiAnalysis: `Kategori AI: ${detectedCategory?.label ?? 'Lainnya'}`,
       });
 
       Alert.alert(
@@ -244,9 +270,12 @@ export default function IzinScreen() {
                 </Text>
               </View>
 
-              <View style={styles.classBadge}>
-                <Text style={styles.classBadgeText}>{selectedSession.className}</Text>
-              </View>
+              {/* Badge kelas hanya bila nama kelas belum ada di judul */}
+              {!selectedSession.courseTitle.endsWith(selectedSession.className) ? (
+                <View style={styles.classBadge}>
+                  <Text style={styles.classBadgeText}>{selectedSession.className}</Text>
+                </View>
+              ) : null}
             </View>
 
             <View style={styles.sessionCardDivider} />
@@ -284,8 +313,8 @@ export default function IzinScreen() {
               activeOpacity={0.7}
             >
               <Text style={styles.dropdownText} numberOfLines={1}>
-                {selectedSession ? `${selectedSession.courseTitle} – Pertemuan ke-${selectedSession.sessionNumber} (${selectedSession.className})`
-                  : selectedClosed ? 'Sesi praktikum telah ditutup. Pengajuan izin baru tidak lagi tersedia.'
+                {selectedSession ? `${selectedSession.courseTitle} – Pertemuan ke-${selectedSession.sessionNumber}`
+                  : selectedBlockedMessage ? selectedBlockedMessage
                     : 'Pilih sesi yang masih menerima pengajuan izin'}
               </Text>
               <Ionicons name="chevron-down" size={18} color="#64748B" />
@@ -390,17 +419,31 @@ export default function IzinScreen() {
             </View>
 
             {/* Pill Terdeteksi */}
-            <View style={styles.detectedBadge}>
-              <Ionicons
-                name={detectedCategory.icon}
-                size={13}
-                color="#E11D48"
-                style={{ marginRight: 5 }}
-              />
-              <Text style={styles.detectedBadgeText}>
-                Terdeteksi: {detectedCategory.label}
-              </Text>
-            </View>
+            {detectedCategory ? (
+              <View style={styles.detectedBadge}>
+                <Ionicons
+                  name={detectedCategory.icon}
+                  size={13}
+                  color="#E11D48"
+                  style={{ marginRight: 5 }}
+                />
+                <Text style={styles.detectedBadgeText}>
+                  Terdeteksi: {detectedCategory.label}
+                </Text>
+              </View>
+            ) : (
+              <View style={[styles.detectedBadge, styles.undetectedBadge]}>
+                <Ionicons
+                  name="help-circle-outline"
+                  size={13}
+                  color="#64748B"
+                  style={{ marginRight: 5 }}
+                />
+                <Text style={[styles.detectedBadgeText, styles.undetectedBadgeText]}>
+                  Belum terdeteksi
+                </Text>
+              </View>
+            )}
 
             <Text style={styles.aiDescription}>
               AI membantu mengelompokkan alasan izin berdasarkan isi alasan yang Anda tulis. Hasil ini bersifat bantuan dan tidak menentukan keputusan akhir.
@@ -470,7 +513,7 @@ export default function IzinScreen() {
                     {item.courseTitle}
                   </Text>
                   <Text style={styles.sessionModalItemSub}>
-                    Pertemuan ke-{item.sessionNumber} ({item.className}) • {item.dateStr}
+                    Pertemuan ke-{item.sessionNumber}
                   </Text>
                 </View>
                 {selectedSession?.id === item.id ? (
@@ -780,6 +823,12 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
     color: '#9F1239',
+  },
+  undetectedBadge: {
+    backgroundColor: '#F1F5F9',
+  },
+  undetectedBadgeText: {
+    color: '#64748B',
   },
   aiDescription: {
     fontSize: 11,

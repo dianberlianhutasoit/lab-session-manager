@@ -14,84 +14,23 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { Lab, Schedule, Session, User } from '@/types';
 import type { UserCoordinates } from '@/hooks/use-location';
-import { useAuth } from '@/context/auth-context';
+import type { MapRoom } from '@/features/maps/room-map';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
-export interface LabActivityData {
-  ongoing: { session: Session; schedule: Schedule } | null;
-  next: { session: Session; schedule: Schedule } | null;
-}
-
 interface LabActivitySheetProps {
-  lab: Lab;
-  activity: LabActivityData;
+  room: MapRoom;
+  /** Lokasi perangkat, dipakai sebagai titik awal rute Google Maps */
   userLocation: UserCoordinates | null;
-  assistants: User[];
-  onClose: () => void;
-  onNavigateToPresensi?: (sessionId: string) => void;
-  onManageLab?: (lab: Lab) => void;
 }
 
-export function getDistanceInMeters(
-  lat1: number,
-  lon1: number,
-  lat2: number,
-  lon2: number
-): number {
-  const R = 6371e3; // Radius bumi dalam meter
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Math.round(R * c);
-}
-
-export function LabActivitySheet({
-  lab,
-  activity,
-  userLocation,
-  assistants,
-  onNavigateToPresensi,
-  onManageLab,
-}: LabActivitySheetProps) {
+/** Panel detail satu ruangan: nama, gedung, alamat, radius, kapasitas (dari rooms/{roomId}). */
+export function LabActivitySheet({ room, userLocation }: LabActivitySheetProps) {
   const insets = useSafeAreaInsets();
-  const { profile } = useAuth();
-  const isAssistant = profile?.role === 'asprak';
-  const canManageLab = profile?.role === 'aslab' || isAssistant;
   const [isExpanded, setIsExpanded] = useState(false);
-
-  // Hitung jarak perangkat ke laboratorium
-  const distance = userLocation
-    ? getDistanceInMeters(
-        userLocation.latitude,
-        userLocation.longitude,
-        lab.latitude,
-        lab.longitude
-      )
-    : null;
-
-  const isWithinRadius = distance !== null ? distance <= (lab.radius || 30) : null;
-  const formattedDistance = distance !== null
-    ? distance >= 1000
-      ? `${(distance / 1000).toFixed(1)} km`
-      : `${distance} m`
-    : '120 m';
-
-  const isOpen = activity.ongoing?.session.status === 'OPEN' || true;
-
-  const ongoingAssistant = activity.ongoing
-    ? assistants.find((a) => a.id === activity.ongoing?.session.assistantId)
-    : null;
 
   // Toggle expand / collapse
   const toggleExpanded = (expand?: boolean) => {
@@ -111,10 +50,8 @@ export function LabActivitySheet({
         },
         onPanResponderRelease: (_, gestureState) => {
           if (gestureState.dy < -25) {
-            // Swipe UP -> Buka detail
             toggleExpanded(true);
           } else if (gestureState.dy > 25) {
-            // Swipe DOWN -> Tutup detail
             toggleExpanded(false);
           }
         },
@@ -127,14 +64,12 @@ export function LabActivitySheet({
     const originParam = userLocation
       ? `&origin=${userLocation.latitude},${userLocation.longitude}`
       : '';
-    const mapsUrl = `https://www.google.com/maps/dir/?api=1${originParam}&destination=${lab.latitude},${lab.longitude}&destination_place_id=${encodeURIComponent(
-      lab.name
-    )}`;
+    const mapsUrl = `https://www.google.com/maps/dir/?api=1${originParam}&destination=${room.latitude},${room.longitude}`;
 
     Linking.openURL(mapsUrl).catch(() => {
       Alert.alert(
         'Buka Google Maps',
-        `Menampilkan koordinat Lab: ${lab.latitude}, ${lab.longitude}`,
+        `Koordinat ${room.name}: ${room.latitude}, ${room.longitude}`,
         [{ text: 'OK' }]
       );
     });
@@ -144,7 +79,7 @@ export function LabActivitySheet({
     <View
       style={[
         styles.sheetCard,
-        { paddingBottom: Math.max(insets.bottom, 16) },
+        { paddingBottom: Math.max(insets.bottom, 24) },
         isExpanded && styles.sheetCardExpanded,
       ]}
       {...panResponder.panHandlers}
@@ -163,49 +98,26 @@ export function LabActivitySheet({
         </View>
       </TouchableOpacity>
 
-      {/* Header Info */}
+      {/* Header: nama ruangan & gedung */}
       <View style={styles.headerRow}>
-        {/* Maroon Square Icon with Database/Server Icon */}
         <View style={styles.iconContainer}>
-          <Ionicons name="server-outline" size={22} color="#FFFFFF" />
+          <Ionicons name="business-outline" size={22} color="#FFFFFF" />
         </View>
 
-        {/* Title & Room/Distance */}
         <View style={styles.headerInfo}>
           <Text style={styles.labTitle} numberOfLines={1}>
-            {lab.name}
+            {room.name}
           </Text>
           <View style={styles.subtitleRow}>
             <Ionicons name="location-sharp" size={13} color="#64102A" />
-            <Text style={styles.subtitleText}>{lab.code || 'D.203'}</Text>
-            <Text style={styles.subtitleDivider}>|</Text>
-            <Ionicons name="navigate-outline" size={13} color="#64748B" />
-            <Text style={styles.subtitleText}>{formattedDistance}</Text>
+            <Text style={styles.subtitleText} numberOfLines={1}>{room.building}</Text>
           </View>
-        </View>
-
-        {/* Status Pill Badge */}
-        <View
-          style={[
-            styles.statusPill,
-            isOpen ? styles.statusPillOpen : styles.statusPillClosed,
-          ]}
-        >
-          <Text
-            style={[
-              styles.statusPillText,
-              isOpen ? styles.statusPillTextOpen : styles.statusPillTextClosed,
-            ]}
-          >
-            ● {isOpen ? 'OPEN' : 'CLOSED'}
-          </Text>
         </View>
       </View>
 
-      {/* Divider */}
       <View style={styles.divider} />
 
-      {/* ================= DETAIL LABORATORIUM (DITAMPILKAN KETIKA DI-SWIPE UP SEBAGAI LIST DENGAN GARIS TIPIS) ================= */}
+      {/* ================= DETAIL RUANGAN (SAAT DI-SWIPE UP) ================= */}
       {isExpanded ? (
         <ScrollView
           style={styles.expandedScrollView}
@@ -213,119 +125,48 @@ export function LabActivitySheet({
           bounces={false}
         >
           <View style={styles.detailListContainer}>
-            <Text style={styles.detailSectionTitle}>Informasi Laboratorium</Text>
+            <Text style={styles.detailSectionTitle}>Informasi Ruangan</Text>
 
             <View style={styles.detailListItem}>
               <View style={styles.detailLabelCol}>
                 <Ionicons name="business-outline" size={15} color="#64102A" style={{ marginRight: 8 }} />
-                <Text style={styles.detailLabel}>Gedung & Ruangan</Text>
+                <Text style={styles.detailLabel}>Gedung</Text>
               </View>
-              <Text style={styles.detailValue}>
-                {lab.building} ({lab.code || '-'})
-              </Text>
+              <Text style={styles.detailValue}>{room.building}</Text>
             </View>
+
+            {room.address ? (
+              <View style={[styles.detailListItem, { alignItems: 'flex-start' }]}>
+                <View style={[styles.detailLabelCol, { marginTop: 2 }]}>
+                  <Ionicons name="map-outline" size={15} color="#64102A" style={{ marginRight: 8 }} />
+                  <Text style={styles.detailLabel}>Alamat</Text>
+                </View>
+                <Text style={[styles.detailValue, styles.detailValueWrap]}>{room.address}</Text>
+              </View>
+            ) : null}
 
             <View style={styles.detailListItem}>
               <View style={styles.detailLabelCol}>
                 <Ionicons name="radio-outline" size={15} color="#64102A" style={{ marginRight: 8 }} />
-                <Text style={styles.detailLabel}>Radius Geofence</Text>
+                <Text style={styles.detailLabel}>Radius Presensi</Text>
               </View>
-              <Text style={styles.detailValue}>{lab.radius || 30} meter</Text>
+              <Text style={styles.detailValue}>{room.radiusMeters} meter</Text>
             </View>
 
-            <View style={styles.detailListItem}>
-              <View style={styles.detailLabelCol}>
-                <Ionicons name="people-outline" size={15} color="#64102A" style={{ marginRight: 8 }} />
-                <Text style={styles.detailLabel}>Kapasitas</Text>
-              </View>
-              <Text style={styles.detailValue}>
-                {lab.capacity ? `${lab.capacity} Praktikan` : '40 Praktikan'}
-              </Text>
-            </View>
-
-            <View style={styles.detailListItem}>
-              <View style={styles.detailLabelCol}>
-                <Ionicons name="location-outline" size={15} color="#64102A" style={{ marginRight: 8 }} />
-                <Text style={styles.detailLabel}>Jarak & Status</Text>
-              </View>
-              <View style={styles.distanceBadgeRow}>
-                <Text style={styles.detailValue}>
-                  {distance !== null ? `${distance} m` : '120 m'}
-                </Text>
-                <View
-                  style={[
-                    styles.geoStatusBadge,
-                    isWithinRadius
-                      ? styles.geoStatusBadgeInside
-                      : styles.geoStatusBadgeOutside,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.geoStatusBadgeText,
-                      isWithinRadius
-                        ? styles.geoStatusBadgeTextInside
-                        : styles.geoStatusBadgeTextOutside,
-                    ]}
-                  >
-                    {isWithinRadius ? 'Dalam Radius' : 'Di Luar Radius'}
-                  </Text>
-                </View>
-              </View>
-            </View>
-
-            {ongoingAssistant ? (
+            {room.capacity ? (
               <View style={styles.detailListItem}>
                 <View style={styles.detailLabelCol}>
-                  <Ionicons name="person-outline" size={15} color="#64102A" style={{ marginRight: 8 }} />
-                  <Text style={styles.detailLabel}>Asisten Jaga</Text>
+                  <Ionicons name="people-outline" size={15} color="#64102A" style={{ marginRight: 8 }} />
+                  <Text style={styles.detailLabel}>Kapasitas</Text>
                 </View>
-                <Text style={styles.detailValue}>{ongoingAssistant.name}</Text>
-              </View>
-            ) : null}
-
-            {lab.description ? (
-              <View style={[styles.detailListItem, { alignItems: 'flex-start' }]}>
-                <View style={[styles.detailLabelCol, { marginTop: 2 }]}>
-                  <Ionicons name="information-circle-outline" size={15} color="#64102A" style={{ marginRight: 8 }} />
-                  <Text style={styles.detailLabel}>Keterangan</Text>
-                </View>
-                <Text style={[styles.detailValue, { flex: 1, textAlign: 'right' }]}>
-                  {lab.description}
-                </Text>
+                <Text style={styles.detailValue}>{room.capacity} orang</Text>
               </View>
             ) : null}
           </View>
-
-          {/* Tombol Presensi praktikan jika sesi sedang terbuka */}
-          {!isAssistant &&
-          activity.ongoing?.session.status === 'OPEN' &&
-          onNavigateToPresensi ? (
-            <TouchableOpacity
-              style={styles.presensiActionBtn}
-              onPress={() => onNavigateToPresensi(activity.ongoing!.session.id)}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="qr-code-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
-              <Text style={styles.presensiActionBtnText}>Buka Layar Presensi</Text>
-            </TouchableOpacity>
-          ) : null}
-
-          {/* Tombol Kelola untuk Asisten / Aslab */}
-          {canManageLab && onManageLab ? (
-            <TouchableOpacity
-              style={styles.manageLabActionBtn}
-              onPress={() => onManageLab(lab)}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="settings-outline" size={18} color="#64102A" style={{ marginRight: 8 }} />
-              <Text style={styles.manageLabActionBtnText}>Kelola Laboratorium</Text>
-            </TouchableOpacity>
-          ) : null}
         </ScrollView>
       ) : null}
 
-      {/* ================= HANYA TOMBOL NAVIGASI ================= */}
+      {/* ================= TOMBOL NAVIGASI ================= */}
       <View style={styles.actionsRow}>
         <TouchableOpacity
           style={styles.navigasiButton}
@@ -366,7 +207,7 @@ const styles = StyleSheet.create({
     borderColor: '#F3E8E8',
   },
   sheetCardExpanded: {
-    maxHeight: 520,
+    maxHeight: 560,
   },
   dragHandleTouchArea: {
     alignItems: 'center',
@@ -406,6 +247,7 @@ const styles = StyleSheet.create({
   },
   headerInfo: {
     flex: 1,
+    marginRight: 8,
   },
   labTitle: {
     fontSize: 16,
@@ -422,31 +264,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#64748B',
     fontWeight: '500',
-  },
-  subtitleDivider: {
-    color: '#CBD5E1',
-    marginHorizontal: 3,
-  },
-  statusPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  statusPillOpen: {
-    backgroundColor: '#DCFCE7',
-  },
-  statusPillClosed: {
-    backgroundColor: '#F1F5F9',
-  },
-  statusPillText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  statusPillTextOpen: {
-    color: '#16A34A',
-  },
-  statusPillTextClosed: {
-    color: '#64748B',
+    flexShrink: 1,
   },
   divider: {
     height: 1,
@@ -454,7 +272,7 @@ const styles = StyleSheet.create({
     marginVertical: 10,
   },
   expandedScrollView: {
-    maxHeight: 250,
+    maxHeight: 270,
     marginBottom: 10,
   },
   detailListContainer: {
@@ -489,63 +307,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#1E293B',
   },
-  distanceBadgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  geoStatusBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  geoStatusBadgeInside: {
-    backgroundColor: '#DCFCE7',
-  },
-  geoStatusBadgeOutside: {
-    backgroundColor: '#FEE2E2',
-  },
-  geoStatusBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  geoStatusBadgeTextInside: {
-    color: '#16A34A',
-  },
-  geoStatusBadgeTextOutside: {
-    color: '#DC2626',
-  },
-  presensiActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#791636',
-    paddingVertical: 10,
-    borderRadius: 12,
-    marginTop: 4,
-    marginBottom: 6,
-  },
-  presensiActionBtnText: {
-    color: '#FFFFFF',
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  manageLabActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1.5,
-    borderColor: '#791636',
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 10,
-    borderRadius: 12,
-    marginTop: 4,
-    marginBottom: 6,
-  },
-  manageLabActionBtnText: {
-    color: '#791636',
-    fontSize: 12.5,
-    fontWeight: '700',
+  detailValueWrap: {
+    flex: 1,
+    textAlign: 'right',
+    marginLeft: 12,
+    lineHeight: 18,
   },
   actionsRow: {
     flexDirection: 'row',

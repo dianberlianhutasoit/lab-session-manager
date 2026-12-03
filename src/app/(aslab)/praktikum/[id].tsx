@@ -22,7 +22,6 @@ import {
   type ClassOption,
 } from '@/features/aslab/components/AslabSessionFormModal';
 import { buildRoomOptions, getLabPlace, toRoomOption } from '@/features/aslab/lab-place';
-import { useSessionContext } from '@/context/session-context';
 import type { CourseFormInput } from '@/features/aslab/types';
 import type { LabDoc } from '@/types';
 
@@ -82,13 +81,23 @@ function pickCourseIcon(name: string): IconName {
 
 export default function AslabPraktikumDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { courses, labs, labMembers, sessions, createLab, deleteLab, updateCourse } = useAslab();
-  const { rooms: masterRooms } = useSessionContext();
+  const {
+    courses,
+    rooms,
+    labs,
+    labMembers,
+    sessions,
+    createLab,
+    deleteLab,
+    updateCourse,
+    deleteCourse,
+  } = useAslab();
 
   const [addClassOpen, setAddClassOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
 
   const course = useMemo(() => courses.find((c) => c.id === id), [courses, id]);
+  const roomsById = useMemo(() => new Map(rooms.map((room) => [room.id, room])), [rooms]);
 
   const classRows = useMemo<ClassRow[]>(() => {
     const activeMembers = labMembers.filter((m) => m.isActive !== false);
@@ -111,13 +120,13 @@ export default function AslabPraktikumDetailScreen() {
 
         return {
           lab,
-          ...getLabPlace(lab),
+          ...getLabPlace(lab, roomsById),
           praktikanCount,
           asprakCount,
           status,
         };
       });
-  }, [labs, labMembers, id]);
+  }, [labs, labMembers, id, roomsById]);
 
   const totals = useMemo(() => {
     const classIds = new Set(classRows.map((r) => r.lab.id));
@@ -128,8 +137,8 @@ export default function AslabPraktikumDetailScreen() {
     };
   }, [classRows, labMembers]);
 
-  // Daftar lab terdaftar (unik per nama lab) untuk rekomendasi kolom Lab.
-  const roomOptions = useMemo(() => buildRoomOptions(masterRooms), [masterRooms]);
+  // Laboratorium aktif (halaman Laboratorium) untuk rekomendasi kolom Lab.
+  const roomOptions = useMemo(() => buildRoomOptions(rooms), [rooms]);
 
   // Kelas yang sudah ada pada praktikum ini (untuk mencegah nama kelas ganda).
   const classOptions = useMemo<ClassOption[]>(() => {
@@ -137,9 +146,9 @@ export default function AslabPraktikumDetailScreen() {
     return classRows.map((row) => {
       const label =
         prefix && row.lab.name.startsWith(prefix) ? row.lab.name.slice(prefix.length) : row.lab.name;
-      return { labId: row.lab.id, label, room: toRoomOption(row.lab) };
+      return { labId: row.lab.id, label, room: toRoomOption(row.lab, roomsById) };
     });
-  }, [classRows, course]);
+  }, [classRows, course, roomsById]);
 
   const goBack = () => {
     if (router.canGoBack()) router.back();
@@ -160,14 +169,14 @@ export default function AslabPraktikumDetailScreen() {
     );
   }
 
-  const rooms = Array.from(new Set(classRows.map((r) => r.labName).filter(Boolean)));
+  const labNames = Array.from(new Set(classRows.map((r) => r.labName).filter(Boolean)));
   // Ruangan berasal dari kelas; baris ini disembunyikan selama belum ada kelas berruangan.
   const roomLabel =
-    rooms.length === 0
+    labNames.length === 0
       ? null
-      : rooms.length <= 2
-        ? rooms.join(', ')
-        : `${rooms.slice(0, 2).join(', ')} +${rooms.length - 2}`;
+      : labNames.length <= 2
+        ? labNames.join(', ')
+        : `${labNames.slice(0, 2).join(', ')} +${labNames.length - 2}`;
 
   const grace = course.attendanceConfig?.gracePeriodMinutes;
   const fine = course.attendanceConfig?.lateFineAmount;
@@ -192,16 +201,17 @@ export default function AslabPraktikumDetailScreen() {
   ];
 
   /**
-   * Tambah Kelas = membuat dokumen `labs` untuk kelas baru:
-   * gedung (building), lab (location.address) beserta titik geofence lab terpilih,
-   * dan aturan keterlambatan praktikum. Jadwal pertemuan dibuat lewat Tambah Sesi.
+   * Tambah Kelas = membuat dokumen `labs` untuk kelas baru yang ditempatkan di satu
+   * laboratorium (roomId). Gedung, nama lab, dan titik geofence disalin dari laboratorium
+   * tersebut, ditambah aturan keterlambatan praktikum. Jadwal dibuat lewat Tambah Sesi.
    */
   const handleAddClass = async (values: ClassFormValues) => {
     await createLab({
       courseId: course.id,
       roomId: values.room.key,
+      // Kontrak V2: labs.name hanya nama kelas (mis. "A1"); label lengkap dibentuk di UI
       name: values.className.trim(),
-      building: values.building,
+      building: values.room.building,
       address: values.room.name,
       latitude: values.room.latitude,
       longitude: values.room.longitude,
@@ -213,6 +223,20 @@ export default function AslabPraktikumDetailScreen() {
 
   /** Hapus kelas setelah konfirmasi (soft delete: kelas disembunyikan, data riwayat tetap ada). */
   const confirmDeleteClass = (labId: string, name: string) => {
+    // Kelas dengan sesi terjadwal/berlangsung ditolak (aturan yang sama dijaga di aslab-context)
+    const pending = sessions.filter(
+      (sess) => sess.labId === labId && (sess.status === 'SCHEDULED' || sess.status === 'OPEN')
+    );
+    if (pending.length > 0) {
+      const hasOpen = pending.some((sess) => sess.status === 'OPEN');
+      notify(
+        'Kelas masih memiliki sesi',
+        hasOpen
+          ? `Kelas "${name}" sedang memiliki sesi berlangsung. Tutup sesi tersebut terlebih dahulu.`
+          : `Kelas "${name}" masih memiliki ${pending.length} sesi terjadwal. Hapus sesi tersebut di Detail Kelas terlebih dahulu.`
+      );
+      return;
+    }
     const message = `Kelas "${name}" akan dihapus dari praktikum ini. Riwayat sesi dan presensi tetap tersimpan.`;
     const run = async () => {
       try {
@@ -233,6 +257,34 @@ export default function AslabPraktikumDetailScreen() {
 
   const handleEditCourse = async (input: CourseFormInput) => {
     await updateCourse(course.id, input);
+  };
+
+  /** Hapus praktikum (soft delete). Hanya bila tidak ada kelas aktif. */
+  const confirmDeleteCourse = () => {
+    if (classRows.length > 0) {
+      notify(
+        'Praktikum masih memiliki kelas',
+        `Ada ${classRows.length} kelas pada praktikum ini. Hapus kelas tersebut terlebih dahulu.`
+      );
+      return;
+    }
+    const message = `Praktikum "${course.name}" akan dihapus dan tidak bisa dipilih lagi. Riwayat sesi, presensi, dan denda tetap tersimpan.`;
+    const run = async () => {
+      try {
+        await deleteCourse(course.id);
+        goBack();
+      } catch (err) {
+        notify('Gagal menghapus praktikum', err instanceof Error ? err.message : 'Coba lagi beberapa saat.');
+      }
+    };
+    if (Platform.OS === 'web') {
+      if (window.confirm(`Hapus Praktikum\n\n${message}`)) void run();
+      return;
+    }
+    Alert.alert('Hapus Praktikum', message, [
+      { text: 'Batal', style: 'cancel' },
+      { text: 'Hapus', style: 'destructive', onPress: () => void run() },
+    ]);
   };
 
   return (
@@ -298,6 +350,15 @@ export default function AslabPraktikumDetailScreen() {
               </Text>
             </TouchableOpacity>
           ))}
+          <TouchableOpacity
+            style={[styles.actionBtn, styles.deleteActionBtn]}
+            onPress={confirmDeleteCourse}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel={`Hapus praktikum ${course.name}`}
+          >
+            <Ionicons name="trash-outline" size={18} color="#B91C1C" />
+          </TouchableOpacity>
         </View>
 
         {/* ================= KELAS PRAKTIKUM ================= */}
@@ -546,6 +607,16 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 6,
     elevation: 3,
+  },
+  // Tombol hapus praktikum: ringkas (ikon saja) agar dua tombol utama tetap lega
+  deleteActionBtn: {
+    flex: 0,
+    paddingHorizontal: s(14),
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    shadowOpacity: 0,
+    elevation: 0,
   },
   actionText: {
     flexShrink: 1,

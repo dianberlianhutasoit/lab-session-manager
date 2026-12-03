@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Stack, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import {
   ActivityIndicator,
@@ -20,8 +20,10 @@ import { SessionQRModal } from '@/components/asisten/session-qr-modal';
 import { confirmSessionStatusChange } from '@/components/asisten/session-card';
 import { isAsprakAssignedToSession } from '@/features/asprak/asprak-dashboard-helpers';
 import { isAsprakRole } from '@/features/asprak/role-utils';
-import type { SessionStatus } from '@/types';
+import type { RoomDoc, Schedule, Session, SessionStatus } from '@/types';
 import { BatikBackground } from '@/components/common/batik-background';
+import { getLeaveBlockReason } from '@/utils/leave-eligibility';
+import { formatClassTitle } from '@/utils/class-title';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -70,6 +72,39 @@ function formatTime(timeStr?: string) {
   return timeStr.replace(':', '.');
 }
 
+interface SessionPlace {
+  roomId?: string;
+  roomName?: string;
+  building?: string;
+  address?: string;
+  radiusMeters?: number;
+}
+
+/**
+ * Lokasi sesi dari ruangan (`rooms` lewat `session.roomId`), bukan dari nama kelas.
+ * Radius memakai snapshot sesi bila sudah dibuka (yang dipakai server saat presensi),
+ * selain itu radius ruangan saat ini.
+ */
+function getSessionPlace(session: Session, schedule: Schedule, rooms: RoomDoc[]): SessionPlace {
+  const room = session.roomId ? rooms.find((item) => item.id === session.roomId) : undefined;
+  const address = room?.address?.trim();
+  return {
+    roomId: session.roomId,
+    roomName: room?.name || schedule.roomName,
+    building: room?.building || schedule.building,
+    address: address || undefined,
+    radiusMeters: session.snapshot?.radiusMeters ?? room?.radiusMeters,
+  };
+}
+
+// "Lab A · Gedung Laboratorium"; kosong bila ruangan tidak diketahui
+function formatPlaceLabel(place: SessionPlace): string {
+  return [place.roomName, place.building && place.building !== place.roomName ? place.building : undefined]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+
 export default function SessionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
@@ -87,8 +122,15 @@ export default function SessionDetailScreen() {
     getSessionAttendanceRecords,
     getSessionLeaveRequests,
     labMembers,
+    rooms,
   } = useSessionContext();
   const { profile } = useAuth();
+  // Waktu acuan syarat izin (tombol Ajukan Izin), diperbarui tiap menit
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const [showQRModal, setShowQRModal] = useState(false);
   const [showMonitoringModal, setShowMonitoringModal] = useState(false);
@@ -178,6 +220,12 @@ export default function SessionDetailScreen() {
   const canOpen = assigned && hasRequiredData && !isUpdating && session.status === 'SCHEDULED';
   const canClose = assigned && hasRequiredData && !isUpdating && isOpen;
 
+  // Lokasi dari ruangan sesi (dipakai tampilan asprak dan praktikan)
+  const place = getSessionPlace(session, schedule, rooms);
+  const placeLabel = formatPlaceLabel(place) || 'Lokasi belum diatur';
+  const radiusLabel = place.radiusMeters != null ? `${place.radiusMeters} m` : undefined;
+  const classTitle = formatClassTitle(schedule.courseName, schedule.className, schedule.title);
+
   // ==========================================
   // HANDLERS UNTUK ASISTEN PRAKTIKUM
   // ==========================================
@@ -223,7 +271,6 @@ export default function SessionDetailScreen() {
     const formattedDate = formatDateIndo(schedule.date) || 'Senin, 28 Apr 2025';
     const startTime = formatTime(schedule.startTime) || '08.00';
     const endTime = formatTime(schedule.endTime) || '10.00';
-    const roomName = schedule.room || 'Lab. Fisika 1';
     const sessionNumber = schedule.sessionNumber ?? 3;
 
     return (
@@ -279,11 +326,11 @@ export default function SessionDetailScreen() {
 
               <View style={styles.cardHeaderTitleCol}>
                 <Text style={styles.courseTitle} numberOfLines={1}>
-                  {schedule.title}
+                  {classTitle}
                 </Text>
-                <Text style={styles.classSubtitle}>
-                  {schedule.className || 'Kelas A'}
-                </Text>
+                {schedule.topic && schedule.topic !== classTitle ? (
+                  <Text style={styles.classSubtitle}>{schedule.topic}</Text>
+                ) : null}
               </View>
             </View>
 
@@ -312,14 +359,30 @@ export default function SessionDetailScreen() {
                 </View>
               </View>
 
-              {/* 3. Laboratorium */}
+              {/* 3. Laboratorium (ruangan sesi) */}
               <View style={styles.specItemRow}>
                 <View style={styles.specLabelGroup}>
                   <Ionicons name="flask-outline" size={18} color={COLOR_TEXT_MUTED} />
                   <Text style={styles.specLabel}>Laboratorium</Text>
                 </View>
-                <Text style={styles.specValueDark}>{roomName}</Text>
+                <View style={styles.scheduleValueCol}>
+                  <Text style={styles.specValueDark}>{placeLabel}</Text>
+                  {place.address ? (
+                    <Text style={styles.specValueMuted}>{place.address}</Text>
+                  ) : null}
+                </View>
               </View>
+
+              {/* 3b. Radius presensi (snapshot sesi bila sudah dibuka) */}
+              {radiusLabel ? (
+                <View style={styles.specItemRow}>
+                  <View style={styles.specLabelGroup}>
+                    <Ionicons name="navigate-circle-outline" size={18} color={COLOR_TEXT_MUTED} />
+                    <Text style={styles.specLabel}>Radius Presensi</Text>
+                  </View>
+                  <Text style={styles.specValueDark}>{radiusLabel}</Text>
+                </View>
+              ) : null}
 
               {/* 4. Status Sesi */}
               <View style={styles.specItemRow}>
@@ -579,13 +642,15 @@ export default function SessionDetailScreen() {
       : undefined;
 
   const hasAttended = attendanceRecord !== undefined;
-  const courseTitle = schedule.title || 'Data tidak ditemukan';
+  const courseTitle = classTitle || 'Data tidak ditemukan';
   const sessionNumberText =
     schedule.sessionNumber != null ? `Pertemuan ${schedule.sessionNumber}` : 'Data tidak ditemukan';
-  const topicText = schedule.topic || 'Data tidak ditemukan';
-  const bannerSubtitle = `${sessionNumberText} – ${topicText}`;
+  // Topik hanya ditambahkan bila berbeda dari "Pertemuan N" (judul default sesi)
+  const topicText = schedule.topic?.trim();
+  const bannerSubtitle = topicText && topicText.toLowerCase() !== sessionNumberText.toLowerCase()
+    ? `${sessionNumberText} – ${topicText}`
+    : sessionNumberText;
   const assistantName = assistantUser?.name || 'Data tidak ditemukan';
-  const roomName = schedule.room || 'Data tidak ditemukan';
 
   const formattedDate = formatDateIndo(schedule.date);
   const timeRange =
@@ -602,15 +667,17 @@ export default function SessionDetailScreen() {
     router.push(`/praktikan/presensi?id=${session.id}` as Href);
   };
 
+  // roomId dikirim agar peta bisa fokus ke ruangan sesi (fokus marker dikerjakan di P5)
   const handleLihatLokasiLab = () => {
-    router.push('/maps' as Href);
+    router.push((place.roomId ? { pathname: '/maps', params: { roomId: place.roomId } } : '/maps') as Href);
   };
 
   const handleAjukanIzin = () => {
     router.push({ pathname: '/praktikan/izin', params: { sessionId: session.id } });
   };
+  // Aturan sama dengan form izin dan server: belum ditutup/berakhir, maks. 7 hari ke depan, belum presensi
   const canSubmitLeave = profile?.role === 'praktikan' &&
-    (session.status === 'SCHEDULED' || session.status === 'OPEN') &&
+    !getLeaveBlockReason(session, profile.id, attendance, now) &&
     labMembers.some(member => member.labId === session.labId && member.userId === profile.id &&
       member.role === 'praktikan' && member.isActive === true) &&
     !getSessionLeaveRequests(session.id).some(request => request.userId === profile.id);
@@ -694,7 +761,15 @@ export default function SessionDetailScreen() {
             <Ionicons name="location-outline" size={20} color={COLOR_TEXT_MUTED} />
             <View style={styles.infoCol}>
               <Text style={styles.infoLabel}>Lokasi Laboratorium</Text>
-              <Text style={styles.infoValue}>{roomName}</Text>
+              <Text style={styles.infoValue}>{placeLabel}</Text>
+              {place.address ? (
+                <Text style={styles.statusSubtext}>{place.address}</Text>
+              ) : null}
+              {radiusLabel ? (
+                <Text style={styles.statusSubtext}>
+                  Presensi dalam radius {radiusLabel} dari ruangan
+                </Text>
+              ) : null}
             </View>
           </View>
 
@@ -935,6 +1010,14 @@ const styles = StyleSheet.create({
   },
   scheduleValueCol: {
     alignItems: 'flex-end',
+    flexShrink: 1,
+    marginLeft: s(12),
+  },
+  specValueMuted: {
+    fontSize: s(12),
+    color: COLOR_TEXT_MUTED,
+    textAlign: 'right',
+    marginTop: s(2),
   },
 
   /* Status Pill Badge */

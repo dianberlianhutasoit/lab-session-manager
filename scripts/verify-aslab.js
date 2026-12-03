@@ -391,16 +391,22 @@ assert(
 // ============================================================
 console.log(`\n${bold}4. Bulk Insert Lab, Praktikan & Asprak — CSV/XLSX & Duplikasi (ASL-07..10)${reset}`);
 
-// Uji round-trip XLSX binary untuk Bulk 1 (Lab)
+// Uji round-trip XLSX binary untuk Bulk 1 (Kelas): name, roomId, roomName, building, grace, fine
 const labSpec = bulkUtils.getTemplateSpec('labs');
+const roomsFixture = [
+  { id: 'room-201', name: 'Ruang 201', building: 'Gedung E', latitude: -6.9175, longitude: 107.6191, radiusMeters: 30, isActive: true, createdAt: '' },
+  { id: 'room-202', name: 'Ruang 202', building: 'Gedung E', latitude: -6.9176, longitude: 107.6192, radiusMeters: 30, isActive: true, createdAt: '' },
+];
+const labContext = { rooms: roomsFixture, courseName: 'Basis Data' };
 const labWb = XLSX.utils.book_new();
 XLSX.utils.book_append_sheet(
   labWb,
   XLSX.utils.aoa_to_sheet([
     labSpec.headers,
-    ...labSpec.sampleRows,
-    ['Lab Pemrograman A', 'Gedung Fasilkom', 'Ruang 203', -6.9177, 107.6193, 30, 15, 10000], // Duplikat intra-file
-    ['Lab Invalid', 'Gedung Fasilkom', 'Ruang 204', -6.9177, 107.6193, '30abc', '-5', '10.5'], // Invalid angka/negatif
+    ['A1', 'room-201', '', '', 15, 10000], // Valid via roomId
+    ['Basis Data - B1', '', 'Ruang 202', 'Gedung E', 15, 15000], // Bentrok dengan kelas eksisting "B1" (awalan praktikum dibuang)
+    ['A1', '', 'Ruang 202', 'Gedung E', 15, 10000], // Duplikat intra-file
+    ['A3', '', 'Ruang 999', '', '-5', '10.5'], // Ruangan tidak ada + toleransi negatif + denda pecahan
   ]),
   labSpec.sheetName
 );
@@ -412,39 +418,43 @@ const labRecords = XLSX.utils.sheet_to_json(parsedLabWb.Sheets[parsedLabWb.Sheet
 });
 
 const existingLabsFixture = [
-  { id: 'lab-existing', courseId: 'course-if101', name: 'Lab Pemrograman B', isActive: true },
+  { id: 'lab-existing', courseId: 'course-if101', name: 'B1', isActive: true },
 ];
 const parsedLabRows = bulkUtils.parseLabRowsFromRecords(
   labRecords,
   existingLabsFixture,
-  'course-if101'
+  'course-if101',
+  undefined,
+  labContext
 );
 const [defaultedMaster] = bulkUtils.parseLabRowsFromRecords(
-  [{ name: 'A2', roomId: 'room-aktif' }], [], 'course-if101',
-  { gracePeriodMinutes: 0, lateFineAmount: 7500 }
+  [{ name: 'A2', roomId: 'room-201' }], [], 'course-if101',
+  { gracePeriodMinutes: 0, lateFineAmount: 7500 },
+  labContext
 );
 assert(
-  defaultedMaster.roomId === 'room-aktif' && defaultedMaster.gracePeriodMinutes === '0' &&
-    defaultedMaster.lateFineAmount === '7500',
-  'Bulk 1 menyimpan ID ruangan dan memakai default course termasuk toleransi nol'
+  defaultedMaster.roomId === 'room-201' && defaultedMaster.roomName === 'Ruang 201' &&
+    defaultedMaster.gracePeriodMinutes === '0' && defaultedMaster.lateFineAmount === '7500',
+  'Bulk 1 mengisi ruangan dari master dan memakai default course termasuk toleransi nol'
 );
 assert(
   parsedLabRows.length === 4 && parsedLabRows[0].errors.length === 0,
-  'ASL-07: Bulk 1 XLSX mem-parse baris lab valid tanpa error'
+  'ASL-07: Bulk 1 XLSX mem-parse baris kelas valid tanpa error'
 );
 assert(
-  parsedLabRows[1].errors.some((e) => e.toLowerCase().includes('sudah terdaftar')),
-  'ASL-10: Bulk 1 mendeteksi duplikat terhadap lab aktif eksisting',
+  parsedLabRows[1].roomId === 'room-202' &&
+    parsedLabRows[1].errors.some((e) => e.toLowerCase().includes('sudah terdaftar')),
+  'ASL-10: Bulk 1 mencocokkan ruangan via nama + gedung dan mendeteksi kelas aktif eksisting',
   JSON.stringify(parsedLabRows[1].errors)
 );
 assert(
-  parsedLabRows[2].errors.some((e) => e.toLowerCase().includes('duplikat nama lab')),
-  'ASL-10: Bulk 1 mendeteksi duplikat nama lab di dalam satu file',
+  parsedLabRows[2].errors.some((e) => e.toLowerCase().includes('duplikat nama kelas')),
+  'ASL-10: Bulk 1 mendeteksi duplikat nama kelas di dalam satu file',
   JSON.stringify(parsedLabRows[2].errors)
 );
 assert(
   parsedLabRows[3].errors.length >= 3,
-  'ASL-10: Bulk 1 menolak angka parsial ("30abc"), toleransi negatif ("-5"), dan denda pecahan ("10.5")',
+  'ASL-10: Bulk 1 menolak ruangan tidak dikenal, toleransi negatif ("-5"), dan denda pecahan ("10.5")',
   JSON.stringify(parsedLabRows[3].errors)
 );
 
@@ -453,12 +463,13 @@ const editedLabRows = bulkUtils.validateBulkLabRows(
   parsedLabRows.map((row, idx) => {
     if (idx === 1 || idx === 2) return { ...row, decision: 'denied' };
     if (idx === 3) {
-      return { ...row, radiusMeters: '40', gracePeriodMinutes: '10', lateFineAmount: '12000' };
+      return { ...row, roomId: 'room-202', gracePeriodMinutes: '10', lateFineAmount: '12000' };
     }
     return row;
   }),
   existingLabsFixture,
-  'course-if101'
+  'course-if101',
+  labContext
 );
 const readyToCommitLabs = editedLabRows.filter(
   (r) => r.decision === 'accepted' && r.errors.length === 0
@@ -506,8 +517,36 @@ assert(
 );
 assert(
   parsedPraktikanRows[3].errors.some((e) => e.includes('bukan "praktikan"')) &&
-    parsedPraktikanRows[4].errors.some((e) => e.includes('belum ditemukan')),
+    parsedPraktikanRows[4].errors.some((e) => e.includes('belum terdaftar')),
   'ASL-10: Bulk 2 menolak role tidak sesuai dan akun tidak ditemukan'
+);
+
+// Satu praktikan hanya boleh di satu kelas per praktikum
+const courseConflicts = bulkUtils.findPraktikanCourseConflicts(
+  'lab-a1',
+  [
+    { id: 'lab-a1', courseId: 'course-bd', name: 'A1', isActive: true },
+    { id: 'lab-a2', courseId: 'course-bd', name: 'A2', isActive: true },
+    { id: 'lab-x1', courseId: 'course-lain', name: 'X1', isActive: true },
+  ],
+  [
+    { labId: 'lab-a2', userId: 'user-mhs-1', role: 'praktikan', isActive: true },
+    { labId: 'lab-x1', userId: 'user-mhs-2', role: 'praktikan', isActive: true },
+  ],
+  'Basis Data'
+);
+const conflictRows = bulkUtils.parseMemberRowsFromRecords(
+  [{ email: 'mhs1@test.com' }, { email: 'mhs2@test.com' }],
+  'praktikan',
+  usersFixture,
+  [],
+  courseConflicts
+);
+assert(
+  courseConflicts.get('user-mhs-1') === 'Basis Data - A2' &&
+    conflictRows[0].errors.some((e) => e.includes('satu kelas per praktikum')) &&
+    conflictRows[1].errors.length === 0,
+  'Bulk 2 menolak praktikan yang sudah di kelas lain pada praktikum yang sama'
 );
 
 const asprakRecords = [

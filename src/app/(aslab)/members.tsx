@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -20,6 +20,7 @@ import { AslabHeader } from '@/components/aslab/aslab-header';
 import { AslabSelectField, type SelectOption } from '@/components/aslab/aslab-select-field';
 import { useSessionContext } from '@/context/session-context';
 import { useAslab } from '@/features/aslab/aslab-context';
+import { formatLabPlace } from '@/features/aslab/lab-place';
 import type { LabMemberDoc } from '@/types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -56,7 +57,14 @@ export default function AslabMembersScreen() {
   // Tampilan: sumber data yang sama dengan halaman Lab & Detail Lab (session-context)
   const { labs, labMembers, users } = useSessionContext();
   // Aksi pemindahan, penempatan, dan ubah role (semua aslab boleh mengelola semua lab)
-  const { labs: aslabLabs, transferMember, assignMember, updateUserRole } = useAslab();
+  const {
+    labs: aslabLabs,
+    courses,
+    rooms,
+    transferMember,
+    assignMember,
+    updateUserRole,
+  } = useAslab();
 
   const listRef = useRef<FlatList<MemberRow>>(null);
   const [roleTab, setRoleTab] = useState<RoleTab>('praktikan');
@@ -80,6 +88,35 @@ export default function AslabMembersScreen() {
   const labMap = useMemo(() => new Map(labs.map((l) => [l.id, l])), [labs]);
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
 
+  // Identitas kelas: "Nama Praktikum - A1" + "Gedung · Ruangan" (nama kelas saja ambigu antarpraktikum)
+  const classInfo = useMemo(() => {
+    const courseMap = new Map(courses.map((c) => [c.id, c]));
+    const roomsById = new Map(rooms.map((r) => [r.id, r]));
+    return new Map(
+      aslabLabs.map((lab) => {
+        const courseName = lab.courseId ? courseMap.get(lab.courseId)?.name : undefined;
+        const label =
+          courseName && !lab.name.startsWith(courseName) ? `${courseName} - ${lab.name}` : lab.name;
+        const place = formatLabPlace(lab, roomsById);
+        return [lab.id, { label, place: place === '-' ? undefined : place }];
+      })
+    );
+  }, [aslabLabs, courses, rooms]);
+
+  const classLabel = useCallback(
+    (labId: string) => classInfo.get(labId)?.label ?? labMap.get(labId)?.name ?? labId,
+    [classInfo, labMap]
+  );
+
+  const classOption = useCallback(
+    (labId: string): SelectOption => ({
+      value: labId,
+      label: classLabel(labId),
+      subLabel: classInfo.get(labId)?.place,
+    }),
+    [classInfo, classLabel]
+  );
+
   // Semua keanggotaan aktif (satu baris per anggota per lab)
   const allRows = useMemo<MemberRow[]>(
     () =>
@@ -95,11 +132,11 @@ export default function AslabMembersScreen() {
             name: user?.name ?? m.userId,
             nim: user?.nim,
             email: user?.email ?? '-',
-            labName: labMap.get(m.labId)?.name ?? 'Laboratorium',
+            labName: classLabel(m.labId),
           };
         })
         .sort((a, b) => a.name.localeCompare(b.name)),
-    [labMembers, userMap, labMap]
+    [labMembers, userMap, classLabel]
   );
 
   const roleCounts = useMemo(
@@ -140,21 +177,18 @@ export default function AslabMembersScreen() {
   );
 
   const fromLabOptions = useMemo<SelectOption[]>(
-    () =>
-      [...memberLabIds].map((labId) => ({
-        value: labId,
-        label: labMap.get(labId)?.name ?? labId,
-      })),
-    [memberLabIds, labMap]
+    () => [...memberLabIds].map(classOption),
+    [memberLabIds, classOption]
   );
 
-  // Lab tujuan: semua lab aktif, selain lab yang sudah diikuti anggota
+  // Kelas tujuan: semua kelas aktif, selain kelas yang sudah diikuti anggota
   const toLabOptions = useMemo<SelectOption[]>(
     () =>
       aslabLabs
         .filter((l) => l.isActive !== false && !memberLabIds.has(l.id))
-        .map((l) => ({ value: l.id, label: l.name })),
-    [aslabLabs, memberLabIds]
+        .map((l) => classOption(l.id))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    [aslabLabs, memberLabIds, classOption]
   );
 
   const canMove = Boolean(moveUserId && moveFromLabId && moveToLabId && !moving);
@@ -187,8 +221,9 @@ export default function AslabMembersScreen() {
     () =>
       aslabLabs
         .filter((l) => l.isActive !== false && !selectedManageUserActiveLabs.has(l.id))
-        .map((l) => ({ value: l.id, label: l.name })),
-    [aslabLabs, selectedManageUserActiveLabs]
+        .map((l) => classOption(l.id))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    [aslabLabs, selectedManageUserActiveLabs, classOption]
   );
 
   const canAssign = Boolean(
@@ -220,7 +255,7 @@ export default function AslabMembersScreen() {
   const handleAssignToLab = async () => {
     if (!canAssign || !selectedManageUser) return;
     const memberRole = selectedManageUser.role === 'asprak' ? 'asprak' : 'praktikan';
-    const labName = labMap.get(assignLabId)?.name ?? assignLabId;
+    const labName = classLabel(assignLabId);
     setManaging(true);
     try {
       await assignMember(assignLabId, selectedManageUser.id, memberRole);
@@ -271,7 +306,7 @@ export default function AslabMembersScreen() {
   const handleMove = async () => {
     if (!canMove) return;
     const userName = userMap.get(moveUserId)?.name ?? moveUserId;
-    const toLabName = labMap.get(moveToLabId)?.name ?? moveToLabId;
+    const toLabName = classLabel(moveToLabId);
     setMoving(true);
     try {
       await transferMember({
@@ -303,8 +338,13 @@ export default function AslabMembersScreen() {
 
   const roleLabel = roleTab === 'praktikan' ? 'Praktikan' : 'Asprak';
   const labFilterOptions = useMemo(
-    () => [{ id: 'all', name: 'Semua Laboratorium' }, ...labs.map((l) => ({ id: l.id, name: l.name }))],
-    [labs]
+    () => [
+      { id: 'all', name: 'Semua Kelas' },
+      ...labs
+        .map((l) => ({ id: l.id, name: classLabel(l.id) }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    ],
+    [labs, classLabel]
   );
 
   // ================= RENDER =================
@@ -316,7 +356,7 @@ export default function AslabMembersScreen() {
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.transferTitle}>Pemindahan Anggota</Text>
-          <Text style={styles.transferSub}>Pindahkan anggota ke laboratorium lain.</Text>
+          <Text style={styles.transferSub}>Pindahkan anggota ke kelas lain.</Text>
         </View>
       </View>
 
@@ -332,9 +372,9 @@ export default function AslabMembersScreen() {
         />
         <AslabSelectField
           icon="flask-outline"
-          label="Lab Saat Ini"
+          label="Kelas Saat Ini"
           value={moveFromLabId}
-          placeholder="Pilih lab asal"
+          placeholder="Pilih kelas asal"
           options={fromLabOptions}
           onChange={(v) => {
             setMoveFromLabId(v);
@@ -344,9 +384,9 @@ export default function AslabMembersScreen() {
         />
         <AslabSelectField
           icon="flask-outline"
-          label="Lab Tujuan"
+          label="Kelas Tujuan"
           value={moveToLabId}
-          placeholder={toLabOptions.length > 0 ? 'Pilih lab tujuan' : 'Tidak ada lab tujuan'}
+          placeholder={toLabOptions.length > 0 ? 'Pilih kelas tujuan' : 'Tidak ada kelas tujuan'}
           options={toLabOptions}
           onChange={setMoveToLabId}
           disabled={!moveUserId || toLabOptions.length === 0}
@@ -355,7 +395,7 @@ export default function AslabMembersScreen() {
 
       {aslabLabs.length === 0 ? (
         <Text style={styles.transferNote}>
-          Belum ada laboratorium terdaftar, sehingga belum ada lab tujuan yang tersedia.
+          Belum ada kelas terdaftar, sehingga belum ada kelas tujuan yang tersedia.
         </Text>
       ) : null}
 
@@ -390,7 +430,7 @@ export default function AslabMembersScreen() {
         <View style={{ flex: 1 }}>
           <Text style={styles.transferTitle}>Penempatan & Ubah Role</Text>
           <Text style={styles.transferSub}>
-            Tempatkan anggota ke lab atau ubah role Praktikan/Asprak.
+            Tempatkan anggota ke kelas atau ubah role Praktikan/Asprak.
           </Text>
         </View>
       </View>
@@ -406,7 +446,7 @@ export default function AslabMembersScreen() {
               activeOpacity={0.85}
             >
               <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
-                {mode === 'assign' ? 'Tempatkan ke Lab' : 'Ubah Role'}
+                {mode === 'assign' ? 'Tempatkan ke Kelas' : 'Ubah Role'}
               </Text>
             </TouchableOpacity>
           );
@@ -426,9 +466,9 @@ export default function AslabMembersScreen() {
         {manageMode === 'assign' ? (
           <AslabSelectField
             icon="flask-outline"
-            label="Lab Tujuan"
+            label="Kelas Tujuan"
             value={assignLabId}
-            placeholder={assignLabOptions.length > 0 ? 'Pilih lab tujuan' : 'Tidak ada lab tersedia'}
+            placeholder={assignLabOptions.length > 0 ? 'Pilih kelas tujuan' : 'Tidak ada kelas tersedia'}
             options={assignLabOptions}
             onChange={setAssignLabId}
             disabled={!manageUserId || assignLabOptions.length === 0}
@@ -474,7 +514,7 @@ export default function AslabMembersScreen() {
               color="#FFFFFF"
             />
             <Text style={styles.moveBtnText}>
-              {manageMode === 'assign' ? 'Tempatkan ke Lab' : 'Simpan Perubahan Role'}
+              {manageMode === 'assign' ? 'Tempatkan ke Kelas' : 'Simpan Perubahan Role'}
             </Text>
           </>
         )}
@@ -541,7 +581,7 @@ export default function AslabMembersScreen() {
         <View style={styles.activeFilterRow}>
           <Ionicons name="flask-outline" size={14} color={COLOR_MAROON} />
           <Text style={styles.activeFilterText} numberOfLines={1}>
-            {labMap.get(labFilter)?.name ?? 'Laboratorium'}
+            {labFilter === 'all' ? 'Semua Kelas' : classLabel(labFilter)}
           </Text>
           <TouchableOpacity onPress={() => setLabFilter('all')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
             <Ionicons name="close" size={16} color={COLOR_MAROON} />
@@ -627,7 +667,7 @@ export default function AslabMembersScreen() {
         <Pressable style={styles.modalOverlay} onPress={() => setLabFilterOpen(false)}>
           <Pressable style={styles.modalCard} onPress={() => {}}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Filter Laboratorium</Text>
+              <Text style={styles.modalTitle}>Filter Kelas</Text>
               <TouchableOpacity
                 onPress={() => setLabFilterOpen(false)}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}

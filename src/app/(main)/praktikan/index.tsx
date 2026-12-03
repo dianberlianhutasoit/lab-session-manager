@@ -108,7 +108,6 @@ function PresenceRing({
 // Kartu sesi aktif (gaya beranda asprak), bisa digeser bila lebih dari satu
 const CARD_GAP = s(12);
 const CARD_WIDTH = SCREEN_WIDTH - s(32);
-const LATE_TOLERANCE_MS = 10 * 60 * 1000;
 
 type ScheduledSession = { session: Session; schedule: Schedule };
 
@@ -238,24 +237,20 @@ export default function PraktikanHomeScreen() {
     const map = new Map<string, MyPresence>();
     for (const item of activeSessions) {
       const record = myAttendances.find((a) => a.sessionId === item.session.id);
-      const deadlineLabel = addMinutes(item.schedule.startTime, 10);
+      // Batas tepat waktu = jam mulai + toleransi yang disalin server ke snapshot saat sesi dibuka
+      const grace = item.session.snapshot?.gracePeriodMinutes;
+      const deadlineLabel =
+        typeof grace === "number" ? addMinutes(item.schedule.startTime, grace) : "--:--";
       if (!record) {
         map.set(item.session.id, { checkedIn: false, isLate: false, timeLabel: "--:--", deadlineLabel });
         continue;
       }
       const recDate = new Date(record.recordedAt);
-      let isLate = false;
-      let timeLabel = "--:--";
-      if (!Number.isNaN(recDate.getTime())) {
-        timeLabel = recDate.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false }).replace(".", ":");
-        const [h, m] = (item.schedule.startTime || "").split(":").map(Number);
-        if (!Number.isNaN(h) && !Number.isNaN(m)) {
-          const start = new Date(recDate);
-          start.setHours(h, m, 0, 0);
-          isLate = recDate.getTime() > start.getTime() + LATE_TOLERANCE_MS;
-        }
-      }
-      map.set(item.session.id, { checkedIn: true, isLate, timeLabel, deadlineLabel });
+      const timeLabel = Number.isNaN(recDate.getTime())
+        ? "--:--"
+        : recDate.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false }).replace(".", ":");
+      // Keterlambatan dari server (sama dengan yang dilihat asprak)
+      map.set(item.session.id, { checkedIn: true, isLate: record.isLate === true, timeLabel, deadlineLabel });
     }
     return map;
   }, [activeSessions, myAttendances]);
@@ -273,28 +268,15 @@ export default function PraktikanHomeScreen() {
     let last: { title: string; recordedAt: Date; isLate: boolean } | null = null;
 
     myAttendances.forEach((record) => {
+      // Hadir lalu izinnya disetujui (EXCUSED) dihitung sebagai izin, bukan hadir
+      if (record.status === "EXCUSED") return;
       const session = sessions.find((s) => s.id === record.sessionId);
       const schedule = session
         ? schedules.find((sch) => sch.id === session.scheduleId)
         : undefined;
 
-      let isLate = false;
-      try {
-        if (schedule?.startTime && record.recordedAt) {
-          const recDate = new Date(record.recordedAt);
-          if (!isNaN(recDate.getTime())) {
-            const [startHour, startMin] = schedule.startTime
-              .split(":")
-              .map(Number);
-            const scheduledStart = new Date(recDate);
-            scheduledStart.setHours(startHour, startMin, 0, 0);
-            const toleranceMs = 10 * 60 * 1000;
-            if (recDate.getTime() > scheduledStart.getTime() + toleranceMs) {
-              isLate = true;
-            }
-          }
-        }
-      } catch {}
+      // Keterlambatan dari server, bukan dihitung ulang dengan toleransi tetap
+      const isLate = record.isLate === true;
 
       if (isLate) {
         terlambat += 1;
@@ -305,7 +287,7 @@ export default function PraktikanHomeScreen() {
       // Simpan presensi paling baru untuk ditampilkan di card
       const recDate = new Date(record.recordedAt);
       if (!isNaN(recDate.getTime()) && (!last || recDate > last.recordedAt)) {
-        last = { title: schedule?.title || "Praktikum", recordedAt: recDate, isLate };
+        last = { title: schedule?.courseName || schedule?.title || "Praktikum", recordedAt: recDate, isLate };
       }
     });
 

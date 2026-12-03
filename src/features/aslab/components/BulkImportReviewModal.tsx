@@ -18,8 +18,13 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AslabHeader } from '@/components/aslab/aslab-header';
+import { AslabSelectField, type SelectOption } from '@/components/aslab/aslab-select-field';
 import type { LabDoc, User } from '@/types';
-import { validateBulkLabRows, validateBulkMemberRows } from '../bulk-import-utils';
+import {
+  validateBulkLabRows,
+  validateBulkMemberRows,
+  type BulkLabValidationContext,
+} from '../bulk-import-utils';
 import type { BulkImportType, BulkLabRow, BulkMemberRow } from '../types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -46,7 +51,14 @@ interface BulkImportReviewModalProps {
   users: User[];
   existingLabs?: readonly (Pick<LabDoc, 'id' | 'name' | 'courseId'> & { isActive?: boolean })[];
   targetCourseId?: string;
+  /** Master ruangan aktif & nama praktikum untuk validasi baris kelas */
+  labValidationContext?: BulkLabValidationContext;
+  /** Default toleransi & denda dari praktikum target untuk baris baru */
+  labDefaults?: { gracePeriodMinutes: number; lateFineAmount: number };
   existingActiveMemberUserIds?: readonly string[];
+  courseConflictByUserId?: ReadonlyMap<string, string>;
+  /** Bila diisi, editor hanya menampilkan baris ini (Edit Baris Ini) */
+  focusRowId?: string | null;
   onUpdateLabRows: (rows: BulkLabRow[]) => void;
   onUpdateMemberRows: (rows: BulkMemberRow[]) => void;
   onClose: () => void;
@@ -76,6 +88,7 @@ function RowCard({
   errors,
   validLabel,
   onDecision,
+  onDelete,
   children,
 }: {
   rowNumber: number;
@@ -83,6 +96,7 @@ function RowCard({
   errors: string[];
   validLabel: string;
   onDecision: (decision: Decision) => void;
+  onDelete: () => void;
   children: React.ReactNode;
 }) {
   const isAccepted = decision === 'accepted';
@@ -136,6 +150,15 @@ function RowCard({
             </Text>
           </TouchableOpacity>
         </View>
+        <TouchableOpacity
+          style={styles.deleteBtn}
+          onPress={onDelete}
+          activeOpacity={0.8}
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+          accessibilityLabel={`Hapus baris ${rowNumber}`}
+        >
+          <Ionicons name="trash-outline" size={16} color={COLOR_RED} />
+        </TouchableOpacity>
       </View>
 
       {hasError ? (
@@ -165,7 +188,11 @@ export function BulkImportReviewModal({
   users,
   existingLabs,
   targetCourseId,
+  labValidationContext,
+  labDefaults,
   existingActiveMemberUserIds,
+  courseConflictByUserId,
+  focusRowId,
   onUpdateLabRows,
   onUpdateMemberRows,
   onClose,
@@ -177,6 +204,22 @@ export function BulkImportReviewModal({
 
   const isLabMode = type === 'labs';
   const expectedRole: 'praktikan' | 'asprak' = type === 'asprak' ? 'asprak' : 'praktikan';
+
+  const roomOptions = useMemo<SelectOption[]>(
+    () =>
+      (labValidationContext?.rooms ?? []).map((room) => ({
+        value: room.id,
+        label: room.name,
+        subLabel: room.building,
+      })),
+    [labValidationContext?.rooms]
+  );
+
+  const revalidateLabRows = (rows: Omit<BulkLabRow, 'errors'>[]) =>
+    validateBulkLabRows(rows, existingLabs, targetCourseId, labValidationContext);
+
+  const revalidateMemberRows = (rows: Omit<BulkMemberRow, 'errors' | 'matchedUserId' | 'matchedUserName' | 'matchedUserRole'>[]) =>
+    validateBulkMemberRows(rows, expectedRole, users, existingActiveMemberUserIds, courseConflictByUserId);
 
   const summary = useMemo(() => {
     const rows = isLabMode ? labRows : memberRows;
@@ -196,7 +239,18 @@ export function BulkImportReviewModal({
     const updated = labRows.map((row) =>
       row.rowId === rowId ? { ...row, [field]: value } : row
     );
-    onUpdateLabRows(validateBulkLabRows(updated, existingLabs, targetCourseId));
+    onUpdateLabRows(revalidateLabRows(updated));
+  };
+
+  /** Pilih ruangan dari master: nama & gedung ikut dari dokumen rooms. */
+  const handleLabRoomChange = (rowId: string, roomId: string) => {
+    const room = labValidationContext?.rooms?.find((item) => item.id === roomId);
+    const updated = labRows.map((row) =>
+      row.rowId === rowId
+        ? { ...row, roomId, roomName: room?.name ?? '', building: room?.building ?? '' }
+        : row
+    );
+    onUpdateLabRows(revalidateLabRows(updated));
   };
 
   const handleLabDecision = (rowId: string, decision: Decision) => {
@@ -211,9 +265,7 @@ export function BulkImportReviewModal({
     const updated = memberRows.map((row) =>
       row.rowId === rowId ? { ...row, [field]: value } : row
     );
-    onUpdateMemberRows(
-      validateBulkMemberRows(updated, expectedRole, users, existingActiveMemberUserIds)
-    );
+    onUpdateMemberRows(revalidateMemberRows(updated));
   };
 
   const handleMemberDecision = (rowId: string, decision: Decision) => {
@@ -221,6 +273,19 @@ export function BulkImportReviewModal({
       memberRows.map((row) => (row.rowId === rowId ? { ...row, decision } : row))
     );
   };
+
+  /** Buang baris salah input dari daftar import; sisa baris divalidasi ulang (duplikat ikut diperbarui). */
+  const handleDeleteRow = (rowId: string) => {
+    if (isLabMode) onUpdateLabRows(revalidateLabRows(labRows.filter((row) => row.rowId !== rowId)));
+    else onUpdateMemberRows(revalidateMemberRows(memberRows.filter((row) => row.rowId !== rowId)));
+    if (focusRowId === rowId) onClose();
+  };
+
+  // Mode "Edit Baris Ini": hanya baris terpilih yang ditampilkan
+  const visibleLabRows = focusRowId ? labRows.filter((row) => row.rowId === focusRowId) : labRows;
+  const visibleMemberRows = focusRowId
+    ? memberRows.filter((row) => row.rowId === focusRowId)
+    : memberRows;
 
   const handleAddEmptyRow = () => {
     if (isLabMode) {
@@ -230,15 +295,13 @@ export function BulkImportReviewModal({
         rowNumber: nextNum,
         decision: 'accepted' as const,
         name: '',
-        building: 'Gedung Fasilkom',
-        address: '',
-        latitude: '-6.9175',
-        longitude: '107.6191',
-        radiusMeters: '30',
-        gracePeriodMinutes: '15',
-        lateFineAmount: '10000',
+        roomId: '',
+        roomName: '',
+        building: '',
+        gracePeriodMinutes: String(labDefaults?.gracePeriodMinutes ?? 15),
+        lateFineAmount: String(labDefaults?.lateFineAmount ?? 10000),
       };
-      onUpdateLabRows(validateBulkLabRows([...labRows, newDraft], existingLabs, targetCourseId));
+      onUpdateLabRows(revalidateLabRows([...labRows, newDraft]));
     } else {
       const nextNum = memberRows.length + 2;
       const newDraft = {
@@ -250,14 +313,7 @@ export function BulkImportReviewModal({
         nim: '',
         name: '',
       };
-      onUpdateMemberRows(
-        validateBulkMemberRows(
-          [...memberRows, newDraft],
-          expectedRole,
-          users,
-          existingActiveMemberUserIds
-        )
-      );
+      onUpdateMemberRows(revalidateMemberRows([...memberRows, newDraft]));
     }
   };
 
@@ -321,10 +377,10 @@ export function BulkImportReviewModal({
       <View style={styles.screen}>
         <AslabHeader
           variant="page"
-          title="Review Import"
+          title={focusRowId ? 'Edit Baris' : 'Review Import'}
           onBack={onClose}
-          rightIcon="add"
-          onRightPress={handleAddEmptyRow}
+          rightIcon={focusRowId ? undefined : 'add'}
+          onRightPress={focusRowId ? undefined : handleAddEmptyRow}
         />
 
         <KeyboardAvoidingView
@@ -365,7 +421,8 @@ export function BulkImportReviewModal({
               </View>
             </View>
 
-            {/* Aksi cepat */}
+            {/* Aksi cepat (disembunyikan saat mengedit satu baris) */}
+            {focusRowId ? null : (
             <View style={styles.quickRow}>
               <TouchableOpacity
                 style={[styles.quickBtn, styles.quickBtnPrimary]}
@@ -386,6 +443,7 @@ export function BulkImportReviewModal({
                 <Text style={styles.quickBtnText}>Tambah Baris</Text>
               </TouchableOpacity>
             </View>
+            )}
 
             {commitError ? (
               <View style={styles.errorBanner}>
@@ -403,7 +461,7 @@ export function BulkImportReviewModal({
 
             {/* Daftar baris yang bisa diedit */}
             {isLabMode
-              ? labRows.map((row) => (
+              ? visibleLabRows.map((row) => (
                   <RowCard
                     key={row.rowId}
                     rowNumber={row.rowNumber}
@@ -411,50 +469,35 @@ export function BulkImportReviewModal({
                     errors={row.errors}
                     validLabel="Valid"
                     onDecision={(d) => handleLabDecision(row.rowId, d)}
+                    onDelete={() => handleDeleteRow(row.rowId)}
                   >
                     <View style={styles.gridRow}>
                       <FieldInput
-                        label="Nama Lab *"
+                        label="Nama Kelas *"
                         value={row.name}
                         onChangeText={(v) => handleLabFieldChange(row.rowId, 'name', v)}
-                        placeholder="Lab Komputer 1"
-                      />
-                      <FieldInput
-                        label="Gedung *"
-                        value={row.building}
-                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'building', v)}
-                        placeholder="Gedung Fasilkom"
+                        placeholder="A1"
                       />
                     </View>
-                    <View style={styles.gridRow}>
-                      <FieldInput
-                        label="Alamat / Ruang"
-                        value={row.address}
-                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'address', v)}
-                        placeholder="Ruang 201"
+                    <View>
+                      <AslabSelectField
+                        icon="business-outline"
+                        label="Ruangan"
+                        value={row.roomId}
+                        placeholder={roomOptions.length ? 'Pilih ruangan' : 'Belum ada ruangan aktif'}
+                        options={roomOptions}
+                        onChange={(v) => handleLabRoomChange(row.rowId, v)}
+                        disabled={roomOptions.length === 0}
+                        searchable
+                        labelWidth={s(88)}
                       />
+                      {row.building ? (
+                        <Text style={styles.roomHint} numberOfLines={1}>
+                          Gedung: {row.building}
+                        </Text>
+                      ) : null}
                     </View>
                     <View style={styles.gridRow}>
-                      <FieldInput
-                        label="Latitude *"
-                        keyboardType="numeric"
-                        value={row.latitude}
-                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'latitude', v)}
-                      />
-                      <FieldInput
-                        label="Longitude *"
-                        keyboardType="numeric"
-                        value={row.longitude}
-                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'longitude', v)}
-                      />
-                    </View>
-                    <View style={styles.gridRow}>
-                      <FieldInput
-                        label="Radius (m)"
-                        keyboardType="number-pad"
-                        value={row.radiusMeters}
-                        onChangeText={(v) => handleLabFieldChange(row.rowId, 'radiusMeters', v)}
-                      />
                       <FieldInput
                         label="Toleransi (mnt)"
                         keyboardType="number-pad"
@@ -472,7 +515,7 @@ export function BulkImportReviewModal({
                     </View>
                   </RowCard>
                 ))
-              : memberRows.map((row) => (
+              : visibleMemberRows.map((row) => (
                   <RowCard
                     key={row.rowId}
                     rowNumber={row.rowNumber}
@@ -480,13 +523,14 @@ export function BulkImportReviewModal({
                     errors={row.errors}
                     validLabel={row.matchedUserName ? `Cocok: ${row.matchedUserName}` : 'Valid'}
                     onDecision={(d) => handleMemberDecision(row.rowId, d)}
+                    onDelete={() => handleDeleteRow(row.rowId)}
                   >
                     <View style={styles.gridRow}>
                       <FieldInput
                         label="Email Akun"
                         value={row.email}
                         onChangeText={(v) => handleMemberFieldChange(row.rowId, 'email', v)}
-                        placeholder="user@test.com"
+                        placeholder="Email akun terdaftar"
                         autoCapitalize="none"
                         keyboardType="email-address"
                       />
@@ -496,19 +540,12 @@ export function BulkImportReviewModal({
                           flex={0.85}
                           value={row.nim}
                           onChangeText={(v) => handleMemberFieldChange(row.rowId, 'nim', v)}
-                          placeholder="2110511001"
+                          placeholder="NIM"
                           keyboardType="number-pad"
                         />
                       ) : null}
                     </View>
                     <View style={styles.gridRow}>
-                      <FieldInput
-                        label="User ID (Opsional)"
-                        value={row.userId}
-                        onChangeText={(v) => handleMemberFieldChange(row.rowId, 'userId', v)}
-                        placeholder="user-mhs-1"
-                        autoCapitalize="none"
-                      />
                       <FieldInput
                         label="Nama Referensi"
                         value={row.name}
@@ -530,6 +567,15 @@ export function BulkImportReviewModal({
             >
               <Text style={styles.closeBtnText}>Tutup</Text>
             </TouchableOpacity>
+            {focusRowId ? (
+              // Mode satu baris: cukup simpan perubahan baris lalu kembali ke review
+              <TouchableOpacity style={styles.confirmBtn} onPress={onClose} activeOpacity={0.85}>
+                <Ionicons name="checkmark" size={20} color="#FFFFFF" />
+                <Text style={styles.confirmBtnText} numberOfLines={1}>
+                  Selesai Edit
+                </Text>
+              </TouchableOpacity>
+            ) : (
             <TouchableOpacity
               style={[styles.confirmBtn, commitBlocked && styles.confirmBtnDisabled]}
               onPress={() => void handleCommit()}
@@ -547,6 +593,7 @@ export function BulkImportReviewModal({
                 </>
               )}
             </TouchableOpacity>
+            )}
           </View>
         </KeyboardAvoidingView>
       </View>
@@ -775,6 +822,16 @@ const styles = StyleSheet.create({
     fontSize: s(11.5),
     fontWeight: '700',
   },
+  deleteBtn: {
+    width: s(34),
+    height: s(34),
+    borderRadius: s(10),
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
   rowErrors: {
     backgroundColor: '#FEF2F2',
     padding: s(10),
@@ -806,6 +863,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: COLOR_TEXT_MUTED,
     marginBottom: s(4),
+  },
+  roomHint: {
+    fontSize: s(11),
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(4),
   },
   input: {
     borderWidth: 1,

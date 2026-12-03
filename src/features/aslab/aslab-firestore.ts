@@ -36,7 +36,12 @@ import type {
   SprintSessionDoc,
   User,
 } from '@/types';
-import type { AslabLabFormInput, CourseFormInput, TransferMemberPayload } from './types';
+import type {
+  AslabLabFormInput,
+  CourseFormInput,
+  RoomFormInput,
+  TransferMemberPayload,
+} from './types';
 import { normalizeRoomDoc, roomMirror } from '@/utils/attendance-location';
 import { firestoreSaveCanonicalSession, moveCanonicalLabRoom } from '@/features/asprak/services/session-api';
 
@@ -149,9 +154,9 @@ export function normalizeLabDoc(id: string, raw: Record<string, unknown>): LabDo
   return {
     id,
     courseId: typeof raw.courseId === 'string' ? raw.courseId : '',
+    roomId: typeof raw.roomId === 'string' && raw.roomId ? raw.roomId : undefined,
     name: typeof raw.name === 'string' ? raw.name : 'Laboratorium',
     aslabId: typeof raw.aslabId === 'string' ? raw.aslabId : '',
-    roomId: typeof raw.roomId === 'string' && raw.roomId ? raw.roomId : undefined,
     location: {
       name: building,
       address,
@@ -175,6 +180,7 @@ export function normalizeLabDoc(id: string, raw: Record<string, unknown>): LabDo
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
   };
 }
+
 
 export function normalizeLabMemberDoc(
   id: string,
@@ -447,6 +453,52 @@ export async function updateLabInFirestore(
   return labDoc;
 }
 
+// ============================================================
+// LABORATORIUM (rooms) — ruangan fisik tempat kelas dilaksanakan
+// ============================================================
+
+function buildRoomDocument(id: string, input: RoomFormInput, base?: RoomDoc): RoomDoc {
+  const now = new Date().toISOString();
+  return {
+    id,
+    name: input.name.trim(),
+    building: input.building.trim(),
+    address: input.address?.trim() || undefined,
+    latitude: input.latitude,
+    longitude: input.longitude,
+    radiusMeters: input.radiusMeters,
+    capacity: input.capacity,
+    isActive: base?.isActive ?? true,
+    createdAt: base?.createdAt ?? now,
+    updatedAt: now,
+  };
+}
+
+/** Satu jalur tulis ruangan: saveRoomInFirestore (validasi skema V2). */
+export async function createRoomInFirestore(input: RoomFormInput): Promise<RoomDoc> {
+  const slug = input.name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 24);
+  const room = buildRoomDocument(`room-${slug || 'baru'}-${Date.now().toString(36)}`, input);
+  await saveRoomInFirestore(room);
+  return room;
+}
+
+/** Kelas tidak ikut ditulis: lokasi kelas dibaca dari rooms (roomMirror). */
+export async function updateRoomInFirestore(existing: RoomDoc, input: RoomFormInput): Promise<RoomDoc> {
+  const room = buildRoomDocument(existing.id, input, existing);
+  await saveRoomInFirestore(room);
+  return room;
+}
+
+/** Soft delete (isActive: false): dokumen tetap ada untuk riwayat sesi. */
+export async function deleteRoomInFirestore(room: RoomDoc): Promise<void> {
+  await saveRoomInFirestore({ ...room, isActive: false });
+}
+
 export async function deleteLabInFirestore(labId: string): Promise<void> {
   const db = getFirestoreInstance();
   const payload = { isActive: false, updatedAt: new Date().toISOString() };
@@ -472,13 +524,8 @@ export async function bulkCreateLabsInFirestore(
   const baseTs = Date.now();
 
   if (db || Platform.OS === 'web') {
-    const batch = db ? writeBatch(db) : null;
-    const webBatch = db ? null : webWriteBatch(requireWebFirestore());
-    if (new Set(inputs.map(item => item.roomId)).size > 10) {
-      throw new Error('Impor maksimal 10 ruangan berbeda per batch.');
-    }
     const resolvedInputs = await Promise.all(inputs.map(item => applyRoom({ ...item, courseId })));
-    resolvedInputs.forEach((item, index) => {
+    const labDocs = resolvedInputs.map((item, index) => {
       const slug = item.name
         .trim()
         .toLowerCase()
@@ -486,15 +533,40 @@ export async function bulkCreateLabsInFirestore(
         .replace(/^-|-$/g, '')
         .slice(0, 20);
       const id = `lab-${slug || 'bulk'}-${(baseTs + index).toString(36)}`;
-      const labDoc = buildLabDocument(id, aslabId, { ...item, courseId });
-      created.push(labDoc);
-      if (db) {
-        batch!.set(doc(db, ASLAB_COLLECTIONS.LABS, id), serializeLabMaster(labDoc));
-      } else {
-        webBatch!.set(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LABS, id), serializeLabMaster(labDoc));
-      }
+      return buildLabDocument(id, aslabId, { ...item, courseId });
     });
-    await (db ? batch!.commit() : webBatch!.commit());
+
+    // Rules labs membaca dokumen ruangan per tulisan (batas 20 akses dokumen per batch):
+    // satu batch memuat maksimal 10 ruangan berbeda dan 100 kelas
+    const chunks: LabDoc[][] = [];
+    let current: LabDoc[] = [];
+    let currentRooms = new Set<string>();
+    for (const labDoc of labDocs) {
+      const roomKey = labDoc.roomId ?? '';
+      const needsNewRoom = !currentRooms.has(roomKey);
+      if (current.length >= 100 || (needsNewRoom && currentRooms.size >= 10)) {
+        chunks.push(current);
+        current = [];
+        currentRooms = new Set<string>();
+      }
+      current.push(labDoc);
+      currentRooms.add(roomKey);
+    }
+    if (current.length > 0) chunks.push(current);
+
+    for (const chunk of chunks) {
+      const batch = db ? writeBatch(db) : null;
+      const webBatch = db ? null : webWriteBatch(requireWebFirestore());
+      for (const labDoc of chunk) {
+        if (db) {
+          batch!.set(doc(db, ASLAB_COLLECTIONS.LABS, labDoc.id), serializeLabMaster(labDoc));
+        } else {
+          webBatch!.set(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LABS, labDoc.id), serializeLabMaster(labDoc));
+        }
+      }
+      await (db ? batch!.commit() : webBatch!.commit());
+      created.push(...chunk);
+    }
   } else {
     throw new Error('Firebase Firestore tidak tersedia.');
   }
@@ -525,16 +597,22 @@ export async function bulkAssignLabMembersInFirestore(
   }));
 
   if (assigned.length > 0 && (db || Platform.OS === 'web')) {
-    const batch = db ? writeBatch(db) : null;
-    const webBatch = db ? null : webWriteBatch(requireWebFirestore());
-    for (const member of assigned) {
-      if (db) {
-        batch!.set(doc(db, ASLAB_COLLECTIONS.LAB_MEMBERS, member.id), stripUndefined(member), { merge: true });
-      } else {
-        webBatch!.set(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LAB_MEMBERS, member.id), stripUndefined(member), { merge: true });
+    // Rules labMembers membaca users/{userId} per anggota (batas 20 akses dokumen per batch),
+    // jadi tulisan dipecah per 15 anggota
+    const MEMBER_CHUNK_SIZE = 15;
+    for (let start = 0; start < assigned.length; start += MEMBER_CHUNK_SIZE) {
+      const chunk = assigned.slice(start, start + MEMBER_CHUNK_SIZE);
+      const batch = db ? writeBatch(db) : null;
+      const webBatch = db ? null : webWriteBatch(requireWebFirestore());
+      for (const member of chunk) {
+        if (db) {
+          batch!.set(doc(db, ASLAB_COLLECTIONS.LAB_MEMBERS, member.id), stripUndefined(member), { merge: true });
+        } else {
+          webBatch!.set(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.LAB_MEMBERS, member.id), stripUndefined(member), { merge: true });
+        }
       }
+      await (db ? batch!.commit() : webBatch!.commit());
     }
-    await (db ? batch!.commit() : webBatch!.commit());
   } else if (!db && Platform.OS !== 'web') {
     throw new Error('Firebase Firestore tidak tersedia.');
   }
