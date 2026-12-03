@@ -561,34 +561,24 @@ export interface SessionAttendanceMetrics {
   percent: number;
 }
 
-const LATE_TOLERANCE_MS = 10 * 60 * 1000;
-
 /**
  * Metrik kehadiran kartu sesi aktif — logika sama dengan beranda asprak:
- * terlambat bila presensi > jam mulai + 10 menit toleransi.
+ * hanya presensi PRESENT yang dihitung hadir, terlambat memakai `isLate`
+ * yang dihitung server dari toleransi snapshot sesi.
  */
 export function computeSessionAttendanceMetrics(
   sessionId: string,
-  startTime: string | undefined,
   attendance: Attendance[],
   totalStudents: number
 ): SessionAttendanceMetrics {
-  const records = attendance.filter((a) => a.sessionId === sessionId);
+  const records = attendance.filter(
+    (a) => a.sessionId === sessionId && (a.status === undefined || a.status === 'PRESENT')
+  );
   let late = 0;
   let ontime = 0;
 
   for (const record of records) {
-    let isLate = false;
-    if (startTime && record.recordedAt) {
-      const recDate = new Date(record.recordedAt);
-      const [startHour, startMin] = startTime.split(':').map(Number);
-      if (!Number.isNaN(recDate.getTime()) && !Number.isNaN(startHour) && !Number.isNaN(startMin)) {
-        const scheduledStart = new Date(recDate);
-        scheduledStart.setHours(startHour, startMin, 0, 0);
-        isLate = recDate.getTime() > scheduledStart.getTime() + LATE_TOLERANCE_MS;
-      }
-    }
-    if (isLate) late += 1;
+    if (record.isLate === true) late += 1;
     else ontime += 1;
   }
 

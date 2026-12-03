@@ -84,7 +84,7 @@ export default function AslabHomeScreen() {
     for (const sess of activeSessions) {
       map.set(
         sess.id,
-        computeSessionAttendanceMetrics(sess.id, sess.schedule?.startTime, attendance, totalStudents)
+        computeSessionAttendanceMetrics(sess.id, attendance, totalStudents)
       );
     }
     return map;
