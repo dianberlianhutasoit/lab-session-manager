@@ -57,6 +57,8 @@ interface BulkImportReviewModalProps {
   labDefaults?: { gracePeriodMinutes: number; lateFineAmount: number };
   existingActiveMemberUserIds?: readonly string[];
   courseConflictByUserId?: ReadonlyMap<string, string>;
+  /** Bila diisi, editor hanya menampilkan baris ini (Edit Baris Ini) */
+  focusRowId?: string | null;
   onUpdateLabRows: (rows: BulkLabRow[]) => void;
   onUpdateMemberRows: (rows: BulkMemberRow[]) => void;
   onClose: () => void;
@@ -86,6 +88,7 @@ function RowCard({
   errors,
   validLabel,
   onDecision,
+  onDelete,
   children,
 }: {
   rowNumber: number;
@@ -93,6 +96,7 @@ function RowCard({
   errors: string[];
   validLabel: string;
   onDecision: (decision: Decision) => void;
+  onDelete: () => void;
   children: React.ReactNode;
 }) {
   const isAccepted = decision === 'accepted';
@@ -146,6 +150,15 @@ function RowCard({
             </Text>
           </TouchableOpacity>
         </View>
+        <TouchableOpacity
+          style={styles.deleteBtn}
+          onPress={onDelete}
+          activeOpacity={0.8}
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+          accessibilityLabel={`Hapus baris ${rowNumber}`}
+        >
+          <Ionicons name="trash-outline" size={16} color={COLOR_RED} />
+        </TouchableOpacity>
       </View>
 
       {hasError ? (
@@ -179,6 +192,7 @@ export function BulkImportReviewModal({
   labDefaults,
   existingActiveMemberUserIds,
   courseConflictByUserId,
+  focusRowId,
   onUpdateLabRows,
   onUpdateMemberRows,
   onClose,
@@ -259,6 +273,19 @@ export function BulkImportReviewModal({
       memberRows.map((row) => (row.rowId === rowId ? { ...row, decision } : row))
     );
   };
+
+  /** Buang baris salah input dari daftar import; sisa baris divalidasi ulang (duplikat ikut diperbarui). */
+  const handleDeleteRow = (rowId: string) => {
+    if (isLabMode) onUpdateLabRows(revalidateLabRows(labRows.filter((row) => row.rowId !== rowId)));
+    else onUpdateMemberRows(revalidateMemberRows(memberRows.filter((row) => row.rowId !== rowId)));
+    if (focusRowId === rowId) onClose();
+  };
+
+  // Mode "Edit Baris Ini": hanya baris terpilih yang ditampilkan
+  const visibleLabRows = focusRowId ? labRows.filter((row) => row.rowId === focusRowId) : labRows;
+  const visibleMemberRows = focusRowId
+    ? memberRows.filter((row) => row.rowId === focusRowId)
+    : memberRows;
 
   const handleAddEmptyRow = () => {
     if (isLabMode) {
@@ -350,10 +377,10 @@ export function BulkImportReviewModal({
       <View style={styles.screen}>
         <AslabHeader
           variant="page"
-          title="Review Import"
+          title={focusRowId ? 'Edit Baris' : 'Review Import'}
           onBack={onClose}
-          rightIcon="add"
-          onRightPress={handleAddEmptyRow}
+          rightIcon={focusRowId ? undefined : 'add'}
+          onRightPress={focusRowId ? undefined : handleAddEmptyRow}
         />
 
         <KeyboardAvoidingView
@@ -394,7 +421,8 @@ export function BulkImportReviewModal({
               </View>
             </View>
 
-            {/* Aksi cepat */}
+            {/* Aksi cepat (disembunyikan saat mengedit satu baris) */}
+            {focusRowId ? null : (
             <View style={styles.quickRow}>
               <TouchableOpacity
                 style={[styles.quickBtn, styles.quickBtnPrimary]}
@@ -415,6 +443,7 @@ export function BulkImportReviewModal({
                 <Text style={styles.quickBtnText}>Tambah Baris</Text>
               </TouchableOpacity>
             </View>
+            )}
 
             {commitError ? (
               <View style={styles.errorBanner}>
@@ -432,7 +461,7 @@ export function BulkImportReviewModal({
 
             {/* Daftar baris yang bisa diedit */}
             {isLabMode
-              ? labRows.map((row) => (
+              ? visibleLabRows.map((row) => (
                   <RowCard
                     key={row.rowId}
                     rowNumber={row.rowNumber}
@@ -440,6 +469,7 @@ export function BulkImportReviewModal({
                     errors={row.errors}
                     validLabel="Valid"
                     onDecision={(d) => handleLabDecision(row.rowId, d)}
+                    onDelete={() => handleDeleteRow(row.rowId)}
                   >
                     <View style={styles.gridRow}>
                       <FieldInput
@@ -485,7 +515,7 @@ export function BulkImportReviewModal({
                     </View>
                   </RowCard>
                 ))
-              : memberRows.map((row) => (
+              : visibleMemberRows.map((row) => (
                   <RowCard
                     key={row.rowId}
                     rowNumber={row.rowNumber}
@@ -493,6 +523,7 @@ export function BulkImportReviewModal({
                     errors={row.errors}
                     validLabel={row.matchedUserName ? `Cocok: ${row.matchedUserName}` : 'Valid'}
                     onDecision={(d) => handleMemberDecision(row.rowId, d)}
+                    onDelete={() => handleDeleteRow(row.rowId)}
                   >
                     <View style={styles.gridRow}>
                       <FieldInput
@@ -536,6 +567,15 @@ export function BulkImportReviewModal({
             >
               <Text style={styles.closeBtnText}>Tutup</Text>
             </TouchableOpacity>
+            {focusRowId ? (
+              // Mode satu baris: cukup simpan perubahan baris lalu kembali ke review
+              <TouchableOpacity style={styles.confirmBtn} onPress={onClose} activeOpacity={0.85}>
+                <Ionicons name="checkmark" size={20} color="#FFFFFF" />
+                <Text style={styles.confirmBtnText} numberOfLines={1}>
+                  Selesai Edit
+                </Text>
+              </TouchableOpacity>
+            ) : (
             <TouchableOpacity
               style={[styles.confirmBtn, commitBlocked && styles.confirmBtnDisabled]}
               onPress={() => void handleCommit()}
@@ -553,6 +593,7 @@ export function BulkImportReviewModal({
                 </>
               )}
             </TouchableOpacity>
+            )}
           </View>
         </KeyboardAvoidingView>
       </View>
@@ -780,6 +821,16 @@ const styles = StyleSheet.create({
   segmentText: {
     fontSize: s(11.5),
     fontWeight: '700',
+  },
+  deleteBtn: {
+    width: s(34),
+    height: s(34),
+    borderRadius: s(10),
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
   },
   rowErrors: {
     backgroundColor: '#FEF2F2',

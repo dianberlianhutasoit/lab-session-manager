@@ -103,6 +103,7 @@ export default function AslabBulkInsertScreen() {
   const [memberRows, setMemberRows] = useState<BulkMemberRow[]>([]);
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [editorFocusRowId, setEditorFocusRowId] = useState<string | null>(null);
 
   const isLabMode = importType === 'labs';
   const memberRole: 'praktikan' | 'asprak' = importType === 'asprak' ? 'asprak' : 'praktikan';
@@ -310,6 +311,30 @@ export default function AslabBulkInsertScreen() {
     } finally {
       setBusyAction(null);
     }
+  };
+
+  /** Buka editor: satu baris (rowId) atau semua baris (null). */
+  const openEditor = (rowId: string | null) => {
+    setEditorFocusRowId(rowId);
+    setEditorOpen(true);
+  };
+
+  const deleteRow = (rowId: string) => {
+    if (isLabMode) setLabRows(labRows.filter((r) => r.rowId !== rowId));
+    else setMemberRows(memberRows.filter((r) => r.rowId !== rowId));
+    setSelectedRowId(null);
+  };
+
+  const confirmDeleteRow = (rowId: string) => {
+    const message = 'Baris ini akan dibuang dari daftar import (file asli tidak berubah).';
+    if (Platform.OS === 'web') {
+      if (window.confirm(`Hapus Baris?\n${message}`)) deleteRow(rowId);
+      return;
+    }
+    Alert.alert('Hapus Baris?', message, [
+      { text: 'Batal', style: 'cancel' },
+      { text: 'Hapus', style: 'destructive', onPress: () => deleteRow(rowId) },
+    ]);
   };
 
   /** Terima/Tolak: baris terpilih saja, atau semua baris (valid untuk Terima, tidak valid untuk Tolak). */
@@ -629,10 +654,33 @@ export default function AslabBulkInsertScreen() {
             {selectedRowId ? (
               (() => {
                 const sel = reviewRows.find((r) => r.rowId === selectedRowId);
-                return sel && sel.errors.length > 0 ? (
-                  <Text style={styles.errorHint}>⚠️ {sel.errors.join(' ')}</Text>
-                ) : (
-                  <Text style={styles.selectHint}>Baris terpilih. Terima/Tolak hanya untuk baris ini.</Text>
+                return (
+                  <>
+                    {sel && sel.errors.length > 0 ? (
+                      <Text style={styles.errorHint}>⚠️ {sel.errors.join(' ')}</Text>
+                    ) : (
+                      <Text style={styles.selectHint}>Baris terpilih. Terima/Tolak hanya untuk baris ini.</Text>
+                    )}
+                    {/* Perbaiki atau buang baris yang salah input */}
+                    <View style={styles.rowToolRow}>
+                      <TouchableOpacity
+                        style={[styles.rowToolBtn, styles.editBtn]}
+                        onPress={() => openEditor(selectedRowId)}
+                        activeOpacity={0.8}
+                      >
+                        <Ionicons name="create-outline" size={15} color={COLOR_TEXT_DARK} />
+                        <Text style={styles.rowToolText}>Edit Baris Ini</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.rowToolBtn, styles.rejectBtn]}
+                        onPress={() => confirmDeleteRow(selectedRowId)}
+                        activeOpacity={0.8}
+                      >
+                        <Ionicons name="trash-outline" size={15} color={COLOR_RED} />
+                        <Text style={[styles.rowToolText, { color: COLOR_RED }]}>Hapus Baris</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </>
                 );
               })()
             ) : (
@@ -660,11 +708,11 @@ export default function AslabBulkInsertScreen() {
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.actionBtn, styles.editBtn]}
-                onPress={() => setEditorOpen(true)}
+                onPress={() => openEditor(null)}
                 activeOpacity={0.8}
               >
                 <Ionicons name="create-outline" size={16} color={COLOR_TEXT_DARK} />
-                <Text style={styles.actionText}>Edit Baris</Text>
+                <Text style={styles.actionText}>Edit Semua</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -713,9 +761,13 @@ export default function AslabBulkInsertScreen() {
         labDefaults={targetCourse?.attendanceConfig}
         existingActiveMemberUserIds={activeLabMemberUserIds}
         courseConflictByUserId={courseConflictByUserId}
+        focusRowId={editorFocusRowId}
         onUpdateLabRows={setLabRows}
         onUpdateMemberRows={setMemberRows}
-        onClose={() => setEditorOpen(false)}
+        onClose={() => {
+          setEditorOpen(false);
+          setEditorFocusRowId(null);
+        }}
         onCommit={handleConfirmImport}
       />
     </View>
@@ -1007,6 +1059,26 @@ const styles = StyleSheet.create({
     color: COLOR_RED,
     marginTop: s(8),
     lineHeight: s(15),
+  },
+  rowToolRow: {
+    flexDirection: 'row',
+    gap: s(8),
+    marginTop: s(8),
+  },
+  rowToolBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: s(4),
+    paddingVertical: s(8),
+    borderRadius: s(12),
+    borderWidth: 1,
+  },
+  rowToolText: {
+    fontSize: s(12),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
   },
   actionRow: {
     flexDirection: 'row',
