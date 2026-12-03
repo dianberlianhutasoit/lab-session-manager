@@ -1,20 +1,37 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
+  Dimensions,
   Modal,
-  Platform,
-  StyleSheet,
-  View,
   Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
+
 import { QRDisplay } from '@/components/common/qr-display';
-import { Spacing } from '@/constants/theme';
 import type { SessionWithDetails } from '@/context/session-context';
 import { getSessionQr, regenerateSessionQr } from '@/features/asprak/services/session-api';
 import type { SessionQr } from '@/types';
+
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+const s = (val: number) => Math.round(val * SCALE);
+// QR selalu muat di layar sempit, tapi tidak terlalu besar di tablet
+const QR_SIZE = Math.min(s(220), SCREEN_WIDTH - 120);
+
+// Token warna mengikuti halaman lain (gaya maroon Labora)
+const COLOR_MAROON = '#64102A';
+const COLOR_BUTTON = '#791636';
+const COLOR_MAROON_SOFT = '#FDF2F4';
+const COLOR_TEXT_DARK = '#1E293B';
+const COLOR_TEXT_MUTED = '#64748B';
+const COLOR_CARD_BORDER = '#F1E9E9';
+
+type IconName = keyof typeof Ionicons.glyphMap;
 
 interface SessionQRModalProps {
   visible: boolean;
@@ -34,18 +51,11 @@ function formatIssuedAt(iso: string) {
   return date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
 }
 
-function confirmRegenerate(onConfirm: () => void) {
-  const title = 'Generate Ulang QR?';
-  const message = 'QR yang sedang ditampilkan akan langsung tidak berlaku. Praktikan yang belum presensi harus memindai QR baru.';
-  if (Platform.OS === 'web') {
-    if (window.confirm(`${title}\n\n${message}`)) onConfirm();
-    return;
-  }
-  Alert.alert(title, message, [
-    { text: 'Batal', style: 'cancel' },
-    { text: 'Generate Ulang', style: 'destructive', onPress: onConfirm },
-  ]);
-}
+const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
+  OPEN: { label: 'Berlangsung', bg: '#EAF8EC', fg: '#16A34A' },
+  CLOSED: { label: 'Ditutup', bg: '#FEF2F2', fg: '#B91C1C' },
+  SCHEDULED: { label: 'Belum dibuka', bg: '#F1F5F9', fg: '#475569' },
+};
 
 /**
  * QR presensi sesi. Token dibuat dan disimpan server (session_qr/{sessionId}):
@@ -53,14 +63,12 @@ function confirmRegenerate(onConfirm: () => void) {
  * - Generate QR -> regenerate: selalu token baru, QR lama langsung batal
  * - sesi ditutup -> server menghapus token, QR mati
  */
-export function SessionQRModal({
-  visible,
-  session,
-  onClose,
-}: SessionQRModalProps) {
+export function SessionQRModal({ visible, session, onClose }: SessionQRModalProps) {
   // Hasil terakhir dari server, ditandai ID sesinya agar tidak tertukar antar sesi
   const [loaded, setLoaded] = useState<LoadedQr | null>(null);
   const [generating, setGenerating] = useState(false);
+  // Konfirmasi generate ulang ditampilkan di dalam modal (tanpa Alert di atas modal)
+  const [confirmingRegenerate, setConfirmingRegenerate] = useState(false);
 
   const sessionId = session?.id;
   const isOpen = session?.status === 'OPEN';
@@ -91,6 +99,7 @@ export function SessionQRModal({
 
   const generate = useCallback(async () => {
     if (!sessionId) return;
+    setConfirmingRegenerate(false);
     setGenerating(true);
     try {
       setLoaded({ sessionId, qr: await regenerateSessionQr(sessionId), error: null });
@@ -106,119 +115,164 @@ export function SessionQRModal({
   }, [sessionId]);
 
   const handleGeneratePress = () => {
-    if (qr) confirmRegenerate(() => void generate());
+    if (qr) setConfirmingRegenerate(true);
     else void generate();
   };
 
   // Lupakan QR saat modal ditutup agar pembukaan berikutnya memuat ulang dari server
   const handleClose = () => {
     setLoaded(null);
+    setConfirmingRegenerate(false);
     onClose();
   };
 
   if (!session) return null;
 
+  const schedule = session.schedule;
+  const status = STATUS_META[session.status] ?? STATUS_META.SCHEDULED;
+  const className = schedule?.className?.trim();
+  const details: { icon: IconName; text: string }[] = [
+    className
+      ? { icon: 'layers-outline' as IconName, text: className.toLowerCase().startsWith('kelas') ? className : `Kelas ${className}` }
+      : null,
+    schedule?.roomName
+      ? { icon: 'location-outline' as IconName, text: [schedule.roomName, schedule.building].filter(Boolean).join(' · ') }
+      : null,
+    schedule?.startTime && schedule?.endTime
+      ? { icon: 'time-outline' as IconName, text: `${schedule.startTime} – ${schedule.endTime} WIB` }
+      : null,
+  ].filter((item): item is { icon: IconName; text: string } => item !== null);
+
+  // Isi area QR sesuai keadaan
+  const placeholder: { icon: IconName; title: string; sub: string } | null = !isOpen
+    ? {
+        icon: 'lock-closed-outline',
+        title: session.status === 'CLOSED' ? 'Sesi sudah ditutup' : 'Sesi belum dibuka',
+        sub: 'QR presensi hanya bisa dibuat saat sesi berlangsung.',
+      }
+    : !loading && !qr
+      ? { icon: 'qr-code-outline', title: 'QR belum dibuat', sub: 'Tekan Generate QR untuk membuat QR presensi sesi ini.' }
+      : null;
+
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={handleClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose}>
       <View style={styles.overlay}>
-        <ThemedView type="backgroundElement" style={styles.container}>
-          {/* Header */}
-          <View style={styles.header}>
-            <View>
-              <ThemedText type="subtitle" style={styles.title}>
-                QR Code Presensi
-              </ThemedText>
-              <ThemedText type="small" themeColor="textSecondary">
-                Tampilkan QR ini ke praktikan di laboratorium
-              </ThemedText>
-            </View>
-            <Pressable onPress={handleClose} style={styles.closeButton}>
-              <ThemedText style={styles.closeIcon}>✕</ThemedText>
-            </Pressable>
-          </View>
-
-          {/* Sesi Info */}
-          <View style={styles.sessionBox}>
-            <ThemedText type="smallBold" style={styles.sessionTitle}>
-              {session.schedule?.title ?? 'Sesi Praktikum'}
-            </ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              {session.schedule?.courseCode} • Ruang: {session.schedule?.room}
-            </ThemedText>
-            <View style={[styles.statusBadge, isOpen ? styles.statusOpen : styles.statusClosed]}>
-              <ThemedText style={[styles.statusText, isOpen ? styles.textOpen : styles.textClosed]}>
-                {isOpen ? 'SESI AKTIF (OPEN)' : session.status === 'CLOSED' ? 'SESI DITUTUP (CLOSED)' : 'SESI BELUM DIBUKA'}
-              </ThemedText>
-            </View>
-          </View>
-
-          {/* QR Display */}
-          <View style={styles.qrWrapper}>
-            {!isOpen ? (
-              <View style={styles.qrDisabled}>
-                <ThemedText style={styles.lockIcon}>🔒</ThemedText>
-                <ThemedText type="smallBold" style={styles.disabledText}>
-                  {session.status === 'CLOSED' ? 'Sesi praktikum sudah ditutup.' : 'Sesi praktikum belum dibuka.'}
-                </ThemedText>
-                <ThemedText type="small" themeColor="textSecondary" style={styles.disabledSubText}>
-                  QR presensi hanya bisa dibuat saat sesi berstatus OPEN.
-                </ThemedText>
+        <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} accessibilityLabel="Tutup" />
+        <View style={styles.dialog}>
+          <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false} bounces={false}>
+            {/* Header */}
+            <View style={styles.header}>
+              <View style={styles.headerText}>
+                <Text style={styles.title}>QR Presensi</Text>
+                <Text style={styles.subtitle}>Tampilkan QR ini kepada praktikan di ruangan.</Text>
               </View>
-            ) : loading ? (
-              <View style={styles.qrDisabled}>
-                <ActivityIndicator size="large" color="#4F8EF7" />
+              <TouchableOpacity
+                onPress={handleClose}
+                style={styles.closeBtn}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityLabel="Tutup"
+              >
+                <Ionicons name="close" size={20} color={COLOR_TEXT_MUTED} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Identitas sesi */}
+            <View style={styles.sessionCard}>
+              <View style={styles.sessionTopRow}>
+                <Text style={styles.meetingText}>
+                  {schedule?.sessionNumber ? `PERTEMUAN ${schedule.sessionNumber}` : 'SESI PRAKTIKUM'}
+                </Text>
+                <View style={[styles.statusPill, { backgroundColor: status.bg }]}>
+                  <View style={[styles.statusDot, { backgroundColor: status.fg }]} />
+                  <Text style={[styles.statusText, { color: status.fg }]}>{status.label}</Text>
+                </View>
               </View>
-            ) : qr ? (
-              <QRDisplay value={qr.token} size={210} />
+              <Text style={styles.courseName} numberOfLines={2}>
+                {schedule?.courseName || schedule?.title || 'Sesi Praktikum'}
+              </Text>
+              {details.map((item) => (
+                <View key={item.icon} style={styles.detailRow}>
+                  <Ionicons name={item.icon} size={14} color={COLOR_TEXT_MUTED} />
+                  <Text style={styles.detailText} numberOfLines={1}>{item.text}</Text>
+                </View>
+              ))}
+            </View>
+
+            {/* Area QR */}
+            <View style={styles.qrFrame}>
+              {placeholder ? (
+                <View style={styles.qrPlaceholder}>
+                  <View style={styles.placeholderIcon}>
+                    <Ionicons name={placeholder.icon} size={28} color={COLOR_MAROON} />
+                  </View>
+                  <Text style={styles.placeholderTitle}>{placeholder.title}</Text>
+                  <Text style={styles.placeholderSub}>{placeholder.sub}</Text>
+                </View>
+              ) : loading || !qr ? (
+                <View style={styles.qrPlaceholder}>
+                  <ActivityIndicator size="large" color={COLOR_MAROON} />
+                </View>
+              ) : (
+                <QRDisplay value={qr.token} size={QR_SIZE} />
+              )}
+            </View>
+
+            {isOpen && qr && !loading ? (
+              <View style={styles.issuedChip}>
+                <Ionicons name="time-outline" size={13} color={COLOR_MAROON} />
+                <Text style={styles.issuedText}>Dibuat pukul {formatIssuedAt(qr.issuedAt)}</Text>
+              </View>
+            ) : null}
+
+            {error ? (
+              <View style={styles.errorBox}>
+                <Ionicons name="alert-circle-outline" size={15} color="#B91C1C" />
+                <Text style={styles.errorText}>{error}</Text>
+              </View>
+            ) : null}
+          </ScrollView>
+
+          {/* Aksi */}
+          <View style={styles.footer}>
+            {confirmingRegenerate ? (
+              <>
+                <Text style={styles.confirmTitle}>Generate Ulang QR?</Text>
+                <Text style={styles.confirmSub}>
+                  QR yang sedang ditampilkan langsung tidak berlaku. Praktikan yang belum presensi harus memindai QR baru.
+                </Text>
+                <View style={styles.btnRow}>
+                  <TouchableOpacity
+                    style={styles.secondaryBtn}
+                    onPress={() => setConfirmingRegenerate(false)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.secondaryBtnText}>Batal</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.primaryBtn} onPress={() => void generate()} activeOpacity={0.8}>
+                    <Text style={styles.primaryBtnText}>Ya, Generate Ulang</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
             ) : (
-              <View style={styles.qrDisabled}>
-                <ThemedText style={styles.lockIcon}>📷</ThemedText>
-                <ThemedText type="smallBold" style={styles.disabledText}>
-                  QR belum dibuat.
-                </ThemedText>
-                <ThemedText type="small" themeColor="textSecondary" style={styles.disabledSubText}>
-                  Tekan Generate QR untuk membuat QR presensi sesi ini.
-                </ThemedText>
+              <View style={styles.btnRow}>
+                <TouchableOpacity style={styles.secondaryBtn} onPress={handleClose} activeOpacity={0.8}>
+                  <Text style={styles.secondaryBtnText}>Tutup</Text>
+                </TouchableOpacity>
+                {isOpen ? (
+                  <TouchableOpacity
+                    style={[styles.primaryBtn, loading && styles.btnDisabled]}
+                    onPress={handleGeneratePress}
+                    disabled={loading}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name={qr ? 'refresh' : 'qr-code-outline'} size={16} color="#FFFFFF" />
+                    <Text style={styles.primaryBtnText}>{qr ? 'Generate Ulang' : 'Generate QR'}</Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
             )}
           </View>
-
-          {error ? (
-            <ThemedText type="small" style={styles.errorText}>
-              {error}
-            </ThemedText>
-          ) : null}
-
-          {isOpen && qr && !loading ? (
-            <View style={styles.tokenBox}>
-              <ThemedText type="small" themeColor="textSecondary">
-                Dibuat pukul
-              </ThemedText>
-              <ThemedText type="smallBold" style={styles.tokenText}>
-                {formatIssuedAt(qr.issuedAt)}
-              </ThemedText>
-            </View>
-          ) : null}
-
-          {/* Footer Action */}
-          {isOpen ? (
-            <Pressable
-              onPress={handleGeneratePress}
-              disabled={loading}
-              style={[styles.generateButton, loading && styles.buttonDisabled]}>
-              <ThemedText style={styles.generateButtonText}>
-                {qr ? 'Generate Ulang QR' : 'Generate QR'}
-              </ThemedText>
-            </Pressable>
-          ) : null}
-          <Pressable onPress={handleClose} style={styles.dismissButton}>
-            <ThemedText style={styles.dismissButtonText}>Tutup</ThemedText>
-          </Pressable>
-        </ThemedView>
+        </View>
       </View>
     </Modal>
   );
@@ -227,148 +281,229 @@ export function SessionQRModal({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: Spacing.four,
+    padding: s(16),
   },
-  container: {
+  dialog: {
     width: '100%',
-    maxWidth: 380,
-    borderRadius: 20,
-    padding: Spacing.four,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-    alignItems: 'center',
-    gap: Spacing.three,
-  },
-  header: {
-    width: '100%',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-  },
-  title: {
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  closeButton: {
-    padding: Spacing.two,
-  },
-  closeIcon: {
-    fontSize: 18,
-    color: '#94A3B8',
-  },
-  sessionBox: {
-    width: '100%',
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    padding: Spacing.three,
-    borderRadius: 12,
-    alignItems: 'center',
-    gap: 4,
-  },
-  sessionTitle: {
-    fontSize: 15,
-    textAlign: 'center',
-  },
-  statusBadge: {
-    marginTop: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  statusOpen: {
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
-  },
-  statusClosed: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
-  },
-  statusText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  textOpen: {
-    color: '#10B981',
-  },
-  textClosed: {
-    color: '#EF4444',
-  },
-  qrWrapper: {
-    padding: 16,
+    maxWidth: 420,
+    maxHeight: '92%',
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    marginVertical: Spacing.two,
+    borderRadius: s(20),
+    overflow: 'hidden',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
-    shadowRadius: 10,
-    elevation: 4,
+    shadowRadius: 12,
+    elevation: 6,
   },
-  qrDisabled: {
-    width: 210,
-    height: 210,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 16,
-    backgroundColor: '#F1F5F9',
-    borderRadius: 12,
+  body: {
+    padding: s(18),
+    paddingBottom: s(8),
+    gap: s(12),
   },
-  lockIcon: {
-    fontSize: 36,
-    marginBottom: 8,
+  header: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: s(12),
   },
-  disabledText: {
-    color: '#334155',
-    textAlign: 'center',
+  headerText: {
+    flex: 1,
   },
-  disabledSubText: {
-    textAlign: 'center',
-    fontSize: 11,
-    marginTop: 4,
+  title: {
+    fontSize: s(17),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
   },
-  tokenBox: {
+  subtitle: {
+    fontSize: s(12.5),
+    color: COLOR_TEXT_MUTED,
+    marginTop: s(2),
+  },
+  closeBtn: {
+    padding: s(4),
+  },
+
+  /* Identitas sesi */
+  sessionCard: {
+    backgroundColor: '#FBF9F9',
+    borderWidth: 1,
+    borderColor: COLOR_CARD_BORDER,
+    borderRadius: s(14),
+    padding: s(12),
+    gap: s(4),
+  },
+  sessionTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(0, 0, 0, 0.2)',
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 8,
+    justifyContent: 'space-between',
   },
-  tokenText: {
-    color: '#8BE9FD',
-    fontFamily: 'monospace',
-  },
-  dismissButton: {
-    width: '100%',
-    backgroundColor: '#4F8EF7',
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginTop: Spacing.two,
-  },
-  dismissButtonText: {
-    color: '#FFFFFF',
+  meetingText: {
+    fontSize: s(11),
     fontWeight: '700',
-    fontSize: 15,
+    letterSpacing: 0.5,
+    color: COLOR_MAROON,
   },
-  generateButton: {
-    width: '100%',
-    backgroundColor: '#64102A',
-    paddingVertical: 12,
-    borderRadius: 10,
+  statusPill: {
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: s(5),
+    paddingHorizontal: s(9),
+    paddingVertical: s(3),
+    borderRadius: s(12),
   },
-  generateButtonText: {
-    color: '#FFFFFF',
+  statusDot: {
+    width: s(6),
+    height: s(6),
+    borderRadius: s(3),
+  },
+  statusText: {
+    fontSize: s(11),
     fontWeight: '700',
-    fontSize: 15,
   },
-  buttonDisabled: {
-    opacity: 0.6,
+  courseName: {
+    fontSize: s(15.5),
+    fontWeight: '800',
+    color: COLOR_TEXT_DARK,
+    marginBottom: s(2),
+  },
+  detailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(6),
+  },
+  detailText: {
+    flex: 1,
+    fontSize: s(12.5),
+    color: COLOR_TEXT_MUTED,
+  },
+
+  /* Area QR */
+  qrFrame: {
+    alignSelf: 'center',
+    padding: s(14),
+    backgroundColor: '#FFFFFF',
+    borderRadius: s(16),
+    borderWidth: 1,
+    borderColor: COLOR_CARD_BORDER,
+  },
+  qrPlaceholder: {
+    width: QR_SIZE,
+    height: QR_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: s(16),
+    backgroundColor: '#FBF9F9',
+    borderRadius: s(12),
+    gap: s(6),
+  },
+  placeholderIcon: {
+    width: s(56),
+    height: s(56),
+    borderRadius: s(28),
+    backgroundColor: COLOR_MAROON_SOFT,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: s(4),
+  },
+  placeholderTitle: {
+    fontSize: s(14),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
+    textAlign: 'center',
+  },
+  placeholderSub: {
+    fontSize: s(12),
+    lineHeight: s(17),
+    color: COLOR_TEXT_MUTED,
+    textAlign: 'center',
+  },
+  issuedChip: {
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(6),
+    paddingHorizontal: s(12),
+    paddingVertical: s(5),
+    borderRadius: s(12),
+    backgroundColor: COLOR_MAROON_SOFT,
+  },
+  issuedText: {
+    fontSize: s(12),
+    fontWeight: '700',
+    color: COLOR_MAROON,
+  },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: s(8),
+    padding: s(10),
+    borderRadius: s(12),
+    backgroundColor: '#FEF2F2',
   },
   errorText: {
-    color: '#EF4444',
+    flex: 1,
+    fontSize: s(12.5),
+    color: '#B91C1C',
+  },
+
+  /* Aksi (gaya tombol sama dengan modal konfirmasi) */
+  footer: {
+    paddingHorizontal: s(18),
+    paddingTop: s(10),
+    paddingBottom: s(18),
+  },
+  confirmTitle: {
+    fontSize: s(15),
+    fontWeight: '700',
+    color: COLOR_TEXT_DARK,
     textAlign: 'center',
+  },
+  confirmSub: {
+    fontSize: s(12.5),
+    lineHeight: s(18),
+    color: COLOR_TEXT_MUTED,
+    textAlign: 'center',
+    marginTop: s(4),
+    marginBottom: s(14),
+  },
+  btnRow: {
+    flexDirection: 'row',
+    gap: s(12),
+  },
+  secondaryBtn: {
+    flex: 1,
+    paddingVertical: s(11),
+    borderRadius: s(12),
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryBtnText: {
+    fontSize: s(13.5),
+    fontWeight: '600',
+    color: '#334155',
+  },
+  primaryBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: s(6),
+    paddingVertical: s(11),
+    borderRadius: s(12),
+    backgroundColor: COLOR_BUTTON,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryBtnText: {
+    fontSize: s(13.5),
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  btnDisabled: {
+    opacity: 0.6,
   },
 });
