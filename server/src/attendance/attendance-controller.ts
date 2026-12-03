@@ -25,7 +25,7 @@ export async function handleCheckIn(req: Request, res: Response) {
     const accuracy = req.body?.accuracy;
 
     if (!studentId) throw new CheckInError('Autentikasi praktikan wajib.', 401);
-    if (!sessionId || sessionId.length > 128) throw new CheckInError('Sesi tidak valid.', 400);
+    if (!sessionId || sessionId.length > 128 || sessionId.includes('/')) throw new CheckInError('Sesi tidak valid.', 400);
     if (!validateCoordinates(coordinates)) throw new CheckInError('Koordinat GPS tidak valid.', 400);
     if (accuracy != null && (typeof accuracy !== 'number' || !Number.isFinite(accuracy) || accuracy < 0 || accuracy > 100)) {
       throw new CheckInError('Akurasi GPS terlalu rendah untuk memverifikasi presensi.', 400);
@@ -128,21 +128,7 @@ export async function handleCheckIn(req: Request, res: Response) {
             createdAt: checkedInAt,
           }
         : null;
-      const legacyAttendance = {
-        id: `attendance-${sessionId}-${studentId}`,
-        sessionId,
-        userId: studentId,
-        userName: userSnap.data()?.name ?? 'Praktikan',
-        userEmail: userSnap.data()?.email ?? '',
-        recordedAt: checkedInAt,
-        latitude: coordinates.latitude,
-        longitude: coordinates.longitude,
-        distanceMeters,
-        method: 'LOCATION',
-      };
-
       transaction.create(attendanceRef, attendance);
-      transaction.create(legacyAttendanceRef, legacyAttendance);
       if (fine) {
         transaction.create(fineRef, fine);
         enqueuePush(db, transaction, `fine_${attendanceId}`, {
@@ -160,13 +146,12 @@ export async function handleCheckIn(req: Request, res: Response) {
           createdAt: checkedInAt,
         });
       }
-      return { attendance, fine, legacyAttendance };
+      return { attendance, fine };
     });
 
     res.status(201).json({
       attendanceDoc: result.attendance,
       fineDoc: result.fine,
-      legacyRecord: result.legacyAttendance,
     });
   } catch (error) {
     console.error('[Attendance Check-in Error]', error);

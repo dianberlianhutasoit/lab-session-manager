@@ -899,9 +899,9 @@ assert(
 const exploreSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', '(main)', 'explore.tsx'), 'utf-8');
 const contextSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'context', 'session-context.tsx'), 'utf-8');
 assert(
-  contextSource.includes('...watch<Attendance>(COLLECTIONS.ATTENDANCE, setAttendance)') &&
+  contextSource.includes("...watch<AttendanceDoc>(COLLECTIONS.ATTENDANCES, setAttendances, 'studentId')") &&
     contextSource.includes('unsubscribe.forEach((remove) => remove?.())') &&
-    contextSource.includes('unsubAttendances?.()') &&
+    !contextSource.includes('...watch<Attendance>(COLLECTIONS.ATTENDANCE,') &&
     contextSource.includes('unsubFines?.()') &&
     contextSource.includes("profile?.role === 'praktikan'") &&
     contextSource.includes('practitionerFilter') &&

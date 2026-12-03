@@ -21,6 +21,7 @@ export type PaymentStatus = 'pending' | 'success' | 'failed';
  * Kontrak Skema Firestore: payments/{paymentId} (Owned by Dev C)
  */
 export interface PaymentDoc {
+  provider?: 'midtrans';
   id: string;
   fineId: string;
   studentId: string;

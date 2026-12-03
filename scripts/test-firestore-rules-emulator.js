@@ -437,6 +437,16 @@ async function main() {
     () => writeSingle(asprakA, 'session_status_logs', canonicalId + '_open', logFor('SCHEDULED', 'OPEN')));
   await expectAccess('Sesi V2 dibuka dengan snapshot dan log atomik', 200,
     () => step(asprakA, canonicalOpen, '_open', logFor('SCHEDULED', 'OPEN')));
+  const canonicalLeaveId = 'leave-' + canonicalId;
+  createdDocuments.push(['leave_requests', canonicalLeaveId]);
+  const canonicalLeave = {
+    sessionId: canonicalId, labId: linkedLab, userId: praktikanA.uid, category: 'SAKIT',
+    status: 'PENDING', reason: 'Izin uji', submittedAt: now,
+  };
+  await expectAccess('Izin V2 menolak lab yang tidak sesuai sesi', 403,
+    () => writeSingle(praktikanA, 'leave_requests', canonicalLeaveId, { ...canonicalLeave, labId: labA }));
+  await expectAccess('Praktikan anggota dapat membuat izin V2 dengan userId asli', 200,
+    () => writeSingle(praktikanA, 'leave_requests', canonicalLeaveId, canonicalLeave));
   await expectAccess('Master room dapat berubah setelah sesi V2 dibuka', 200,
     () => writeSingle(aslabA, 'rooms', movedRoom, { radiusMeters: 80 }, ['radiusMeters']));
   const canonicalClose = { status: 'CLOSED', closedAt: now, closedBy: asprakA.uid };
@@ -573,9 +583,9 @@ async function main() {
       {
         update: {
           name: documentUrl('leave_requests', leaveA).replace('http://127.0.0.1:8080/v1/', ''),
-          fields: toFields({ status: 'APPROVED', reviewedBy: asprakA.uid, reviewedByName: 'Test Asprak', reviewedAt: new Date().toISOString() }),
+          fields: toFields({ status: 'APPROVED', reviewedBy: asprakA.uid, reviewedByName: 'Test Asprak', reviewedAt: new Date().toISOString(), reviewNote: 'Izin diverifikasi' }),
         },
-        updateMask: { fieldPaths: ['status', 'reviewedBy', 'reviewedByName', 'reviewedAt'] },
+        updateMask: { fieldPaths: ['status', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'reviewNote'] },
       },
       {
         update: {
@@ -589,7 +599,6 @@ async function main() {
         },
         updateMask: { fieldPaths: ['status', 'leaveRequestId'] },
       },
-      { delete: documentUrl('attendance', legacyAttendanceA).replace('http://127.0.0.1:8080/v1/', '') },
       {
         update: {
           name: documentUrl('fines', fineA).replace('http://127.0.0.1:8080/v1/', ''),
@@ -600,8 +609,27 @@ async function main() {
     ],
   };
   await expectAccess('approval izin tanpa presensi ditolak', 403, () => request(`${FIRESTORE}:commit`, authorized(asprakA, 'POST', { writes: leaveApprovalCommit.writes.slice(0, 1) })));
-  await expectAccess('approval izin tanpa pembebasan denda unpaid ditolak', 403, () => request(`${FIRESTORE}:commit`, authorized(asprakA, 'POST', { writes: leaveApprovalCommit.writes.slice(0, 3) })));
-  await expectAccess('approval izin atomik mengubah izin, presensi, denda, dan salinan lama', 200, () => request(`${FIRESTORE}:commit`, authorized(asprakA, 'POST', leaveApprovalCommit)));
+  await expectAccess('approval izin tanpa pembebasan denda unpaid ditolak', 403, () => request(`${FIRESTORE}:commit`, authorized(asprakA, 'POST', { writes: leaveApprovalCommit.writes.slice(0, 2) })));
+  const finePath = documentUrl('fines', fineA) + '?updateMask.fieldPaths=status';
+  const emulatorFineStatus = status => request(finePath, {
+    method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: toFields({ status }) }),
+  });
+  assert.equal((await emulatorFineStatus('pending')).status, 200);
+  await expectAccess('Pembayaran pending menahan approval dan waiver', 403,
+    () => request(`${FIRESTORE}:commit`, authorized(asprakA, 'POST', leaveApprovalCommit)));
+  assert.equal((await emulatorFineStatus('paid')).status, 200);
+  await expectAccess('Denda paid tidak boleh di-waive', 403,
+    () => request(`${FIRESTORE}:commit`, authorized(asprakA, 'POST', leaveApprovalCommit)));
+  assert.equal((await emulatorFineStatus('unpaid')).status, 200);
+  const beforeReview = await request(documentUrl('attendances', fineA), authorized(asprakA));
+  await expectAccess('Approval atomik memakai reviewNote, EXCUSED dan waiver', 200, () => request(`${FIRESTORE}:commit`, authorized(asprakA, 'POST', leaveApprovalCommit)));
+  await expectAccess('Approval mempertahankan check-in dan presensi legacy', 200, async () => {
+    const after = await request(documentUrl('attendances', fineA), authorized(asprakA));
+    assert.deepEqual(after.body.fields.checkedInAt, beforeReview.body.fields.checkedInAt);
+    assert.deepEqual(after.body.fields.lateMinutes, beforeReview.body.fields.lateMinutes);
+    return request(documentUrl('attendance', legacyAttendanceA), authorized(asprakA));
+  });
   await expectAccess('presensi canonical tidak dapat dihapus oleh asprak', 403, () => request(documentUrl('attendances', fineA), authorized(asprakA, 'DELETE')));
 
   const deviceA = documentUrl('push_devices', praktikanA.uid);

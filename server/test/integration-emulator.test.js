@@ -145,9 +145,35 @@ try {
     snapshot: { latitude: -7, longitude: 110, radiusMeters: 50, gracePeriodMinutes: 5, lateFineAmount: 10000 },
   });
   assert.equal((await post('/api/attendance/check-in', { ...coords, latitude: -8, longitude: 111 }, student)).status, 403);
+  const onTimeSession = `session-on-time-${suffix}`;
+  const onTimeId = `${onTimeSession}_${student.uid}`;
+  await put('sessions', onTimeSession, {
+    labId, roomId, asprakId: asprak.uid, status: 'OPEN',
+    startAt: new Date(Date.now() - 60_000).toISOString(),
+    snapshot: { latitude: -7, longitude: 110, radiusMeters: 50, gracePeriodMinutes: 5, lateFineAmount: 10000 },
+  });
+  const onTime = await post('/api/attendance/check-in', { ...coords, sessionId: onTimeSession }, student);
+  assert.equal(onTime.status, 201);
+  const onTimeResult = await onTime.json();
+  refs.push(db.collection('attendances').doc(onTimeId));
+  assert.equal(onTimeResult.attendanceDoc.isLate, false);
+  assert.equal(onTimeResult.attendanceDoc.lateMinutes, 0);
+  assert.equal(onTimeResult.fineDoc, null);
+  assert.equal((await db.collection('fines').doc(onTimeId).get()).exists, false);
+  const leaveId = `leave-${suffix}`;
+  await put('leave_requests', leaveId, {
+    sessionId: onTimeSession, labId, userId: student.uid, status: 'REJECTED',
+    reviewedBy: asprak.uid, reviewedAt: new Date().toISOString(), reviewNote: 'Fixture emulator',
+  });
+  const leaveEvent = { type: 'leave_decision', sourceId: leaveId };
+  assert.equal((await post('/api/push/event', leaveEvent, outsider)).status, 403);
+  assert.equal((await post('/api/push/event', leaveEvent, asprak)).status, 204);
+  assert.equal((await post('/api/push/event', leaveEvent, asprak)).status, 204);
+  assert.equal((await listJobs(student.uid)).length, 3);
   assert.equal((await post('/api/attendance/check-in', coords, student)).status, 201);
+  assert.equal((await db.collection('attendance').doc(`attendance-${sessionId}-${student.uid}`).get()).exists, false);
   for (const [collection, id] of [
-    ['attendances', fineId], ['attendance', `attendance-${sessionId}-${student.uid}`],
+    ['attendances', fineId],
     ['fines', fineId], ['notifications', `fine_${fineId}`],
   ]) refs.push(db.collection(collection).doc(id));
   assert.equal((await post('/api/attendance/check-in', coords, student)).status, 409);
@@ -185,12 +211,14 @@ try {
   assert.equal(await notification(second.orderId, '200', 'settlement'), 'success');
   refs.push(db.collection('notifications').doc(`payment-${second.orderId}-success`));
   assert.equal((await db.collection('fines').doc(fineId).get()).data().status, 'paid');
-  assert.equal((await listJobs(student.uid)).length, 5);
+  assert.equal((await db.collection('payments').doc(second.orderId).get()).data().provider, 'midtrans');
+  assert.equal((await post('/api/payment/charge', { fineId }, student)).status, 409);
+  assert.equal((await listJobs(student.uid)).length, 6);
   // Process only this fixture's jobs, so other emulator work is unaffected.
   const scopedDb = Object.create(db);
   scopedDb.collection = (name) => name === 'push_jobs' ? jobs.where('userId', '==', student.uid) : db.collection(name);
   await drainPushQueue(scopedDb, Date.now() + 1000);
-  assert.equal(pushMessages.length, 5);
+  assert.equal(pushMessages.length, 6);
   assert.ok(pushMessages.every(({ to }) => to === activeToken));
   await drainPushQueue(scopedDb, Date.now() + 16 * 60_000);
   const deliveredJobs = await listJobs(student.uid);

@@ -274,7 +274,7 @@ export default function ScanPresensiScreen() {
       return;
     }
 
-    if (!isGpsActive) {
+    if (!isGpsActive || !currentCoords) {
       Alert.alert(
         "GPS Belum Aktif",
         "Aktifkan GPS dan izinkan akses lokasi perangkat untuk memvalidasi presensi.",
@@ -313,8 +313,7 @@ export default function ScanPresensiScreen() {
                   practitioner.id,
                   new Date().toISOString(),
                   {
-                    latitude: currentCoords?.latitude || targetCoords.latitude,
-                    longitude: currentCoords?.longitude || targetCoords.longitude,
+                    ...currentCoords,
                     distanceMeters: distance || 0,
                     method: "QR",
                     qrCodeToken: `QR-${session.id}`,
@@ -380,14 +379,14 @@ export default function ScanPresensiScreen() {
 
     try {
       if (!session || !practitioner) return;
+      if (!isGpsActive || !currentCoords) throw new Error("Aktifkan GPS dan ambil lokasi perangkat.");
 
       const success = await recordAttendance(
         session.id,
         practitioner.id,
         new Date().toISOString(),
         {
-          latitude: currentCoords?.latitude || targetCoords.latitude,
-          longitude: currentCoords?.longitude || targetCoords.longitude,
+          ...currentCoords,
           distanceMeters: distance || 0,
           method: "QR",
           qrCodeToken: data || `QR-${session.id}`,
@@ -432,13 +431,13 @@ export default function ScanPresensiScreen() {
 
     setSubmittingManual(true);
     try {
+      if (!isGpsActive || !currentCoords) throw new Error("Aktifkan GPS dan ambil lokasi perangkat.");
       const success = await recordAttendance(
         session.id,
         practitioner.id,
         new Date().toISOString(),
         {
-          latitude: currentCoords?.latitude || targetCoords.latitude,
-          longitude: currentCoords?.longitude || targetCoords.longitude,
+          ...currentCoords,
           distanceMeters: distance || 0,
           method: "MANUAL",
           qrCodeToken: trimmed,

@@ -412,6 +412,8 @@ export interface Permission {
  * SRS-10: Representasi Pengajuan Izin Praktikan (collection: leave_requests)
  */
 export interface LeaveRequest {
+  labId?: string;
+  reviewNote?: string;
   id: string;
   sessionId: string;
   userId: string;
@@ -504,6 +506,11 @@ export interface SessionDoc {
 }
 
 export interface AttendanceDoc {
+  latitude?: number;
+  longitude?: number;
+  accuracy?: number | null;
+  distanceMeters?: number;
+  method?: AttendanceMethod;
   id: string;
   sessionId: string;
   labId: string;
