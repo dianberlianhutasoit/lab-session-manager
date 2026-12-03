@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { getFirestore } from 'firebase-admin/firestore';
 import { enqueuePush } from '../notifications/push-queue.js';
+import { SESSION_QR, isQrToken, matchesQrToken } from './session-qr.js';
 import {
   calculateLateness,
   distanceInMeters,
@@ -23,8 +24,10 @@ export async function handleCheckIn(req: Request, res: Response) {
       longitude: req.body?.longitude,
     };
     const accuracy = req.body?.accuracy;
+    const qrToken: unknown = req.body?.qrToken;
 
     if (!studentId) throw new CheckInError('Autentikasi praktikan wajib.', 401);
+    if (!isQrToken(qrToken)) throw new CheckInError('Token QR wajib dan harus valid.', 400);
     if (!sessionId || sessionId.length > 128 || sessionId.includes('/')) throw new CheckInError('Sesi tidak valid.', 400);
     if (!validateCoordinates(coordinates)) throw new CheckInError('Koordinat GPS tidak valid.', 400);
     if (accuracy != null && (typeof accuracy !== 'number' || !Number.isFinite(accuracy) || accuracy < 0 || accuracy > 100)) {
@@ -55,11 +58,12 @@ export async function handleCheckIn(req: Request, res: Response) {
       const attendanceId = `${sessionId}_${studentId}`;
       const attendanceRef = db.collection('attendances').doc(attendanceId);
       const fineRef = db.collection('fines').doc(attendanceId);
-      const [labSnap, membershipSnap, attendanceSnap, fineSnap] = await Promise.all([
+      const [labSnap, membershipSnap, attendanceSnap, fineSnap, qrSnap] = await Promise.all([
         transaction.get(labRef),
         transaction.get(membershipRef),
         transaction.get(attendanceRef),
         transaction.get(fineRef),
+        transaction.get(db.collection(SESSION_QR).doc(sessionId)),
       ]);
 
       if (!labSnap.exists || labSnap.data()?.isActive === false) {
@@ -75,6 +79,10 @@ export async function handleCheckIn(req: Request, res: Response) {
       }
       if (attendanceSnap.exists || fineSnap.exists) {
         throw new CheckInError('Presensi atau izin sesi ini sudah tercatat.', 409);
+      }
+      const qr = qrSnap.data();
+      if (!qr || qr.sessionId !== sessionId || qr.labId !== labId || !matchesQrToken(qrToken, qr.token)) {
+        throw new CheckInError('QR tidak berlaku untuk sesi ini.', 403);
       }
 
       const snapshot = session.snapshot;
@@ -113,7 +121,7 @@ export async function handleCheckIn(req: Request, res: Response) {
         longitude: coordinates.longitude,
         accuracy: accuracy ?? null,
         distanceMeters,
-        method: 'LOCATION',
+        method: 'QR_LOCATION',
       };
       const existingFine = fineSnap.data();
       const fine = !existingFine && lateness.isLate && lateness.lateMinutes > 0 && snapshot.lateFineAmount > 0

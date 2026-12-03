@@ -2,8 +2,10 @@ import { Router } from 'express';
 import { FieldValue, getFirestore, type DocumentData, type Transaction } from 'firebase-admin/firestore';
 import { requireFirebaseUser } from '../payments/firebase-auth-middleware.js';
 import { validateCoordinates } from './attendance-helpers.js';
+import { SESSION_QR, sessionQrRouter } from './session-qr.js';
 
 export const sessionRouter = Router();
+sessionRouter.use('/qr', sessionQrRouter);
 const validId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 128 && !value.includes('/');
 const nonnegativeInt = (value: unknown): value is number =>
@@ -170,6 +172,7 @@ async function transition(actor: string, input: DocumentData) {
           studentId: roster[index], status: 'ABSENT', isLate: false, lateMinutes: 0 });
       }
       patch = { status, closedAt: now, closedBy: actor };
+      tx.delete(db.collection(SESSION_QR).doc(sessionId));
     }
     const log = { id: logRef.id, sessionId, previousStatus, newStatus: status, changedAt: now, changedBy: actor,
       changedByName: typeof user.data()?.name === 'string' ? user.data()!.name : actor, isSubstitute };

@@ -321,6 +321,7 @@ console.log(`\n${bold}7. Firestore Security Rules Integrity (firestore.rules)${r
 const rulesContent = fs.readFileSync(path.join(__dirname, '..', 'firestore.rules'), 'utf-8');
 
 const expectedCollections = [
+  'session_qr',
   'users',
   'sessions',
   'leave_requests',
@@ -348,7 +349,7 @@ const definedCollections = [...rulesContent.matchAll(/match \/(\w+)\/\{\w+\}/g)]
 assert(
   definedCollections.length === expectedCollections.length &&
     definedCollections.every((collection) => expectedCollections.includes(collection)),
-  'firestore.rules exposes only the 14 V2 collections'
+  'firestore.rules exposes only the 15 V2.1 collections'
 );
 
 const hasAssistantCheck = rulesContent.includes('function isAssistant()');

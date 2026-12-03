@@ -395,7 +395,7 @@ service cloud.firestore {
         (!('longitude' in data) || isValidLongitude(data.longitude)) &&
         (!('accuracy' in data) || data.accuracy == null || (data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100000)) &&
         (!('distanceMeters' in data) || (data.distanceMeters is number && data.distanceMeters >= 0 && data.distanceMeters <= 1000000)) &&
-        (!('method' in data) || data.method in ['LOCATION', 'QR', 'MANUAL']) &&
+        (!('method' in data) || data.method in ['LOCATION', 'QR_LOCATION', 'QR', 'MANUAL']) &&
         isValidOptionalString(data, 'qrCodeToken', 0, 512) &&
         isValidOptionalString(data, 'leaveRequestId', 1, 256) &&
         isValidOptionalTimestampOrIso(data, 'createdAt') &&
@@ -754,6 +754,28 @@ service cloud.firestore {
 
     // Default Deny Catch-All (includes server-only push_jobs)
     // ===============================================================
+    match /session_qr/{sessionId} {
+      allow get: if canReadSessionQr(sessionId);
+      allow list, create, update, delete: if false;
+    }
+
+    function canReadSessionQr(sessionId) {
+      let session = get(/databases/$(database)/documents/sessions/$(sessionId)).data;
+      return isAuthenticated() && session.status == 'OPEN' &&
+        resource.data.sessionId == sessionId && resource.data.labId == session.labId &&
+        exists(/databases/$(database)/documents/labs/$(session.labId)) &&
+        (isAslab() || (isAsprak() &&
+          (session.asprakId == request.auth.uid || session.get('substituteAsprakId', null) == request.auth.uid) &&
+          isActiveQrAsprak(session.labId)));
+    }
+
+    function isActiveQrAsprak(labId) {
+      let memberId = labId + '_' + request.auth.uid;
+      let member = get(/databases/$(database)/documents/labMembers/$(memberId)).data;
+      return member.get('isActive', false) == true && member.role == 'asprak' &&
+        member.labId == labId && member.userId == request.auth.uid;
+    }
+
     match /push_jobs/{jobId} {
       allow read, write: if false;
     }

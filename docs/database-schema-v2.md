@@ -40,7 +40,7 @@ Controlled reset telah dilaporkan selesai: Firestore menyisakan tiga profil `use
 - Snapshot mengurangi pembacaan master, tetapi check-in tetap memvalidasi Auth, profil, membership, sesi, dan duplikasi.
 - Hindari rename field/enum tanpa manfaat nyata; pertahankan `aslabId`, `courses.attendanceConfig`, `leave_requests.userId`, `reviewNote`, `LOCATION`, status finansial lowercase.
 
-## 3. Daftar collection target (14)
+## 3. Daftar collection target (15 pada V2.1)
 
 | Kategori | Collection | Fungsi | Document ID |
 |---|---|---|---|
@@ -50,6 +50,7 @@ Controlled reset telah dilaporkan selesai: Firestore menyisakan tiga profil `use
 | Master | `labs` | Kelas praktikum | ID unik stabil |
 | Master | `labMembers` | Keanggotaan | `${labId}_${userId}` |
 | Operasional | `sessions` | Jadwal dan pertemuan | ID unik sesi |
+| Operasional | `session_qr` | Token QR aktif | ID sesi |
 | Operasional | `attendances` | Kehadiran | `${sessionId}_${studentId}` |
 | Operasional | `leave_requests` | Izin | ID unik pengajuan |
 | Operasional | `fines` | Denda | `${sessionId}_${studentId}` |
@@ -59,7 +60,7 @@ Controlled reset telah dilaporkan selesai: Firestore menyisakan tiga profil `use
 | Infrastruktur | `push_devices` | Token perangkat | Auth UID |
 | Infrastruktur | `push_jobs` | Antrean push | ID unik pekerjaan |
 
-**Total: 5 master + 7 operasional + 2 infrastruktur.** Collection kosong tidak perlu dibuat di Firestore.
+**Total: 5 master + 8 operasional + 2 infrastruktur.** Collection kosong tidak perlu dibuat di Firestore.
 
 ## 4. Konvensi data
 
@@ -231,6 +232,20 @@ Field tambahan ketika OPEN (dihasilkan aplikasi/backend, bukan input manual):
 {"status":"OPEN","openedAt":"2026-12-08T02:00:00.000Z","openedBy":"UID_AXEL","rosterSnapshot":["UID_ARGIFARI"],"snapshot":{"gracePeriodMinutes":15,"lateFineAmount":10000,"latitude":-7.05,"longitude":110.44,"radiusMeters":30}}
 ```
 
+### QR presensi V2.1
+
+`session_qr/{sessionId}` memiliki lima field string wajib: `sessionId`, `labId`, `token`, `issuedBy` (UID) dan `issuedAt` (ISO UTC). Token berisi 32 byte acak dalam base64url. Backend menghapus dokumen QR dalam transaksi penutupan sesi. Lookup langsung tidak memerlukan composite index.
+
+| Endpoint | Akses sesi OPEN | Perilaku |
+|---|---|---|
+| `POST /api/sessions/qr/generate` | Asprak utama atau pengganti yang masih aktif di kelas | Body `{sessionId}`. Membuat token pertama atau mengembalikan token aktif. |
+| `POST /api/sessions/qr/regenerate` | Asprak utama atau pengganti yang masih aktif di kelas | Body `{sessionId}`. Mengganti token dan membatalkan token sebelumnya. |
+| `GET /api/sessions/qr/:sessionId` | Aslab atau Asprak yang memenuhi syarat di atas | Membaca token aktif, atau 404 jika token belum dibuat. |
+
+Ketiga endpoint memakai Firebase ID Token dan mengembalikan `{sessionId, token, issuedAt}` dengan `Cache-Control: no-store`. Rules mengizinkan get sesuai scope di atas dan melarang list serta seluruh penulisan klien. QR tidak berotasi otomatis.
+
+`POST /api/attendance/check-in` menerima `{sessionId, qrToken, latitude, longitude, accuracy?}`. Backend memvalidasi QR, geofence snapshot, roster, keanggotaan aktif dan duplikasi dalam transaksi presensi. Status, waktu check-in, nominal denda dan UID berasal dari server. Presensi baru menyimpan `method: "QR_LOCATION"` tanpa token QR. Histori LOCATION tetap terbaca. Presensi manual, scan simulasi, dan fallback GPS-only tidak tersedia.
+
 ### 6.2 `attendances/{sessionId}_{studentId}`
 
 | Field | Tipe | Ketentuan | Keterangan |
@@ -246,7 +261,7 @@ Field tambahan ketika OPEN (dihasilkan aplikasi/backend, bukan input manual):
 | `longitude` | number | C | Lokasi GPS |
 | `accuracy` | number/null | O | Akurasi GPS |
 | `distanceMeters` | number | C | Jarak ke titik sesi |
-| `method` | string | C | LOCATION; MANUAL hanya jika disetujui |
+| `method` | string | C | QR_LOCATION untuk presensi baru. Histori LOCATION tetap terbaca. |
 | `leaveRequestId` | string | O | Referensi izin |
 | `createdAt` | string ISO | O | Waktu dibuat |
 | `updatedAt` | string ISO | O | Waktu pembaruan |
@@ -265,7 +280,7 @@ Backend memvalidasi Auth, profil/role, keanggotaan aktif sesuai kebijakan, statu
 Contoh presensi terlambat (mengasumsikan menit terlambat dihitung setelah toleransi; belum menjadi kebijakan final):
 
 ```json
-{"sessionId":"lab-bd-a1_p1","labId":"lab-bd-a1","studentId":"UID_ARGIFARI","status":"PRESENT","isLate":true,"lateMinutes":7,"checkedInAt":"2026-12-08T02:22:00.000Z","latitude":-7.05,"longitude":110.44,"accuracy":8,"distanceMeters":12,"method":"LOCATION"}
+{"sessionId":"lab-bd-a1_p1","labId":"lab-bd-a1","studentId":"UID_ARGIFARI","status":"PRESENT","isLate":true,"lateMinutes":7,"checkedInAt":"2026-12-08T02:22:00.000Z","latitude":-7.05,"longitude":110.44,"accuracy":8,"distanceMeters":12,"method":"QR_LOCATION"}
 ```
 
 ### 6.3 `leave_requests/{requestId}`
@@ -504,7 +519,7 @@ Rules target memvalidasi field, tipe, role, ownership, referensi, transisi statu
 
 - **Terlambat:** backend menghitung deadline dari `startAt + snapshot.gracePeriodMinutes`. Tepat pada deadline masih tepat waktu. Setelah deadline, `lateMinutes = Math.max(0, Math.ceil((checkedInAtMs - deadlineMs) / 60000))`. Waktu check-in berasal dari server. Nominal denda tetap berasal dari snapshot.
 - **Roster:** saat dibuka, backend menyimpan `rosterSnapshot` berisi UID Praktikan aktif yang terverifikasi. Check-in mensyaratkan roster dan membership aktif. Penutupan menulis ABSENT hanya bagi anggota roster tanpa dokumen presensi. PRESENT dan EXCUSED tetap utuh. Izin yang disetujui dapat mengoreksi ABSENT menjadi EXCUSED. Sesi dengan roster di atas 450 ditolak saat dibuka agar penutupan muat dalam transaksi.
-- **Presensi:** backend hanya menyediakan check-in LOCATION dengan validasi geofence. Tidak ada presensi manual.
+- **Presensi:** V2.1 mewajibkan QR aktif dan validasi geofence. Tidak ada presensi manual.
 - **Pengganti:** Aslab dapat memilih satu Asprak aktif dari kelas sebagai `substituteAsprakId`. Asprak utama dan pengganti diverifikasi saat transisi. `asprakId` tetap menunjuk penanggung jawab, sementara `openedBy`, `closedBy`, dan `session_status_logs.isSubstitute` mencatat aktor aktual.
 - **Bentrok:** pembuatan, edit, dan perpindahan ruangan menolak overlap dengan `existing.startAt < proposed.endAt && existing.endAt > proposed.startAt`. Jadwal bersebelahan diizinkan. Sesi yang sama dikecualikan saat edit. Backend mengunci jadwal per ruang melalui transaksi dan perubahan `rooms.scheduleRevision`, field internal yang tidak dapat ditulis oleh klien.
 
@@ -535,7 +550,7 @@ Urutan dependensi teknis boleh disesuaikan dan dicatat dalam implementation plan
 ## 15. Acceptance criteria
 
 - [ ] Hanya tiga role canonical digunakan; UID Auth tetap sama.
-- [ ] Seluruh fitur aktif memakai 14 collection target; lima model legacy tidak digunakan.
+- [ ] Seluruh fitur aktif memakai 15 collection target V2.1; lima model legacy tidak digunakan.
 - [ ] Jadwal dan pertemuan bersumber dari sessions; penugasan memakai asprakId saja.
 - [ ] Lokasi efektif bersumber dari rooms; aturan efektif berasal dari labs.
 - [ ] Snapshot terbentuk atomik dan tidak dapat berubah setelah OPEN; audit log tersedia dan benar.
@@ -640,7 +655,7 @@ Gunakan USB debugging, Android SDK, dan terminal dari root project. Mode ini mem
 
 ### Cutover pada Tahap 5
 
-- Alur aktif menggunakan 14 koleksi: `users`, `courses`, `rooms`, `labs`, `labMembers`, `sessions`, `attendances`, `leave_requests`, `fines`, `payments`, `notifications`, `session_status_logs`, `push_devices`, dan `push_jobs`.
+- Alur aktif menggunakan 15 koleksi: `users`, `courses`, `rooms`, `labs`, `labMembers`, `sessions`, `attendances`, `leave_requests`, `fines`, `payments`, `notifications`, `session_status_logs`, `session_qr`, `push_devices`, dan `push_jobs`.
 - Jadwal ketiga role berasal dari `sessions`. Aslab dapat membaca seluruh sesi, Asprak memakai filter `asprakId`, dan Praktikan membaca sesi per kelas dengan keanggotaan aktif. Praktikan dengan presensi milik sendiri masih dapat membaca detail sesi untuk konteks tagihan historis.
 - Nama kelas dan jadwal pada model tampilan berasal dari proyeksi data V2. `classes`, `schedules`, `attendance`, `permissions`, dan `status_logs` sudah keluar dari akses runtime dan aturan Firestore. Nama lama masih dapat muncul pada pengujian penolakan atau dokumentasi migrasi.
 - Pembukaan sesi menyimpan snapshot dan audit log dalam transaksi yang sama. GPS client dan backend membaca snapshot tersebut. Perubahan ruangan setelah sesi dibuka hanya memengaruhi sesi berikutnya.

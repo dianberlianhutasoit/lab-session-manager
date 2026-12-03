@@ -8,11 +8,9 @@ import {
   Alert,
   Animated,
   Easing,
-  Modal,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -103,9 +101,6 @@ export default function ScanPresensiScreen() {
   const [torchOn, setTorchOn] = useState(false);
   const [cameraFacingBack, setCameraFacingBack] = useState(true);
   const [isScanning, setIsScanning] = useState(false);
-  const [showManualModal, setShowManualModal] = useState(false);
-  const [manualCode, setManualCode] = useState("");
-  const [submittingManual, setSubmittingManual] = useState(false);
 
   // Animasi Laser Scanner
   const [scanLineAnim] = useState(() => new Animated.Value(0));
@@ -294,59 +289,8 @@ export default function ScanPresensiScreen() {
       return;
     }
 
-    // Jika modul kamera native belum tersedia di runtime binary APK saat ini
     if (!isNativeCameraAvailable) {
-      if (!session || !practitioner) return;
-      Alert.alert(
-        "Kamera Fisik Belum Tersedia di APK Ini",
-        "Modul native 'expo-camera' baru saja ditambahkan ke proyek dan memerlukan kompilasi ulang (rebuild APK) agar hardware kamera dapat dibuka.\n\nApakah Anda ingin menjalankan simulasi scan presensi untuk pengujian?",
-        [
-          { text: "Batal", style: "cancel" },
-          {
-            text: "Coba Simulasi Scan",
-            onPress: async () => {
-              setIsScanning(true);
-              try {
-                await new Promise((resolve) => setTimeout(resolve, 1000));
-                const success = await recordAttendance(
-                  session.id,
-                  practitioner.id,
-                  new Date().toISOString(),
-                  {
-                    ...currentCoords,
-                    distanceMeters: distance || 0,
-                    method: "QR",
-                    qrCodeToken: `QR-${session.id}`,
-                  }
-                );
-
-                if (success) {
-                  Alert.alert(
-                    "Presensi Berhasil!",
-                    `Presensi sesi "${schedule?.title || "Praktikum"}" berhasil dicatat (Mode Simulasi).`,
-                    [
-                      {
-                        text: "Lihat Detail",
-                        onPress: () => router.replace(`/praktikan/${session.id}` as any),
-                      },
-                      {
-                        text: "Selesai",
-                        style: "cancel",
-                      },
-                    ]
-                  );
-                } else {
-                  Alert.alert("Gagal", "Gagal menyimpan presensi.");
-                }
-              } catch {
-                Alert.alert("Gagal", "Terjadi kesalahan saat memproses presensi.");
-              } finally {
-                setIsScanning(false);
-              }
-            },
-          },
-        ]
-      );
+      Alert.alert("Kamera Tidak Tersedia", "Gunakan development build dengan kamera untuk memindai QR presensi.");
       return;
     }
 
@@ -388,8 +332,7 @@ export default function ScanPresensiScreen() {
         {
           ...currentCoords,
           distanceMeters: distance || 0,
-          method: "QR",
-          qrCodeToken: data || `QR-${session.id}`,
+          qrToken: data,
         }
       );
 
@@ -416,59 +359,6 @@ export default function ScanPresensiScreen() {
       Alert.alert("Gagal", "Terjadi kesalahan saat memproses presensi.");
     } finally {
       setIsScanning(false);
-    }
-  };
-
-  // Eksekusi Submit Kode Manual
-  const handleSubmitManualCode = async () => {
-    const trimmed = manualCode.trim().toUpperCase();
-    if (trimmed.length < 3) {
-      Alert.alert("Kode Tidak Valid", "Silakan masukkan kode sesi manual yang valid (minimal 3 karakter).");
-      return;
-    }
-
-    if (!session || !practitioner) return;
-
-    setSubmittingManual(true);
-    try {
-      if (!isGpsActive || !currentCoords) throw new Error("Aktifkan GPS dan ambil lokasi perangkat.");
-      const success = await recordAttendance(
-        session.id,
-        practitioner.id,
-        new Date().toISOString(),
-        {
-          ...currentCoords,
-          distanceMeters: distance || 0,
-          method: "MANUAL",
-          qrCodeToken: trimmed,
-        }
-      );
-
-      setShowManualModal(false);
-      setManualCode("");
-
-      if (success) {
-        Alert.alert(
-          "Presensi Berhasil!",
-          `Presensi sesi "${schedule?.title || "Praktikum"}" berhasil dicatat melalui kode manual (${trimmed}).`,
-          [
-            {
-              text: "Lihat Detail",
-              onPress: () => router.replace(`/praktikan/${session.id}` as any),
-            },
-            {
-              text: "Selesai",
-              style: "cancel",
-            },
-          ]
-        );
-      } else {
-        Alert.alert("Gagal", "Kode manual tidak cocok atau presensi gagal dicatat.");
-      }
-    } catch {
-      Alert.alert("Gagal", "Terjadi kesalahan koneksi saat memverifikasi kode manual.");
-    } finally {
-      setSubmittingManual(false);
     }
   };
 
@@ -683,7 +573,7 @@ export default function ScanPresensiScreen() {
               ]}
               numberOfLines={1}
             >
-              Kamera: {!isNativeCameraAvailable ? "Siap" : isCameraActive ? "Aktif" : cameraPermission?.granted ? "Siap" : "Perlu Izin"}
+              Kamera: {!isNativeCameraAvailable ? "Tidak tersedia" : isCameraActive ? "Aktif" : cameraPermission?.granted ? "Siap" : "Perlu Izin"}
             </Text>
             <Ionicons
               name={
@@ -780,7 +670,7 @@ export default function ScanPresensiScreen() {
             <Ionicons name="qr-code-outline" size={14} color="#FFFFFF" />
             <Text style={styles.floatingTopText}>
               {!isNativeCameraAvailable
-                ? 'Tekan "Mulai Scan" untuk simulasi presensi'
+                ? 'Kamera diperlukan untuk presensi'
                 : isCameraActive
                 ? "Arahkan kamera ke QR Code sesi"
                 : 'Tekan "Mulai Scan" untuk membuka kamera'}
@@ -961,85 +851,10 @@ export default function ScanPresensiScreen() {
             )}
           </TouchableOpacity>
 
-          {/* 2. Tombol Masukkan Kode Manual */}
-          <TouchableOpacity
-            style={styles.btnSecondaryManual}
-            onPress={() => setShowManualModal(true)}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="keypad-outline" size={19} color={COLOR_MAROON} />
-            <Text style={styles.btnSecondaryText}>Masukkan Kode Manual</Text>
-          </TouchableOpacity>
         </View>
       </ScrollView>
 
-      {/* ================= MODAL MASUKKAN KODE MANUAL ================= */}
-      <Modal
-        visible={showManualModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowManualModal(false)}
-      >
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setShowManualModal(false)}
-        >
-          <View
-            style={styles.manualModalCard}
-            onStartShouldSetResponder={() => true}
-          >
-            <View style={styles.manualModalHeader}>
-              <View style={styles.manualModalIconCircle}>
-                <Ionicons name="keypad" size={22} color={COLOR_MAROON} />
-              </View>
-              <Text style={styles.manualModalTitle}>Masukkan Kode Manual</Text>
-              <Text style={styles.manualModalSub}>
-                Ketikkan kode sesi 6 karakter yang diberikan oleh asisten
-                praktikum.
-              </Text>
-            </View>
 
-            <TextInput
-              style={styles.manualInput}
-              placeholder="CONTOH: PRK-01"
-              placeholderTextColor="#94A3B8"
-              value={manualCode}
-              onChangeText={setManualCode}
-              autoCapitalize="characters"
-              maxLength={12}
-              autoCorrect={false}
-            />
-
-            <View style={styles.manualModalActions}>
-              <TouchableOpacity
-                style={styles.btnModalCancel}
-                onPress={() => {
-                  setShowManualModal(false);
-                  setManualCode("");
-                }}
-              >
-                <Text style={styles.btnModalCancelText}>Batal</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.btnModalSubmit,
-                  submittingManual && styles.btnModalSubmitDisabled,
-                ]}
-                onPress={handleSubmitManualCode}
-                disabled={submittingManual}
-              >
-                {submittingManual ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.btnModalSubmitText}>Verifikasi</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </TouchableOpacity>
-      </Modal>
     </View>
   );
 }
@@ -1621,119 +1436,6 @@ const styles = StyleSheet.create({
   },
   btnPrimaryText: {
     fontSize: 15,
-    fontWeight: "700",
-    color: "#FFFFFF",
-  },
-  btnSecondaryManual: {
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1.5,
-    borderColor: COLOR_MAROON,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  btnSecondaryText: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: COLOR_MAROON,
-  },
-
-  /* ================= MODAL KODE MANUAL ================= */
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.6)",
-    justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 24,
-  },
-  manualModalCard: {
-    width: "100%",
-    maxWidth: 360,
-    backgroundColor: "#FFFFFF",
-    borderRadius: 20,
-    padding: 20,
-    alignItems: "center",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.15,
-    shadowRadius: 16,
-    elevation: 6,
-  },
-  manualModalHeader: {
-    alignItems: "center",
-    marginBottom: 16,
-  },
-  manualModalIconCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: "#FDF2F4",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 10,
-  },
-  manualModalTitle: {
-    fontSize: 17,
-    fontWeight: "700",
-    color: COLOR_TEXT_PRIMARY,
-  },
-  manualModalSub: {
-    fontSize: 12,
-    color: COLOR_TEXT_SECONDARY,
-    textAlign: "center",
-    marginTop: 4,
-    lineHeight: 17,
-  },
-  manualInput: {
-    width: "100%",
-    height: 48,
-    borderWidth: 1.5,
-    borderColor: COLOR_MAROON,
-    borderRadius: 12,
-    fontSize: 16,
-    fontWeight: "700",
-    textAlign: "center",
-    letterSpacing: 2,
-    color: COLOR_TEXT_PRIMARY,
-    backgroundColor: "#FFF9FA",
-    marginBottom: 18,
-  },
-  manualModalActions: {
-    flexDirection: "row",
-    width: "100%",
-    gap: 10,
-  },
-  btnModalCancel: {
-    flex: 1,
-    height: 44,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLOR_BORDER,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#FFFFFF",
-  },
-  btnModalCancelText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: COLOR_TEXT_SECONDARY,
-  },
-  btnModalSubmit: {
-    flex: 1,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: COLOR_MAROON,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  btnModalSubmitDisabled: {
-    opacity: 0.6,
-  },
-  btnModalSubmitText: {
-    fontSize: 14,
     fontWeight: "700",
     color: "#FFFFFF",
   },

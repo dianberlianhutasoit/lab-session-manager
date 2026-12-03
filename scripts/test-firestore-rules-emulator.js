@@ -403,6 +403,22 @@ async function main() {
   await expectAccess('Klien tidak dapat memalsukan snapshot atau roster saat membuka sesi', 403,
     () => step(asprakA, canonicalOpen, '_open', logFor('SCHEDULED', 'OPEN')));
   await putDocument('sessions', canonicalId, { ...canonical, ...canonicalOpen });
+  const qrFixture = { sessionId: canonicalId, labId: linkedLab, token: 'a'.repeat(43), issuedBy: asprakA.uid, issuedAt: now };
+  await putDocument('session_qr', canonicalId, qrFixture);
+  await expectAccess('Aslab dapat get QR aktif', 200,
+    () => request(documentUrl('session_qr', canonicalId), authorized(aslabA)));
+  await expectAccess('Asprak ditugaskan dan aktif dapat get QR aktif', 200,
+    () => request(documentUrl('session_qr', canonicalId), authorized(asprakA)));
+  await expectAccess('Asprak lain tidak dapat get QR', 403,
+    () => request(documentUrl('session_qr', canonicalId), authorized(asprakB)));
+  await expectAccess('Praktikan tidak dapat get QR', 403,
+    () => request(documentUrl('session_qr', canonicalId), authorized(praktikanA)));
+  await expectAccess('Aslab tidak dapat list QR', 403,
+    () => request(`${FIRESTORE}/session_qr`, authorized(aslabA)));
+  await expectAccess('Aslab tidak dapat menulis QR', 403,
+    () => writeSingle(aslabA, 'session_qr', canonicalId, qrFixture));
+  await expectAccess('Asprak tidak dapat menghapus QR', 403,
+    () => request(documentUrl('session_qr', canonicalId), authorized(asprakA, 'DELETE')));
   const canonicalLeaveId = 'leave-' + canonicalId;
   createdDocuments.push(['leave_requests', canonicalLeaveId]);
   const canonicalLeave = {
