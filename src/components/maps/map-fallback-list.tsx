@@ -9,30 +9,28 @@ import {
 } from 'react-native';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import type { Lab, Schedule, Session } from '@/types';
 import type { UserCoordinates } from '@/hooks/use-location';
-import { getDistanceInMeters } from './lab-activity-sheet';
+import { formatDistance, getDistanceInMeters } from './lab-activity-sheet';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { matchesRoomQuery, type MapRoom, type RoomActivity } from '@/features/maps/room-map';
 
 interface MapFallbackListProps {
-  labs: Lab[];
-  selectedLabId: string | null;
-  onSelectLab: (lab: Lab) => void;
-  getLabActivity: (labId: string) => {
-    ongoing: { session: Session; schedule: Schedule } | null;
-    next: { session: Session; schedule: Schedule } | null;
-  };
+  rooms: MapRoom[];
+  selectedRoomId: string | null;
+  onSelectRoom: (room: MapRoom) => void;
+  getRoomActivity: (roomId: string) => RoomActivity;
   userLocation: UserCoordinates | null;
   onRetryMap?: () => void;
   isMapAvailable?: boolean;
 }
 
+/** Daftar ruangan (pengganti peta di web atau saat peta tidak tersedia). */
 export function MapFallbackList({
-  labs,
-  selectedLabId,
-  onSelectLab,
-  getLabActivity,
+  rooms,
+  selectedRoomId,
+  onSelectRoom,
+  getRoomActivity,
   userLocation,
   onRetryMap,
   isMapAvailable = true,
@@ -40,16 +38,10 @@ export function MapFallbackList({
   const theme = useTheme();
   const [searchQuery, setSearchQuery] = useState('');
 
-  const filteredLabs = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    if (!query) return labs;
-    return labs.filter(
-      (l) =>
-        l.name.toLowerCase().includes(query) ||
-        l.building.toLowerCase().includes(query) ||
-        (l.code && l.code.toLowerCase().includes(query))
-    );
-  }, [labs, searchQuery]);
+  const filteredRooms = useMemo(
+    () => rooms.filter((room) => matchesRoomQuery(room, searchQuery)),
+    [rooms, searchQuery]
+  );
 
   return (
     <View style={styles.container}>
@@ -58,7 +50,7 @@ export function MapFallbackList({
         <ThemedText style={styles.searchIcon}>🔍</ThemedText>
         <TextInput
           style={[styles.searchInput, { color: theme.text }]}
-          placeholder="Cari laboratorium atau gedung..."
+          placeholder="Cari ruangan, gedung, atau kelas..."
           placeholderTextColor={theme.textSecondary}
           value={searchQuery}
           onChangeText={setSearchQuery}
@@ -73,7 +65,7 @@ export function MapFallbackList({
       {/* Info Banner jika fallback aktif */}
       <View style={[styles.infoBanner, { backgroundColor: theme.backgroundElement }]}>
         <ThemedText type="small" themeColor="textSecondary">
-          📋 Daftar Laboratorium (Fallback SRS-12)
+          📋 Daftar Ruangan Laboratorium
         </ThemedText>
         {isMapAvailable && onRetryMap ? (
           <Pressable onPress={onRetryMap} style={styles.retryBtn}>
@@ -86,35 +78,36 @@ export function MapFallbackList({
 
       {/* Daftar Laboratorium */}
       <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
-        {filteredLabs.length === 0 ? (
+        {filteredRooms.length === 0 ? (
           <ThemedView style={[styles.emptyBox, { borderColor: '#E2E8F0' }]}>
             <ThemedText style={styles.emptyIcon}>🏢</ThemedText>
             <ThemedText type="smallBold" style={styles.emptyTitle}>
-              Laboratorium Tidak Ditemukan
+              Ruangan Tidak Ditemukan
             </ThemedText>
             <ThemedText type="small" themeColor="textSecondary" style={styles.emptySubtitle}>
-              Tidak ada data laboratorium yang cocok dengan kata kunci &quot;{searchQuery}&quot;.
+              {searchQuery
+                ? <>Tidak ada ruangan yang cocok dengan kata kunci &quot;{searchQuery}&quot;.</>
+                : 'Belum ada ruangan aktif.'}
             </ThemedText>
           </ThemedView>
         ) : (
-          filteredLabs.map((lab) => {
-            const isSelected = selectedLabId === lab.id;
-            const activity = getLabActivity(lab.id);
-            const hasOngoing = Boolean(activity.ongoing);
-            const isOngoingOpen = activity.ongoing?.session.status === 'OPEN';
+          filteredRooms.map((room) => {
+            const isSelected = selectedRoomId === room.id;
+            const activity = getRoomActivity(room.id);
 
             const distance = userLocation
               ? getDistanceInMeters(
                   userLocation.latitude,
                   userLocation.longitude,
-                  lab.latitude,
-                  lab.longitude
+                  room.latitude,
+                  room.longitude
                 )
               : null;
+            const isWithinRadius = distance !== null && distance <= room.radiusMeters;
 
             return (
               <Pressable
-                key={lab.id}
+                key={room.id}
                 style={({ pressed }) => [
                   styles.card,
                   {
@@ -124,69 +117,79 @@ export function MapFallbackList({
                   },
                   pressed && { opacity: 0.8 },
                 ]}
-                onPress={() => onSelectLab(lab)}
+                onPress={() => onSelectRoom(room)}
               >
                 <View style={styles.cardHeader}>
                   <View style={styles.cardTitleArea}>
                     <ThemedText type="smallBold" style={styles.cardLabName}>
-                      {lab.name}
+                      {room.name}
                     </ThemedText>
                     <ThemedText
                       type="small"
                       themeColor="textSecondary"
                       style={styles.cardBuilding}
                     >
-                      🏢 {lab.building} {lab.code ? `• [${lab.code}]` : ''}
+                      🏢 {room.building}
                     </ThemedText>
+                    {room.classTitles.length > 0 ? (
+                      <ThemedText
+                        type="small"
+                        themeColor="textSecondary"
+                        style={styles.cardBuilding}
+                        numberOfLines={2}
+                      >
+                        🎓 {room.classTitles.join(', ')}
+                      </ThemedText>
+                    ) : null}
                   </View>
 
-                  {isOngoingOpen ? (
+                  {activity.ongoing ? (
                     <View style={styles.badgeLive}>
-                      <ThemedText type="smallBold" style={styles.badgeLiveText}>SESI BUKA</ThemedText>
+                      <ThemedText type="smallBold" style={styles.badgeLiveText}>SESI DIBUKA</ThemedText>
                     </View>
                   ) : (
                     <View style={styles.badgeRadius}>
                       <ThemedText type="small" themeColor="textSecondary">
-                        R: {lab.radius}m
+                        R: {room.radiusMeters}m
                       </ThemedText>
                     </View>
                   )}
                 </View>
 
-                {/* Info Praktikum Berjalan */}
-                {hasOngoing ? (
+                {/* Sesi berlangsung / berikutnya dari semua kelas di ruangan ini */}
+                {activity.ongoing ? (
                   <View style={styles.activityRow}>
                     <ThemedText type="smallBold" style={styles.activityLabel}>🔴 Sedang Aktif:</ThemedText>
                     <ThemedText type="small" style={styles.activityTitle} numberOfLines={1}>
-                      {activity.ongoing!.schedule.title} ({activity.ongoing!.schedule.startTime} -{' '}
-                      {activity.ongoing!.schedule.endTime})
+                      {activity.ongoing.classTitle} ({activity.ongoing.schedule.startTime} -{' '}
+                      {activity.ongoing.schedule.endTime})
                     </ThemedText>
                   </View>
                 ) : activity.next ? (
                   <View style={styles.activityRow}>
                     <ThemedText type="smallBold" style={styles.activityLabelNext}>⏭️ Berikutnya:</ThemedText>
                     <ThemedText type="small" style={styles.activityTitle} numberOfLines={1}>
-                      {activity.next.schedule.title} ({activity.next.schedule.startTime})
+                      {activity.next.classTitle} ({activity.next.schedule.date} {activity.next.schedule.startTime})
                     </ThemedText>
                   </View>
                 ) : (
                   <ThemedText type="small" themeColor="textSecondary" style={styles.idleText}>
-                    Tidak ada jadwal praktikum aktif saat ini.
+                    Belum ada sesi terjadwal di ruangan ini.
                   </ThemedText>
                 )}
 
-                {/* Koordinat & Jarak */}
+                {/* Alamat / koordinat & jarak */}
                 <View style={styles.footerRow}>
-                  <ThemedText type="small" themeColor="textSecondary" style={styles.coordsText}>
-                    🌐 {lab.latitude.toFixed(4)}, {lab.longitude.toFixed(4)}
+                  <ThemedText type="small" themeColor="textSecondary" style={styles.coordsText} numberOfLines={1}>
+                    {room.address ? `📍 ${room.address}` : `🌐 ${room.latitude.toFixed(4)}, ${room.longitude.toFixed(4)}`}
                   </ThemedText>
 
                   {distance !== null ? (
                     <ThemedText
                       type="smallBold"
-                      style={{ color: distance <= lab.radius ? '#16A34A' : '#D97706' }}
+                      style={{ color: isWithinRadius ? '#16A34A' : '#D97706' }}
                     >
-                      📏 {distance}m {distance <= lab.radius ? '(Dalam Radius)' : ''}
+                      📏 {formatDistance(distance)} {isWithinRadius ? '(Dalam Radius)' : ''}
                     </ThemedText>
                   ) : null}
 
@@ -197,9 +200,7 @@ export function MapFallbackList({
                         ? `&origin=${userLocation.latitude},${userLocation.longitude}`
                         : '';
                       Linking.openURL(
-                        `https://www.google.com/maps/dir/?api=1${originParam}&destination=${lab.latitude},${lab.longitude}&destination_place_id=${encodeURIComponent(
-                          lab.name
-                        )}`
+                        `https://www.google.com/maps/dir/?api=1${originParam}&destination=${room.latitude},${room.longitude}`
                       );
                     }}
                   >
@@ -327,6 +328,8 @@ const styles = StyleSheet.create({
   },
   coordsText: {
     fontSize: 10,
+    flexShrink: 1,
+    marginRight: 6,
   },
   emptyBox: {
     padding: 24,

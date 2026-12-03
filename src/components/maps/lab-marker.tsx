@@ -2,18 +2,20 @@ import React from 'react';
 import { View, StyleSheet, Text } from 'react-native';
 import { Marker, Circle } from 'react-native-maps';
 import { Ionicons } from '@expo/vector-icons';
-import type { Lab } from '@/types';
+import type { MapRoom } from '@/features/maps/room-map';
 
 interface LabMarkerProps {
-  lab: Lab;
+  room: MapRoom;
   isSelected: boolean;
   hasOngoingOpenSession: boolean;
   onPress: () => void;
 }
 
+/** Marker satu ruangan; lingkaran radius presensi tampil saat ruangan dipilih. */
 export const LabMarker = React.memo(function LabMarker({
-  lab,
+  room,
   isSelected,
+  hasOngoingOpenSession,
   onPress,
 }: LabMarkerProps) {
   return (
@@ -21,10 +23,10 @@ export const LabMarker = React.memo(function LabMarker({
       {isSelected ? (
         <Circle
           center={{
-            latitude: lab.latitude,
-            longitude: lab.longitude,
+            latitude: room.latitude,
+            longitude: room.longitude,
           }}
-          radius={lab.radius || 30}
+          radius={room.radiusMeters}
           fillColor="rgba(244, 63, 94, 0.16)"
           strokeColor="rgba(244, 63, 94, 0.45)"
           strokeWidth={1.5}
@@ -33,8 +35,8 @@ export const LabMarker = React.memo(function LabMarker({
 
       <Marker
         coordinate={{
-          latitude: lab.latitude,
-          longitude: lab.longitude,
+          latitude: room.latitude,
+          longitude: room.longitude,
         }}
         anchor={{ x: 0.5, y: 1 }}
         onPress={onPress}
@@ -54,8 +56,10 @@ export const LabMarker = React.memo(function LabMarker({
               ]}
               numberOfLines={1}
             >
-              {lab.name}
+              {room.name}
             </Text>
+            {/* Titik hijau: ada sesi yang sedang dibuka di ruangan ini */}
+            {hasOngoingOpenSession ? <View style={styles.liveDot} /> : null}
           </View>
 
           {/* Pin Icon with Teardrop Shape */}
@@ -86,7 +90,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  liveDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#16A34A',
+    marginLeft: 4,
+  },
   labelBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 12,

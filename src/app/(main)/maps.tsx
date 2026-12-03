@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { router, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -15,23 +15,30 @@ import {
 import MapView, { Polyline, PROVIDER_GOOGLE, Region } from "react-native-maps";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { LabFormModal } from "@/components/asisten/lab-form-modal";
 import { LabActivitySheet } from "@/components/maps/lab-activity-sheet";
 import { LabMarker } from "@/components/maps/lab-marker";
 import { MapFallbackList } from "@/components/maps/map-fallback-list";
 import { UserMarker } from "@/components/maps/user-marker";
 import { LaboraColors } from "@/constants/theme";
 import { useSessionContext } from "@/context/session-context";
-import { isAsprakRole } from "@/features/asprak/role-utils";
+import {
+  buildMapRooms,
+  getRoomActivity,
+  matchesRoomQuery,
+  type MapRoom,
+} from "@/features/maps/room-map";
 import { useLocation } from "@/hooks/use-location";
 import { useTheme } from "@/hooks/use-theme";
-import type { Lab, LabFormInput } from "@/types";
 import { BatikBackground } from "@/components/common/batik-background";
+
+const FOCUS_DELTA = 0.0035;
 
 export default function MapsScreen() {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
-  const { labs, getLabActivity, users, updateLab } = useSessionContext();
+  const { rooms, labs, classes, sessions, schedules, users } = useSessionContext();
+  // roomId dari detail sesi ("Lihat Lokasi Lab") untuk langsung fokus ke ruangan sesi
+  const { roomId: roomIdParam } = useLocalSearchParams<{ roomId?: string }>();
 
   const mapRef = useRef<MapView | null>(null);
 
@@ -56,10 +63,29 @@ export default function MapsScreen() {
     mapsApiKey !== "your_google_maps_api_key",
   );
 
-  // Default selection to "Lab. Basis Data" or first lab
-  const [selectedLab, setSelectedLab] = useState<Lab | null>(
-    () => labs[0] ?? null,
+  // Waktu acuan sesi berikutnya, diperbarui tiap menit
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Satu marker per ruangan (rooms), bukan per kelas
+  const mapRooms = useMemo(
+    () => buildMapRooms(rooms, labs, classes),
+    [rooms, labs, classes],
   );
+
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(
+    () => roomIdParam ?? null,
+  );
+  // Layar tab tetap ter-mount: parameter roomId baru (dari detail sesi lain) memilih ruangan itu
+  const [handledRoomParam, setHandledRoomParam] = useState(roomIdParam);
+  if (roomIdParam !== handledRoomParam) {
+    setHandledRoomParam(roomIdParam);
+    if (roomIdParam) setSelectedRoomId(roomIdParam);
+  }
+
   const [viewMode, setViewMode] = useState<"map" | "list">(
     Platform.OS === "web" ? "list" : "map",
   );
@@ -69,44 +95,48 @@ export default function MapsScreen() {
   const [filterBuilding, setFilterBuilding] = useState<string>("ALL");
   const [isFilterModalVisible, setIsFilterModalVisible] = useState(false);
 
-  // Assistant management modal
-  const [editingLab, setEditingLab] = useState<Lab | null>(null);
-  const [isEditModalVisible, setIsEditModalVisible] = useState(false);
-
-  const assistants = useMemo(
-    () => users.filter((u) => isAsprakRole(u.role)),
-    [users],
+  // Pilihan filter gedung dari data ruangan
+  const buildingOptions = useMemo(
+    () =>
+      [...new Set(mapRooms.map((room) => room.building))].sort((a, b) =>
+        a.localeCompare(b, "id"),
+      ),
+    [mapRooms],
   );
 
-  // Filtered labs based on search and building filter
-  const filteredLabs = useMemo(() => {
-    return labs.filter((lab) => {
-      const matchesSearch =
-        searchQuery.trim() === "" ||
-        lab.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        lab.building.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (lab.code &&
-          lab.code.toLowerCase().includes(searchQuery.toLowerCase()));
+  // Ruangan sesuai pencarian (nama, gedung, alamat, kelas) dan filter gedung
+  const filteredRooms = useMemo(
+    () =>
+      mapRooms.filter(
+        (room) =>
+          matchesRoomQuery(room, searchQuery) &&
+          (filterBuilding === "ALL" || room.building === filterBuilding),
+      ),
+    [mapRooms, searchQuery, filterBuilding],
+  );
 
-      const matchesBuilding =
-        filterBuilding === "ALL" || lab.building === filterBuilding;
+  // Ruangan aktif untuk panel (cadangan: ruangan pertama hasil filter)
+  const activeRoom =
+    mapRooms.find((room) => room.id === selectedRoomId) ??
+    filteredRooms[0] ??
+    mapRooms[0] ??
+    null;
 
-      return matchesSearch && matchesBuilding;
-    });
-  }, [labs, searchQuery, filterBuilding]);
+  const getActivity = useCallback(
+    (roomId: string) => getRoomActivity(roomId, sessions, schedules, now),
+    [sessions, schedules, now],
+  );
 
-  // Current active lab for sheet (falls back to selectedLab or first lab)
-  const activeLab = labs.find(lab => lab.id === selectedLab?.id) ?? filteredLabs[0] ?? labs[0] ?? null;
-
-  // Initial map region (centered around selectedLab or first lab)
+  // Region awal: ruangan dari parameter, atau ruangan pertama
   const defaultRegion: Region = useMemo(() => {
-    const centerLab = labs[0];
-    if (centerLab) {
+    const centerRoom =
+      mapRooms.find((room) => room.id === roomIdParam) ?? mapRooms[0];
+    if (centerRoom) {
       return {
-        latitude: centerLab.latitude,
-        longitude: centerLab.longitude,
-        latitudeDelta: 0.0035,
-        longitudeDelta: 0.0035,
+        latitude: centerRoom.latitude,
+        longitude: centerRoom.longitude,
+        latitudeDelta: FOCUS_DELTA,
+        longitudeDelta: FOCUS_DELTA,
       };
     }
     return {
@@ -115,9 +145,26 @@ export default function MapsScreen() {
       latitudeDelta: 0.005,
       longitudeDelta: 0.005,
     };
-  }, [labs]);
+  }, [mapRooms, roomIdParam]);
 
   const [currentRegion, setCurrentRegion] = useState<Region>(defaultRegion);
+
+  // Fokus kamera ke ruangan dari parameter (setelah data ruangan tersedia)
+  const focusRoom = roomIdParam
+    ? mapRooms.find((room) => room.id === roomIdParam)
+    : undefined;
+  useEffect(() => {
+    if (!focusRoom) return;
+    mapRef.current?.animateToRegion(
+      {
+        latitude: focusRoom.latitude,
+        longitude: focusRoom.longitude,
+        latitudeDelta: FOCUS_DELTA,
+        longitudeDelta: FOCUS_DELTA,
+      },
+      500,
+    );
+  }, [focusRoom]);
 
   // Recenter map on user location or default lab
   const handleRecenter = useCallback(() => {
@@ -131,18 +178,18 @@ export default function MapsScreen() {
         },
         600,
       );
-    } else if (activeLab) {
+    } else if (activeRoom) {
       mapRef.current?.animateToRegion(
         {
-          latitude: activeLab.latitude,
-          longitude: activeLab.longitude,
-          latitudeDelta: 0.0035,
-          longitudeDelta: 0.0035,
+          latitude: activeRoom.latitude,
+          longitude: activeRoom.longitude,
+          latitudeDelta: FOCUS_DELTA,
+          longitudeDelta: FOCUS_DELTA,
         },
         600,
       );
     }
-  }, [userLocation, activeLab]);
+  }, [userLocation, activeRoom]);
 
   // Zoom controls (+ / -)
   const handleZoomIn = useCallback(() => {
@@ -206,14 +253,14 @@ export default function MapsScreen() {
   }, [currentRegion]);
 
   // Handle marker selection
-  const handleSelectLab = useCallback((lab: Lab) => {
-    setSelectedLab(lab);
+  const handleSelectRoom = useCallback((room: MapRoom) => {
+    setSelectedRoomId(room.id);
     mapRef.current?.animateToRegion(
       {
-        latitude: lab.latitude,
-        longitude: lab.longitude,
-        latitudeDelta: 0.0035,
-        longitudeDelta: 0.0035,
+        latitude: room.latitude,
+        longitude: room.longitude,
+        latitudeDelta: FOCUS_DELTA,
+        longitudeDelta: FOCUS_DELTA,
       },
       500,
     );
@@ -226,23 +273,11 @@ export default function MapsScreen() {
     } as any);
   };
 
-  const handleManageLab = (lab: Lab) => {
-    setEditingLab(lab);
-    setIsEditModalVisible(true);
-  };
-
-  const handleEditModalSubmit = async (data: LabFormInput) => {
-    if (!editingLab) return;
-    await updateLab(editingLab.id, data);
-    setIsEditModalVisible(false);
-    setEditingLab(null);
-  };
-
-  // Activity data untuk lab aktif
-  const activeLabActivity = useMemo(() => {
-    if (!activeLab) return { ongoing: null, next: null };
-    return getLabActivity(activeLab.id);
-  }, [activeLab, getLabActivity]);
+  // Sesi berlangsung & berikutnya di ruangan aktif (semua kelas)
+  const activeRoomActivity = useMemo(() => {
+    if (!activeRoom) return { ongoing: null, next: null };
+    return getActivity(activeRoom.id);
+  }, [activeRoom, getActivity]);
 
   const isMapPlatformAvailable = Platform.OS !== "web";
 
@@ -287,7 +322,7 @@ export default function MapsScreen() {
             />
             <TextInput
               style={styles.searchInput}
-              placeholder="Cari Laboratorium"
+              placeholder="Cari ruangan, gedung, atau kelas"
               placeholderTextColor="#8E7F7F"
               value={searchQuery}
               onChangeText={setSearchQuery}
@@ -362,29 +397,22 @@ export default function MapsScreen() {
               showsMyLocationButton={false}
               showsCompass={false}
             >
-              {/* Markers for Labs */}
-              {filteredLabs.map((lab) => {
-                const activity = getLabActivity(lab.id);
-                const hasOpenSession =
-                  activity.ongoing?.session.status === "OPEN";
-                const isSelected = activeLab?.id === lab.id;
-
-                return (
-                  <LabMarker
-                    key={lab.id}
-                    lab={lab}
-                    isSelected={isSelected}
-                    hasOngoingOpenSession={hasOpenSession}
-                    onPress={() => handleSelectLab(lab)}
-                  />
-                );
-              })}
+              {/* Satu marker per ruangan */}
+              {filteredRooms.map((room) => (
+                <LabMarker
+                  key={room.id}
+                  room={room}
+                  isSelected={activeRoom?.id === room.id}
+                  hasOngoingOpenSession={getActivity(room.id).ongoing !== null}
+                  onPress={() => handleSelectRoom(room)}
+                />
+              ))}
 
               {/* Marker Posisi Pengguna */}
               {userLocation ? <UserMarker location={userLocation} /> : null}
 
               {/* Polyline Rute Navigasi */}
-              {activeLab && userLocation ? (
+              {activeRoom && userLocation ? (
                 <Polyline
                   coordinates={[
                     {
@@ -392,8 +420,8 @@ export default function MapsScreen() {
                       longitude: userLocation.longitude,
                     },
                     {
-                      latitude: activeLab.latitude,
-                      longitude: activeLab.longitude,
+                      latitude: activeRoom.latitude,
+                      longitude: activeRoom.longitude,
                     },
                   ]}
                   strokeColor={LaboraColors.primary}
@@ -438,16 +466,16 @@ export default function MapsScreen() {
             </View>
 
             {/* Floating Bottom Card */}
-            {activeLab ? (
+            {activeRoom ? (
               <View style={styles.bottomSheetWrapper}>
                 <LabActivitySheet
-                  lab={activeLab}
-                  activity={activeLabActivity}
+                  key={activeRoom.id}
+                  room={activeRoom}
+                  activity={activeRoomActivity}
                   userLocation={userLocation}
-                  assistants={assistants}
-                  onClose={() => setSelectedLab(null)}
+                  users={users}
+                  now={now}
                   onNavigateToPresensi={handleNavigateToPresensi}
-                  onManageLab={activeLab.roomId ? undefined : handleManageLab}
                 />
               </View>
             ) : null}
@@ -455,16 +483,16 @@ export default function MapsScreen() {
         ) : (
           /* Fallback List View */
           <MapFallbackList
-            labs={filteredLabs}
-            selectedLabId={activeLab?.id || null}
-            onSelectLab={(lab) => {
-              setSelectedLab(lab);
+            rooms={filteredRooms}
+            selectedRoomId={activeRoom?.id || null}
+            onSelectRoom={(room) => {
+              setSelectedRoomId(room.id);
               if (isMapPlatformAvailable) {
                 setViewMode("map");
-                handleSelectLab(lab);
+                handleSelectRoom(room);
               }
             }}
-            getLabActivity={getLabActivity}
+            getRoomActivity={getActivity}
             userLocation={userLocation}
             isMapAvailable={isMapPlatformAvailable}
             onRetryMap={() => setViewMode("map")}
@@ -495,7 +523,7 @@ export default function MapsScreen() {
             </View>
 
             <Text style={styles.filterSectionLabel}>Pilih Gedung</Text>
-            {["ALL", "Gedung A", "Gedung B", "Gedung C", "Gedung D"].map(
+            {["ALL", ...buildingOptions].map(
               (building) => (
                 <TouchableOpacity
                   key={building}
@@ -527,17 +555,6 @@ export default function MapsScreen() {
           </View>
         </Pressable>
       </Modal>
-
-      {/* ================= 5. MODAL EDIT LAB ASISTEN ================= */}
-      <LabFormModal
-        visible={isEditModalVisible}
-        initialData={editingLab}
-        onClose={() => {
-          setIsEditModalVisible(false);
-          setEditingLab(null);
-        }}
-        onSubmit={handleEditModalSubmit}
-      />
     </View>
   );
 }
