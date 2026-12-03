@@ -32,37 +32,39 @@ const OUTPUT_DIR = path.resolve(process.argv[2] || path.join(ROOT_DIR, 'test-dat
 // DATA UJI — GANTI dengan data asli di Firestore sebelum dipakai
 // (nilai bawaan mengikuti seed uji proyek: src/features/presensi/seed-sprint4.ts)
 // ============================================================
+// Setiap file: 5 baris = 3 valid (tidak perlu diedit, cukup dilihat) + 2 salah input
+// (1 diperbaiki lewat Edit Baris Ini, 1 dibuang lewat Hapus Baris).
 const DATA_UJI = {
   kelas: {
     /** Ruangan aktif #1: isi roomId persis dari master ruangan (rooms/{roomId}) */
     room1: { id: 'room-lab-a', name: 'Laboratorium A', building: 'Gedung Laboratorium' },
     /** Ruangan aktif #2: dicocokkan lewat nama + gedung (tanpa roomId) */
     room2: { name: 'Laboratorium B', building: 'Gedung Laboratorium' },
-    /** Nama kelas yang SUDAH ADA (aktif) di praktikum target, untuk uji bentrok */
-    existingClassName: 'A1',
-    /** Nama-nama kelas baru yang belum ada di praktikum target */
+    /** 4 nama kelas baru yang BELUM ada di praktikum target (3 valid + 1 untuk diedit) */
     newClassNames: ['C1', 'C2', 'C3', 'C4'],
     gracePeriodMinutes: 15,
     lateFineAmount: 10000,
   },
   praktikan: {
-    /** Praktikan terdaftar yang BELUM punya kelas di praktikum target */
-    valid1: { email: 'mhs1@test.com', nim: '2110511001', name: 'Mahasiswa Uji Satu' },
-    valid2: { email: 'mhs2@test.com', nim: '2110511002', name: 'Mahasiswa Uji Dua' },
-    /** Praktikan terdaftar yang SUDAH aktif di kelas lain pada praktikum yang sama */
-    sudahDiKelasLain: { email: 'mhs3@test.com', nim: '2110511003', name: 'Mahasiswa Uji Tiga' },
-    /** Akun asprak (role salah untuk import praktikan) */
-    akunAsprak: { email: 'asprak@test.com', name: 'Asprak Dasar Pemrograman' },
+    /** 3 praktikan terdaftar yang BELUM punya kelas di praktikum target */
+    valid: [
+      { email: 'mhs1@test.com', nim: '2110511001', name: 'Mahasiswa Uji Satu' },
+      { email: 'mhs2@test.com', nim: '2110511002', name: 'Mahasiswa Uji Dua' },
+      { email: 'mhs3@test.com', nim: '2110511003', name: 'Mahasiswa Uji Tiga' },
+    ],
+    /** Praktikan terdaftar ke-4 (belum punya kelas); di file emailnya dibuat salah ketik */
+    untukEdit: { email: 'mhs4@test.com', name: 'Mahasiswa Uji Empat' },
   },
   asprak: {
-    /** Asprak terdaftar yang belum menjadi asprak di kelas target */
-    valid1: { email: 'asprak@test.com', name: 'Asprak Dasar Pemrograman' },
-    valid2: { email: 'asprak2@test.com', name: 'Asprak Kedua' },
-    /** Akun praktikan (role salah untuk import asprak) */
-    akunPraktikan: { email: 'mhs1@test.com', name: 'Mahasiswa Uji Satu' },
+    /** 3 asprak terdaftar yang belum menjadi asprak di kelas target */
+    valid: [
+      { email: 'asprak@test.com', name: 'Asprak Dasar Pemrograman' },
+      { email: 'asprak2@test.com', name: 'Asprak Kedua' },
+      { email: 'asprak3@test.com', name: 'Asprak Ketiga' },
+    ],
+    /** Asprak terdaftar ke-4; di file emailnya dibuat salah ketik */
+    untukEdit: { email: 'asprak4@test.com', name: 'Asprak Keempat' },
   },
-  /** Email yang dipastikan TIDAK terdaftar */
-  emailTidakTerdaftar: 'belum.terdaftar@contoh.com',
 };
 
 // ============================================================
@@ -122,32 +124,32 @@ function buildScenarios() {
   const [c1, c2, c3, c4] = k.newClassNames;
   const cfg = { gracePeriodMinutes: k.gracePeriodMinutes, lateFineAmount: k.lateFineAmount };
 
+  const [p1, p2, p3] = p.valid;
+  const [a1, a2, a3] = a.valid;
+  const cukupLihat = 'Tidak perlu diedit; ketuk baris untuk melihat datanya.';
+  const typo = (email) => email.replace('@', '.typo@');
+
   return {
     labs: [
-      [{ name: c1, roomId: k.room1.id, ...cfg }, 'Valid', 'Ruangan dicocokkan lewat roomId.'],
-      [{ name: c2, roomName: k.room2.name, building: k.room2.building, ...cfg }, 'Valid', 'Ruangan dicocokkan lewat nama + gedung.'],
-      [{ name: c1, roomId: k.room1.id, ...cfg }, 'Tidak Valid: duplikat dalam file', 'Pilih baris → Hapus Baris.'],
-      [{ name: k.existingClassName, roomId: k.room1.id, ...cfg }, 'Tidak Valid: kelas sudah ada', `Edit Baris Ini → ganti nama menjadi ${c3}.`],
-      [{ name: c4, roomName: 'Ruang Fiktif 999', building: 'Gedung Fiktif', ...cfg }, 'Tidak Valid: ruangan tidak ditemukan', 'Edit Baris Ini → pilih Ruangan dari master.'],
-      [{ name: 'C5', roomId: k.room1.id, gracePeriodMinutes: '-5', lateFineAmount: '10.5' }, 'Tidak Valid: toleransi & denda salah', 'Edit Baris Ini → toleransi 15, denda 10000.'],
-      [{ name: '', roomId: k.room1.id, ...cfg }, 'Tidak Valid: nama kelas kosong', 'Edit (isi nama) atau Hapus Baris.'],
+      [{ name: c1, roomId: k.room1.id, ...cfg }, 'Valid', `${cukupLihat} Ruangan dicocokkan lewat roomId.`],
+      [{ name: c2, roomName: k.room2.name, building: k.room2.building, ...cfg }, 'Valid', `${cukupLihat} Ruangan dicocokkan lewat nama + gedung.`],
+      [{ name: c3, roomId: k.room1.id, ...cfg }, 'Valid', cukupLihat],
+      [{ name: c4, roomName: 'Ruang Fiktif 999', building: 'Gedung Fiktif', ...cfg }, 'Tidak Valid: ruangan tidak ditemukan', 'Edit Baris Ini → pilih Ruangan dari master → Selesai Edit.'],
+      [{ name: c1, roomId: k.room1.id, ...cfg }, 'Tidak Valid: duplikat dalam file (sama dengan Baris #2)', 'Pilih baris → Hapus Baris.'],
     ],
     praktikan: [
-      [{ email: p.valid1.email, nim: p.valid1.nim, name: p.valid1.name }, 'Valid', 'Cocok lewat email.'],
-      [{ nim: p.valid2.nim, name: p.valid2.name }, 'Valid', 'Cocok lewat NIM saja.'],
-      [{ email: p.valid1.email, nim: p.valid1.nim, name: `${p.valid1.name} (dobel)` }, 'Tidak Valid: duplikat dalam file', 'Pilih baris → Hapus Baris.'],
-      [{ email: p.akunAsprak.email, name: p.akunAsprak.name }, 'Tidak Valid: role bukan praktikan', 'Hapus Baris.'],
-      [{ email: DATA_UJI.emailTidakTerdaftar, name: 'Akun Belum Ada' }, 'Tidak Valid: akun belum terdaftar', 'Hapus Baris (bulk tidak membuat akun).'],
-      [{ email: p.sudahDiKelasLain.email, nim: p.sudahDiKelasLain.nim, name: p.sudahDiKelasLain.name }, 'Tidak Valid: sudah di kelas lain (praktikum sama)', 'Hapus Baris; pindahkan lewat Pindah Kelas bila perlu.'],
-      [{ email: p.valid2.email.replace('@', '.typo@'), name: `${p.valid2.name} (typo)` }, 'Tidak Valid: email salah ketik', `Edit Baris Ini → email ${p.valid2.email} (lalu menjadi duplikat Baris #3 → Hapus salah satu).`],
+      [{ email: p1.email, nim: p1.nim, name: p1.name }, 'Valid', `${cukupLihat} Cocok lewat email.`],
+      [{ nim: p2.nim, name: p2.name }, 'Valid', `${cukupLihat} Cocok lewat NIM saja.`],
+      [{ email: p3.email, nim: p3.nim, name: p3.name }, 'Valid', cukupLihat],
+      [{ email: typo(p.untukEdit.email), name: p.untukEdit.name }, 'Tidak Valid: email salah ketik (akun tidak ditemukan)', `Edit Baris Ini → ubah email menjadi ${p.untukEdit.email} → Selesai Edit.`],
+      [{ email: p1.email, nim: p1.nim, name: `${p1.name} (dobel)` }, 'Tidak Valid: duplikat dalam file (sama dengan Baris #2)', 'Pilih baris → Hapus Baris.'],
     ],
     asprak: [
-      [{ email: a.valid1.email, name: a.valid1.name }, 'Valid', 'Cocok lewat email.'],
-      [{ email: a.valid2.email, name: a.valid2.name }, 'Valid', 'Cocok lewat email.'],
-      [{ email: a.valid1.email, name: `${a.valid1.name} (dobel)` }, 'Tidak Valid: duplikat dalam file', 'Pilih baris → Hapus Baris.'],
-      [{ email: a.akunPraktikan.email, name: a.akunPraktikan.name }, 'Tidak Valid: role bukan asprak', 'Hapus Baris.'],
-      [{ email: DATA_UJI.emailTidakTerdaftar, name: 'Akun Belum Ada' }, 'Tidak Valid: akun belum terdaftar', 'Hapus Baris.'],
-      [{ email: a.valid2.email.replace('@', '.typo@'), name: `${a.valid2.name} (typo)` }, 'Tidak Valid: email salah ketik', `Edit Baris Ini → email ${a.valid2.email} (lalu menjadi duplikat Baris #3 → Hapus salah satu).`],
+      [{ email: a1.email, name: a1.name }, 'Valid', cukupLihat],
+      [{ email: a2.email, name: a2.name }, 'Valid', cukupLihat],
+      [{ email: a3.email, name: a3.name }, 'Valid', cukupLihat],
+      [{ email: typo(a.untukEdit.email), name: a.untukEdit.name }, 'Tidak Valid: email salah ketik (akun tidak ditemukan)', `Edit Baris Ini → ubah email menjadi ${a.untukEdit.email} → Selesai Edit.`],
+      [{ email: a1.email, name: `${a1.name} (dobel)` }, 'Tidak Valid: duplikat dalam file (sama dengan Baris #2)', 'Pilih baris → Hapus Baris.'],
     ],
   };
 }
