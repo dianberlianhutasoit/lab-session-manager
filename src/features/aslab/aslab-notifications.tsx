@@ -17,7 +17,7 @@ export interface AslabNotification {
   timestamp: string;
   isRead: boolean;
   /** Rute tujuan saat notifikasi ditekan (selalu di dalam grup (aslab)). */
-  targetRoute: '/(aslab)' | '/(aslab)/keuangan' | '/(aslab)/jadwal';
+  targetRoute: '/(aslab)' | '/(aslab)/keuangan' | `/(aslab)/kelas/${string}`;
 }
 
 interface AslabNotificationsValue {
@@ -87,7 +87,8 @@ export function AslabNotificationsProvider({ children }: { children: React.React
             title: 'Sesi belum memiliki asprak',
             message: `${label} belum ditugaskan ke asisten praktikum.`,
             timestamp: session.startAt,
-            targetRoute: '/(aslab)/jadwal',
+            // Buka Detail Kelas agar asprak bisa langsung ditambahkan lewat Kelola Anggota
+            targetRoute: `/(aslab)/kelas/${encodeURIComponent(session.labId)}`,
           });
         }
       }
