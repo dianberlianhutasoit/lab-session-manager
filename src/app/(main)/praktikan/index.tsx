@@ -32,6 +32,7 @@ import {
   toLocalDateKey,
   type MyAttendanceKind,
 } from '@/features/praktikan/session-display';
+import { pickCourseIcon } from '@/utils/course-icon';
 import { usePraktikanNotifications } from '@/features/praktikan/use-praktikan-notifications';
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
@@ -658,7 +659,7 @@ export default function PraktikanHomeScreen() {
                     {/* Modern Lab Flask Avatar */}
                     <View style={styles.flaskAvatar}>
                       <Ionicons
-                        name="flask-outline"
+                        name={pickCourseIcon(item.schedule.courseName)}
                         size={22}
                         color={COLOR_MAROON}
                       />

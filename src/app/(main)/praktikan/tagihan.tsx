@@ -19,6 +19,7 @@ import {
   getMeetingLabel,
   getOnTimeDeadline,
 } from "@/features/praktikan/session-display";
+import { pickCourseIcon } from "@/utils/course-icon";
 import type { FineItem } from "@/types";
 import { Ionicons } from "@expo/vector-icons";
 import { Stack, useLocalSearchParams, useRouter, type Href } from "expo-router";
@@ -538,7 +539,7 @@ export default function PraktikanTagihanScreen() {
                         {/* Flask Avatar */}
                         <View style={styles.flaskAvatar}>
                           <Ionicons
-                            name="flask-outline"
+                            name={pickCourseIcon(display.title)}
                             size={19}
                             color={COLOR_MAROON}
                           />

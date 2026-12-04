@@ -25,6 +25,7 @@ import {
   getTopicLabel,
   toLocalDateKey,
 } from '@/features/praktikan/session-display';
+import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -497,7 +498,7 @@ export default function PraktikanJadwalScreen() {
             >
               {/* Modern Lab Flask Avatar */}
               <View style={styles.flaskAvatar}>
-                <Ionicons name="flask-outline" size={24} color={COLOR_BUTTON} />
+                <Ionicons name={pickCourseIcon(item.schedule.courseName)} size={24} color={COLOR_BUTTON} />
               </View>
 
               {/* Info Column */}

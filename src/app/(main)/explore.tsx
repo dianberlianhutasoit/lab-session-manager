@@ -17,6 +17,7 @@ import { useSessionContext, type SessionWithDetails } from '@/context/session-co
 import { SessionDetailModal } from '@/components/asisten/session-detail-modal';
 import { confirmSessionStatusChange } from '@/components/asisten/session-card';
 import { BatikBackground } from '@/components/common/batik-background';
+import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -575,7 +576,7 @@ export default function DaftarSesiScreen() {
               <View style={styles.cardHeaderRow}>
                 {/* Lab Flask Avatar */}
                 <View style={styles.flaskAvatar}>
-                  <Ionicons name="flask-outline" size={22} color={COLOR_BUTTON} />
+                  <Ionicons name={pickCourseIcon(sched?.courseName)} size={22} color={COLOR_BUTTON} />
                 </View>
 
                 {/* Judul & Kelas */}

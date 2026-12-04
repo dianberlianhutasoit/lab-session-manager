@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useSessionContext } from "@/context/session-context";
 import { BatikBackground } from "@/components/common/batik-background";
+import { pickCourseIcon } from "@/utils/course-icon";
 
 // Palette warna desain Labora
 const COLOR_MAROON = "#64102A";
@@ -199,7 +200,7 @@ export default function AttendanceMonitoringScreen() {
             {/* KARTU INFO PRAKTIKUM (TANPA CARD SESI AKTIF & INFORMASI PER BARIS) */}
             <View style={styles.courseInfoCard}>
               <View style={styles.courseIconContainer}>
-                <Ionicons name="flask-outline" size={26} color={COLOR_MAROON} />
+                <Ionicons name={pickCourseIcon(schedule?.courseName)} size={26} color={COLOR_MAROON} />
               </View>
 
               <View style={styles.courseDetails}>

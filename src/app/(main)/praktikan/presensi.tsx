@@ -22,6 +22,7 @@ import { useSessionContext } from "@/context/session-context";
 import { distanceInMeters } from "@/utils/attendance-location";
 import { BatikBackground } from "@/components/common/batik-background";
 import { formatClassTitle } from "@/utils/class-title";
+import { pickCourseIconSolid } from "@/utils/course-icon";
 import {
   EMPTY_VALUE,
   findMyAttendance,
@@ -498,9 +499,9 @@ export default function ScanPresensiScreen() {
         {/* ================= KARTU INFO PRAKTIKUM ================= */}
         <View style={styles.courseCard}>
           <View style={styles.courseHeaderRow}>
-            {/* Icon Database / Lab */}
+            {/* Ikon sesuai mata praktikum */}
             <View style={styles.courseIconBox}>
-              <Ionicons name="server" size={22} color="#FFFFFF" />
+              <Ionicons name={pickCourseIconSolid(schedule?.courseName)} size={22} color="#FFFFFF" />
             </View>
 
             <View style={styles.courseTitleCol}>

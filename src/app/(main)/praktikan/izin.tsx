@@ -21,6 +21,7 @@ import type { PermissionCategory } from '@/types';
 import { BatikBackground } from '@/components/common/batik-background';
 import { getLeaveBlockReason } from '@/utils/leave-eligibility';
 import { formatClassTitle } from '@/utils/class-title';
+import { pickCourseIcon } from '@/utils/course-icon';
 
 // Palette warna desain Labora
 const COLOR_MAROON = '#64102A';
@@ -71,7 +72,7 @@ export default function IzinScreen() {
         .filter(Boolean).join(' · ');
       return [{ id: sess.id, courseTitle: classTitle, sessionNumber: sch.sessionNumber ?? 0,
         className: labName || '–', dateStr: sch.date,
-        timeStr: `${sch.startTime}–${sch.endTime} WIB`, roomStr: place || sch.room }];
+        timeStr: `${sch.startTime}–${sch.endTime} WIB`, roomStr: place || '-' }];
     });
   }, [sessions, schedules, labMembers, currentStudentId, requestedSessionIds, attendance, now]);
   const [selectedSessionId, setSelectedSessionId] = useState(sessionId ?? '');
@@ -260,7 +261,7 @@ export default function IzinScreen() {
 
             <View style={styles.sessionCardTop}>
               <View style={styles.courseIconContainer}>
-                <Ionicons name="server-outline" size={24} color="#FFFFFF" />
+                <Ionicons name={pickCourseIcon(selectedSession.courseTitle)} size={24} color="#FFFFFF" />
               </View>
 
               <View style={styles.courseInfoContainer}>

@@ -25,6 +25,7 @@ import {
   getMyAttendanceStatus,
   getPlaceLabel,
 } from '@/features/praktikan/session-display';
+import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -445,7 +446,7 @@ export default function PraktikanRiwayatScreen() {
                   >
                     {/* Lab Flask Avatar */}
                     <View style={styles.flaskAvatar}>
-                      <Ionicons name="flask-outline" size={22} color={COLOR_MAROON} />
+                      <Ionicons name={pickCourseIcon(item.schedule?.courseName)} size={22} color={COLOR_MAROON} />
                     </View>
 
                     {/* Info Card: Status di Kanan Atas Se-line dengan Nama Praktikum */}
@@ -541,7 +542,7 @@ export default function PraktikanRiwayatScreen() {
                   >
                     {/* Lab Flask Avatar */}
                     <View style={styles.flaskAvatar}>
-                      <Ionicons name="flask-outline" size={22} color={COLOR_MAROON} />
+                      <Ionicons name={pickCourseIcon(item.schedule?.courseName)} size={22} color={COLOR_MAROON} />
                     </View>
 
                     {/* Info Card: Status di Kanan Atas Se-line dengan Nama Praktikum */}
