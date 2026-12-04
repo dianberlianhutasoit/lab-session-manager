@@ -82,6 +82,7 @@ function getSessionScheduleTimes(input: SessionScheduleFormInput) {
   const start = parseWib(input.startTime);
   const end = parseWib(input.endTime);
   if (end <= start) throw new Error('Jam selesai harus lebih besar dari jam mulai.');
+  if (start <= Date.now()) throw new Error('Jadwal harus dimulai setelah waktu sekarang (WIB).');
   return { startAt: new Date(start).toISOString(), endAt: new Date(end).toISOString() };
 }
 
@@ -147,6 +148,7 @@ interface SessionContextValue {
     actorAssistantId?: string
   ) => Promise<boolean>;
   getSessionLeaveRequests: (sessionId: string) => LeaveRequest[];
+  getLeaveSession: (sessionId: string) => Session | undefined;
   // Helper queries
   getClassById: (classId: string) => LabClass | undefined;
   getScheduleById: (scheduleId: string) => Schedule | undefined;
@@ -204,6 +206,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const profileRole = profile?.role;
 
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [cancelledSessions, setCancelledSessions] = useState<Session[]>([]);
   const [statusLogs, setStatusLogs] = useState<SessionStatusLog[]>([]);
   const [updatingSessionIds, setUpdatingSessionIds] = useState<string[]>([]);
   const [users, setUsers] = useState<User[]>([]);
@@ -379,15 +382,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     queueMicrotask(() => {
       if (!active) return;
       setSessions([]);
+      setCancelledSessions([]);
       setLoading(filters.length > 0);
     });
     const unsubs = filters.map((filter, index) => subscribeToCollection<Session>(
       COLLECTIONS.SESSIONS, items => {
         if (!active) return;
         // Sesi yang dibatalkan (soft delete, status CANCELLED) tidak ditampilkan di jadwal mana pun
-        result.set(index, items.filter(item => item.roomId && (item.status as string) !== 'CANCELLED')
+        result.set(index, items.filter(item => item.roomId)
           .map(item => adaptSession(item.id, item)));
-        setSessions([...new Map([...result.values()].flat().map(item => [item.id, item])).values()]);
+        const all = [...new Map([...result.values()].flat().map(item => [item.id, item])).values()];
+        setSessions(all.filter(item => (item.status as string) !== 'CANCELLED'));
+        setCancelledSessions(all.filter(item => (item.status as string) === 'CANCELLED'));
         setIsFirestoreConnected(true);
         setLoading(false);
         markRealtimeSync();
@@ -400,13 +406,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     return () => { active = false; unsubs.forEach(unsub => unsub?.()); };
   }, [markRealtimeSync, permittedLabIds, profileId, profileRole]);
 
+  const getLeaveSession = useCallback((id: string) =>
+    sessions.find(session => session.id === id) ?? cancelledSessions.find(session => session.id === id),
+  [sessions, cancelledSessions]);
+
   const scopedSessionIds = useMemo(() => {
     if (!profileId || profileRole === "praktikan") return "";
-    return sessions.filter((session) => profileRole === "aslab"
+    return [...sessions, ...cancelledSessions].filter((session) => profileRole === "aslab"
       ? true
       : isAsprakAssignedToSession(session, profileId))
       .map((session) => session.id).sort().join("\n");
-  }, [profileId, profileRole, sessions]);
+  }, [profileId, profileRole, sessions, cancelledSessions]);
 
   useEffect(() => {
     if (!isFirebaseConfigured) return;
@@ -683,7 +693,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       }
 
       const now = new Date().toISOString();
-      const sessionOfRequest = sessions.find((s) => s.id === existing.sessionId);
+      const sessionOfRequest = getLeaveSession(existing.sessionId);
 
       if (
         isFirebaseConfigured && (!profile || !isAsprakRole(profile.role) ||
@@ -734,7 +744,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         setReviewingLeaveIds((prev) => prev.filter((id) => id !== requestId));
       }
     },
-    [leaveRequests, sessions, users, profile, currentAssistantId, markRealtimeSync]
+    [leaveRequests, getLeaveSession, users, profile, currentAssistantId, markRealtimeSync]
   );
 
   const getSessionLeaveRequests = useCallback(
@@ -1147,6 +1157,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       recordAttendance,
       reviewLeaveRequest,
       getSessionLeaveRequests,
+      getLeaveSession,
       getClassById,
       getCourseById,
       getScheduleById,
@@ -1209,6 +1220,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       recordAttendance,
       reviewLeaveRequest,
       getSessionLeaveRequests,
+      getLeaveSession,
       getClassById,
       getCourseById,
       getScheduleById,

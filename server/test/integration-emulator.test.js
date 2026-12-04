@@ -52,6 +52,7 @@ globalThis.fetch = async (input, options) => {
 const { server } = await import('../dist/index.js');
 if (!server.listening) await once(server, 'listening');
 const db = getFirestore();
+const { expireSessions } = await import('../dist/attendance/session-routes.js');
 const objects = new Map();
 let failAttachmentSave = false;
 getStorage().bucket = name => {
@@ -166,8 +167,8 @@ try {
     write('labMembers', `${labId}_${absentStudent.uid}`, membership(absentStudent, 'praktikan')));
   const schedule = {
     labId, roomId, courseId, sessionNumber: 1, asprakId: asprak.uid, substituteAsprakId: substitute.uid,
-    startAt: new Date(Date.now() - 20 * 60_000).toISOString(),
-    endAt: new Date(Date.now() + 20 * 60_000).toISOString(), edit: false,
+    startAt: new Date(Date.now() + 20 * 60_000).toISOString(),
+    endAt: new Date(Date.now() + 40 * 60_000).toISOString(), edit: false,
   };
   const save = (input, actor = aslabCreator) => post('/api/sessions/schedule', input, actor);
   const change = (status, actor) => post('/api/sessions/transition', { sessionId, status }, actor);
@@ -179,8 +180,11 @@ try {
   assert.equal((await asClient(outsider, '/sessions/' + sessionId)).status, 403);
   assert.equal((await save({ ...schedule, edit: true }, aslabOperator)).status, 200);
   const shift = (value, ms) => new Date(Date.parse(value) + ms).toISOString();
-  const earlier = { ...schedule, edit: true, startAt: shift(schedule.startAt, -86400000),
-    endAt: shift(schedule.endAt, -86400000) };
+  const past = { ...schedule, startAt: shift(schedule.startAt, -86400000), endAt: shift(schedule.endAt, -86400000) };
+  assert.equal((await save({ ...past, sessionNumber: 2 })).status, 409);
+  assert.equal((await save({ ...past, edit: true })).status, 409);
+  const earlier = { ...schedule, edit: true, startAt: shift(schedule.startAt, 86400000),
+    endAt: shift(schedule.endAt, 86400000) };
   const dateEdit = await save(earlier);
   assert.equal(dateEdit.status, 200);
   assert.equal((await dateEdit.json()).id, sessionId);
@@ -329,6 +333,8 @@ try {
   assert.equal(restored.cancelledAt, undefined);
 
   assert.equal((await change('OPEN', outsider)).status, 403);
+  assert.equal((await change('OPEN', substitute)).status, 409);
+  await db.collection('sessions').doc(sessionId).update({ startAt: new Date(Date.now() - 20 * 60_000).toISOString() });
   const opening = await change('OPEN', substitute);
   assert.equal(opening.status, 200, await opening.clone().text());
   assert.equal((await cancel(sessionId, aslabOperator)).status, 409);
@@ -398,6 +404,7 @@ try {
   await put('sessions', onTimeSession, {
     labId, roomId, asprakId: asprak.uid, status: 'OPEN',
     startAt: new Date(Date.now() - 60_000).toISOString(),
+    endAt: new Date(Date.now() + 60_000).toISOString(),
     rosterSnapshot: [student.uid],
     snapshot: { latitude: -7, longitude: 110, radiusMeters: 50, gracePeriodMinutes: 5, lateFineAmount: 10000 },
   });
@@ -482,6 +489,7 @@ try {
   assert.equal((await absentRef.get()).data().status, 'EXCUSED');
   assert.equal((await db.collection('fines').doc(absentId).get()).data().status, 'waived');
 
+  await db.collection('sessions').doc(secondId).update({ startAt: new Date(Date.now() - 60_000).toISOString() });
   assert.equal((await post('/api/sessions/transition', { sessionId: secondId, status: 'OPEN' }, asprak)).status, 200);
   const raceQrResponse = await qrPost('generate', secondId, asprak);
   assert.equal(raceQrResponse.status, 200);
@@ -566,7 +574,69 @@ try {
   const deliveredJobs = await listJobs(student.uid);
   assert.ok(deliveredJobs.every((job) => job.data().state === 'delivered'));
   assert.ok(deliveredJobs.every((job) => job.data().sentToken === undefined));
-  console.log('PASS: otorisasi Aslab lintas lab, presensi, pembayaran, dan antrean push');
+  const autoOpen = `auto-open-${suffix}`;
+  const autoScheduled = `auto-scheduled-${suffix}`;
+  const nowMs = Date.now();
+  const expiredTimes = { startAt: new Date(nowMs - 60000).toISOString(), endAt: new Date(nowMs).toISOString() };
+  await put('sessions', autoOpen, { ...schedule, ...expiredTimes, status: 'OPEN', rosterSnapshot: [student.uid],
+    snapshot: { ...geo, ...attendanceConfig } });
+  await put('sessions', autoScheduled, { ...schedule, ...expiredTimes, status: 'SCHEDULED' });
+  const autoLeave = `auto-leave-${suffix}`;
+  await put('leave_requests', autoLeave, {
+    sessionId: autoScheduled, labId, userId: student.uid, category: 'SAKIT', reason: 'Fixture izin pending',
+    status: 'PENDING', submittedAt: expiredTimes.startAt,
+  });
+  const expiredToken = 'b'.repeat(43);
+  await put('session_qr', autoOpen, { sessionId: autoOpen, labId, token: expiredToken });
+  assert.equal((await post('/api/attendance/check-in', {
+    sessionId: autoOpen, qrToken: expiredToken, latitude: geo.latitude, longitude: geo.longitude,
+  }, student)).status, 409);
+  assert.equal((await post('/api/sessions/transition', { sessionId: autoScheduled, status: 'OPEN' }, asprak)).status, 409);
+  const [manual] = await Promise.all([
+    post('/api/sessions/transition', { sessionId: autoOpen, status: 'CLOSED' }, asprak),
+    expireSessions(db, nowMs), expireSessions(db, nowMs),
+  ]);
+  assert.equal(manual.status, 200);
+  const [closed, autoCancelledDoc, absent, discardedQr, closeLogs, autoCancelLogs] = await Promise.all([
+    db.collection('sessions').doc(autoOpen).get(),
+    db.collection('sessions').doc(autoScheduled).get(),
+    db.collection('attendances').doc(`${autoOpen}_${student.uid}`).get(),
+    db.collection('session_qr').doc(autoOpen).get(),
+    db.collection('session_status_logs').where('sessionId', '==', autoOpen).get(),
+    db.collection('session_status_logs').where('sessionId', '==', autoScheduled).get(),
+  ]);
+  assert.equal(closed.data().status, 'CLOSED');
+  assert.equal(autoCancelledDoc.data().status, 'CANCELLED');
+  assert.equal(autoCancelledDoc.data().cancelledBy, 'system');
+  assert.equal(absent.data().status, 'ABSENT');
+  assert.equal(discardedQr.exists, false);
+  assert.equal(closeLogs.size, 1);
+  assert.equal(autoCancelLogs.size, 1);
+  assert.equal((await db.collection('attendances').where('sessionId', '==', autoScheduled).get()).size, 0);
+  assert.equal((await db.collection('fines').where('sessionId', '==', autoOpen).get()).size, 0);
+  refs.push(absent.ref, ...closeLogs.docs.map(doc => doc.ref), ...autoCancelLogs.docs.map(doc => doc.ref));
+  await commit(asprak, write('leave_requests', autoLeave, {
+    status: 'REJECTED', reviewedBy: asprak.uid, reviewedAt: new Date().toISOString(),
+  }, true));
+
+  await new Promise(resolve => server.close(resolve));
+  const restartId = `restart-${suffix}`;
+  const restartFixture = await put('sessions', restartId, {
+    ...schedule, ...expiredTimes, status: 'OPEN', rosterSnapshot: [],
+  });
+  const { server: restarted } = await import('../dist/index.js?session-worker-restart');
+  try {
+    const expectedLog = db.collection('session_status_logs').doc(`${restartId}_close`);
+    refs.push(expectedLog);
+    for (let attempt = 0; attempt < 50 && (await restartFixture.get()).data().status !== 'CLOSED'; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.equal((await restartFixture.get()).data().closedBy, 'system');
+    assert.equal((await expectedLog.get()).data().changedBy, 'system');
+  } finally {
+    await new Promise(resolve => restarted.close(resolve));
+  }
+  console.log('PASS: jadwal, batas presensi, penutupan sesi, pembayaran, dan antrean push');
 } finally {
   for (const uid of users) {
     const queued = await db.collection('push_jobs').where('userId', '==', uid).get();

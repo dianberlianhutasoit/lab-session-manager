@@ -242,6 +242,10 @@ Field tambahan ketika OPEN (dihasilkan aplikasi/backend, bukan input manual):
 
 ### QR presensi V2.1
 
+Jadwal baru dan perubahan jadwal harus memiliki `startAt` setelah waktu server dan `endAt` setelah `startAt`. Asprak hanya dapat membuka sesi, dan Praktikan hanya dapat check-in, pada rentang `startAt <= sekarang < endAt`. Waktu disimpan sebagai ISO UTC dan form jadwal memakai WIB.
+
+Express memeriksa sesi kedaluwarsa saat startup dan setiap 30 detik. Sesi OPEN ditutup lewat transaksi finalisasi yang sama dengan penutupan manual. Sesi SCHEDULED yang terlewat menjadi CANCELLED tanpa membuat ABSENT atau denda. Audit mencatat aktor `system`. Izin PENDING tetap dapat ditinjau. Sebelum menjalankan versi backend ini pada Firebase utama, terapkan indeks `sessions(status, endAt)` dan tunggu sampai siap. Sesi OPEN lama tanpa roster historis yang valid perlu diperiksa manual.
+
 `session_qr/{sessionId}` memiliki lima field string wajib: `sessionId`, `labId`, `token`, `issuedBy` (UID) dan `issuedAt` (ISO UTC). Token berisi 32 byte acak dalam base64url. Backend menghapus dokumen QR dalam transaksi penutupan sesi. Lookup langsung tidak memerlukan composite index.
 
 | Endpoint | Akses sesi OPEN | Perilaku |

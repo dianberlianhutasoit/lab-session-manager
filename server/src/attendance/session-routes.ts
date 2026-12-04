@@ -1,7 +1,7 @@
 import { Router } from 'express';
-import { FieldValue, getFirestore, type DocumentData, type Transaction } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore, type DocumentData, type DocumentReference, type Transaction } from 'firebase-admin/firestore';
 import { requireFirebaseUser } from '../payments/firebase-auth-middleware.js';
-import { validateCoordinates } from './attendance-helpers.js';
+import { sessionWindow, validateCoordinates } from './attendance-helpers.js';
 import { SESSION_QR, sessionQrRouter } from './session-qr.js';
 
 export const sessionRouter = Router();
@@ -80,12 +80,18 @@ async function changeSchedule(actor: string, input: DocumentData) {
     if (edit ? previous.data()?.status !== 'SCHEDULED' : previous.exists && !reusable) {
       throw new SessionError('Jadwal sudah ada atau sudah berjalan.', 409);
     }
+    if (reusable && previous.data()?.cancelledBy === 'system') {
+      const leaves = await tx.get(db.collection('leave_requests').where('sessionId', '==', id).limit(1));
+      if (!leaves.empty) throw new SessionError('Pertemuan yang dibatalkan otomatis memiliki histori izin.', 409);
+    }
     const asprakName = await requireAsprakMember(tx, labId, asprakId);
     const substituteAsprakName = substituteAsprakId
       ? await requireAsprakMember(tx, labId, substituteAsprakId)
       : null;
     const room = await requireFreeRoom(tx, roomId, [{ id, data: { startAt, endAt } }]);
-    const now = new Date().toISOString();
+    const nowMs = Date.now();
+    if (Date.parse(startAt) <= nowMs) throw new SessionError('Jadwal harus dimulai setelah waktu sekarang.', 409);
+    const now = new Date(nowMs).toISOString();
     // asprakName/substituteAsprakName: salinan nama untuk tampilan praktikan (praktikan tidak boleh membaca users)
     const schedule = { labId, courseId, roomId, asprakId, substituteAsprakId: substituteAsprakId ?? null,
       asprakName, substituteAsprakName,
@@ -98,6 +104,86 @@ async function changeSchedule(actor: string, input: DocumentData) {
     tx.update(room.ref, { scheduleRevision: FieldValue.increment(1) });
   });
   return { id };
+}
+
+async function closeSession(
+  tx: Transaction, ref: DocumentReference, data: DocumentData,
+  actor: { id: string; name: string; isSubstitute: boolean }, now: string,
+) {
+  const db = ref.firestore;
+  if (!Array.isArray(data.rosterSnapshot) || !data.rosterSnapshot.every(validId)) {
+    throw new SessionError('Sesi OPEN lama tidak memiliki roster historis yang dapat diverifikasi.', 409);
+  }
+  const roster = [...new Set<string>(data.rosterSnapshot)];
+  const records = roster.length ? await tx.getAll(...roster.map(uid =>
+    db.collection('attendances').doc(`${ref.id}_${uid}`))) : [];
+  for (const [index, record] of records.entries()) {
+    if (!record.exists) tx.create(record.ref, { id: record.id, sessionId: ref.id, labId: data.labId,
+      studentId: roster[index], status: 'ABSENT', isLate: false, lateMinutes: 0 });
+  }
+  const patch = { status: 'CLOSED', closedAt: now, closedBy: actor.id, updatedAt: now };
+  const logRef = db.collection('session_status_logs').doc(`${ref.id}_close`);
+  const log = { id: logRef.id, sessionId: ref.id, previousStatus: 'OPEN', newStatus: 'CLOSED',
+    changedAt: now, changedBy: actor.id, changedByName: actor.name, isSubstitute: actor.isSubstitute };
+  tx.update(ref, patch);
+  tx.delete(db.collection(SESSION_QR).doc(ref.id));
+  tx.create(logRef, log);
+  return { session: { ...data, ...patch }, log };
+}
+
+export async function expireSessions(db = getFirestore(), now = Date.now(), stopped = () => false) {
+  const stamp = new Date(now).toISOString();
+  const query = db.collection('sessions').where('status', 'in', ['OPEN', 'SCHEDULED'])
+    .where('endAt', '<=', stamp).orderBy('endAt').limit(50);
+  let page = await query.get();
+  while (!page.empty && !stopped()) {
+    for (const entry of page.docs) {
+      if (stopped()) return;
+      try {
+        await db.runTransaction(async tx => {
+          const data = (await tx.get(entry.ref)).data();
+          if (!data || sessionWindow(data, now) !== 'expired') return;
+          if (data.status === 'OPEN') {
+            await closeSession(tx, entry.ref, data, { id: 'system', name: 'Sistem', isSubstitute: false }, stamp);
+          } else if (data.status === 'SCHEDULED') {
+            const logRef = db.collection('session_status_logs').doc(`${entry.id}_cancel_expired_${now}`);
+            tx.update(entry.ref, { status: CANCELLED, cancelledBy: 'system', cancelledAt: stamp,
+              cancellationReason: 'Sesi tidak pernah dibuka hingga waktu berakhir.', updatedAt: stamp, lastUpdatedBy: 'system' });
+            tx.delete(db.collection(SESSION_QR).doc(entry.id));
+            tx.create(logRef, { id: logRef.id, sessionId: entry.id, previousStatus: 'SCHEDULED',
+              newStatus: CANCELLED, changedAt: stamp, changedBy: 'system', changedByName: 'Sistem', isSubstitute: false });
+          }
+        });
+      } catch (error) {
+        console.error('[Session Worker] Gagal memproses sesi', entry.id, error instanceof SessionError ? error.message : '');
+      }
+    }
+    if (page.size < 50 || stopped()) return;
+    page = await query.startAfter(page.docs[page.size - 1]).get();
+  }
+}
+
+export function startSessionWorker() {
+  let stopped = false;
+  let running = false;
+  const tick = async () => {
+    if (running || stopped) return;
+    running = true;
+    try {
+      await expireSessions(getFirestore(), Date.now(), () => stopped);
+    } catch (error) {
+      console.error('[Session Worker] Pemeriksaan sesi gagal', (error as { code?: unknown })?.code);
+    } finally {
+      running = false;
+    }
+  };
+  const timer = setInterval(() => void tick(), 30_000);
+  timer.unref();
+  void tick();
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
 }
 
 async function moveLab(actor: string, input: DocumentData) {
@@ -146,53 +232,45 @@ async function transition(actor: string, input: DocumentData) {
     const logRef = db.collection('session_status_logs').doc(`${sessionId}_${status === 'OPEN' ? 'open' : 'close'}`);
     if (data.status !== previousStatus) {
       const previousLog = (await tx.get(logRef)).data();
-      if (data.status === status && previousLog?.changedBy === actor) return { session: data, log: previousLog };
+      if (data.status === status && (previousLog?.changedBy === actor ||
+          (status === 'CLOSED' && previousLog?.changedBy === 'system'))) return { session: data, log: previousLog };
       throw new SessionError('Status sesi tidak dapat diubah.', 409);
     }
-    const now = new Date().toISOString();
-    let patch: DocumentData;
-    if (status === 'OPEN') {
-      const [lab, room, course] = await tx.getAll(db.collection('labs').doc(data.labId),
-        db.collection('rooms').doc(data.roomId), db.collection('courses').doc(data.courseId));
-      const location = room.data();
-      const cfg = lab.data()?.attendanceConfig;
-      const radiusMeters = location?.radiusMeters;
-      if (lab.data()?.isActive !== true || lab.data()?.roomId !== data.roomId || location?.isActive !== true ||
-          lab.data()?.courseId !== data.courseId || course.data()?.isActive !== true || !validDate(location.createdAt) ||
-          !validateCoordinates(location) || typeof radiusMeters !== 'number' ||
-          !Number.isFinite(radiusMeters) || radiusMeters <= 0 || radiusMeters > 100000 ||
-          !nonnegativeInt(cfg?.gracePeriodMinutes) || !nonnegativeInt(cfg?.lateFineAmount)) {
-        throw new SessionError('Konfigurasi presensi kelas belum valid.', 409);
-      }
-      const memberships = await tx.get(db.collection('labMembers').where('labId', '==', data.labId));
-      const candidates = memberships.docs.flatMap(doc => {
-        const member = doc.data();
-        return member.role === 'praktikan' && member.isActive === true && validId(member.userId) && validDate(member.assignedAt) &&
-          doc.id === `${data.labId}_${member.userId}` ? [member.userId] : [];
-      });
-      const profiles = candidates.length ? await tx.getAll(...candidates.map(uid => db.collection('users').doc(uid))) : [];
-      const rosterSnapshot = profiles.filter(profile => profile.data()?.role === 'praktikan').map(profile => profile.id).sort();
-      if (rosterSnapshot.length > 450) throw new SessionError('Roster melebihi batas finalisasi presensi atomik (450).', 409);
-      patch = { status, openedAt: now, openedBy: actor, rosterSnapshot,
-        snapshot: { latitude: location.latitude, longitude: location.longitude, radiusMeters,
-          gracePeriodMinutes: cfg.gracePeriodMinutes, lateFineAmount: cfg.lateFineAmount } };
-    } else {
-      if (!Array.isArray(data.rosterSnapshot) || !data.rosterSnapshot.every(validId)) {
-        throw new SessionError('Sesi OPEN lama tidak memiliki roster historis yang dapat diverifikasi.', 409);
-      }
-      const roster = [...new Set<string>(data.rosterSnapshot)];
-      const records = roster.length ? await tx.getAll(...roster.map(uid =>
-        db.collection('attendances').doc(`${sessionId}_${uid}`))) : [];
-      for (const [index, record] of records.entries()) {
-        if (!record.exists) tx.create(record.ref, { id: record.id, sessionId, labId: data.labId,
-          studentId: roster[index], status: 'ABSENT', isLate: false, lateMinutes: 0 });
-      }
-      patch = { status, closedAt: now, closedBy: actor };
-      tx.delete(db.collection(SESSION_QR).doc(sessionId));
+    const actorName = typeof user.data()?.name === 'string' ? user.data()!.name : actor;
+    if (status === 'CLOSED') return closeSession(tx, sessionRef, data,
+      { id: actor, name: actorName, isSubstitute }, new Date().toISOString());
+
+    const [lab, room, course] = await tx.getAll(db.collection('labs').doc(data.labId),
+      db.collection('rooms').doc(data.roomId), db.collection('courses').doc(data.courseId));
+    const location = room.data();
+    const cfg = lab.data()?.attendanceConfig;
+    const radiusMeters = location?.radiusMeters;
+    if (lab.data()?.isActive !== true || lab.data()?.roomId !== data.roomId || location?.isActive !== true ||
+        lab.data()?.courseId !== data.courseId || course.data()?.isActive !== true || !validDate(location.createdAt) ||
+        !validateCoordinates(location) || typeof radiusMeters !== 'number' ||
+        !Number.isFinite(radiusMeters) || radiusMeters <= 0 || radiusMeters > 100000 ||
+        !nonnegativeInt(cfg?.gracePeriodMinutes) || !nonnegativeInt(cfg?.lateFineAmount)) {
+      throw new SessionError('Konfigurasi presensi kelas belum valid.', 409);
     }
+    const memberships = await tx.get(db.collection('labMembers').where('labId', '==', data.labId));
+    const candidates = memberships.docs.flatMap(doc => {
+      const member = doc.data();
+      return member.role === 'praktikan' && member.isActive === true && validId(member.userId) && validDate(member.assignedAt) &&
+        doc.id === `${data.labId}_${member.userId}` ? [member.userId] : [];
+    });
+    const profiles = candidates.length ? await tx.getAll(...candidates.map(uid => db.collection('users').doc(uid))) : [];
+    const rosterSnapshot = profiles.filter(profile => profile.data()?.role === 'praktikan').map(profile => profile.id).sort();
+    if (rosterSnapshot.length > 450) throw new SessionError('Roster melebihi batas finalisasi presensi atomik (450).', 409);
+    const nowMs = Date.now();
+    const window = sessionWindow(data, nowMs);
+    if (window === 'early') throw new SessionError('Sesi belum dapat dibuka sebelum jam mulai.', 409);
+    if (window !== 'active') throw new SessionError('Waktu sesi sudah berakhir atau jadwal tidak valid.', 409);
+    const now = new Date(nowMs).toISOString();
+    const patch = { status, openedAt: now, openedBy: actor, rosterSnapshot, updatedAt: now,
+      snapshot: { latitude: location.latitude, longitude: location.longitude, radiusMeters,
+        gracePeriodMinutes: cfg.gracePeriodMinutes, lateFineAmount: cfg.lateFineAmount } };
     const log = { id: logRef.id, sessionId, previousStatus, newStatus: status, changedAt: now, changedBy: actor,
       changedByName: typeof user.data()?.name === 'string' ? user.data()!.name : actor, isSubstitute };
-    patch.updatedAt = now;
     tx.update(sessionRef, patch);
     tx.create(logRef, log);
     return { session: { ...data, ...patch }, log };

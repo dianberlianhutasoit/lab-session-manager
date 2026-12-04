@@ -47,7 +47,7 @@ export default function AsistenIzinScreen() {
   const {
     leaveRequests,
     schedules,
-    sessions,
+    getLeaveSession,
     classes,
     users,
   } = useSessionContext();
@@ -58,14 +58,14 @@ export default function AsistenIzinScreen() {
   const leaveList = useMemo<LeaveDisplayItem[]>(() => {
     return leaveRequests.map((req) => {
       const userMatch = users.find((u) => u.id === req.userId);
-      const sessionMatch = sessions.find((s) => s.id === req.sessionId);
+      const sessionMatch = getLeaveSession(req.sessionId);
       const scheduleMatch = schedules.find((sch) => sch.id === sessionMatch?.scheduleId);
-      const classMatch = classes.find((c) => c.id === scheduleMatch?.classId);
+      const classMatch = classes.find((c) => c.id === (scheduleMatch?.classId ?? sessionMatch?.labId ?? req.labId));
 
       const studentName = req.userName || userMatch?.name || "Praktikan";
       const studentNim = userMatch?.nim || "-";
-      const courseTitle = scheduleMatch?.title || classMatch?.title || "Praktikum Fisika Dasar";
-      const className = scheduleMatch?.className || classMatch?.className || "Kelas A";
+      const courseTitle = scheduleMatch?.courseName || classMatch?.title || "Praktikum";
+      const className = scheduleMatch?.className || classMatch?.className || "-";
 
       let categoryLabel = "Lainnya";
       if (req.category === "SAKIT") categoryLabel = "Sakit";
@@ -88,7 +88,7 @@ export default function AsistenIzinScreen() {
         reviewerNote: req.reviewerNote,
       };
     });
-  }, [leaveRequests, users, sessions, schedules, classes]);
+  }, [leaveRequests, users, getLeaveSession, schedules, classes]);
 
   // Hitungan jumlah per kategori status
   const pendingCount = useMemo(() => {

@@ -18,7 +18,7 @@ import { useSessionContext, type SessionWithDetails } from '@/context/session-co
 import { useAuth } from '@/context/auth-context';
 import { SessionQRModal } from '@/components/asisten/session-qr-modal';
 import { confirmSessionStatusChange } from '@/components/asisten/session-card';
-import { isAsprakAssignedToSession } from '@/features/asprak/asprak-dashboard-helpers';
+import { getSessionOpenBlockReason, isAsprakAssignedToSession } from '@/features/asprak/asprak-dashboard-helpers';
 import { isAsprakRole } from '@/features/asprak/role-utils';
 import type { RoomDoc, Schedule, Session, SessionStatus } from '@/types';
 import { BatikBackground } from '@/components/common/batik-background';
@@ -129,7 +129,7 @@ export default function SessionDetailScreen() {
   // Waktu acuan syarat izin (tombol Ajukan Izin), diperbarui tiap menit
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
 
@@ -218,7 +218,8 @@ export default function SessionDetailScreen() {
   const assigned = isAsprakAssignedToSession(session, profile?.id);
   const hasRequiredData = Boolean(session.labId && session.startAt && (!isOpen || session.snapshot));
   const isUpdating = updatingSessionIds.includes(session.id);
-  const canOpen = assigned && hasRequiredData && !isUpdating && session.status === 'SCHEDULED';
+  const openBlockReason = getSessionOpenBlockReason(session, now);
+  const canOpen = assigned && hasRequiredData && !isUpdating && session.status === 'SCHEDULED' && !openBlockReason;
   const canClose = assigned && hasRequiredData && !isUpdating && isOpen;
 
   // Lokasi dari ruangan sesi (dipakai tampilan asprak dan praktikan)
@@ -474,7 +475,7 @@ export default function SessionDetailScreen() {
             {!assigned ? 'Sesi ini tidak ditugaskan kepada akun Anda.'
               : !hasRequiredData ? 'Data sesi lama belum lengkap. Minta Aslab membuat sesi uji baru.'
               : isUpdating ? 'Memperbarui status sesi…'
-              : actionError ?? (isOpen ? 'Sesi aktif bisa ditutup.' : canOpen ? 'Sesi terjadwal siap dibuka.' : 'Sesi yang sudah ditutup tidak dapat dibuka ulang.')}
+              : actionError ?? openBlockReason ?? (isOpen ? 'Sesi aktif bisa ditutup.' : 'Sesi terjadwal siap dibuka.')}
           </Text>
 
           {/* ================= 4. MENU KARTU: MONITORING PRESENSI & QR CODE SESI ================= */}

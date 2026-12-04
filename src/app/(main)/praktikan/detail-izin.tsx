@@ -91,13 +91,13 @@ export default function DetailPengajuanIzinScreen() {
     leaveRequests,
     reviewLeaveRequest,
     schedules,
-    sessions,
+    getLeaveSession,
     users,
     actionError,
   } = useSessionContext();
 
   const leave = leaveRequests.find((l) => l.id === id);
-  const session = leave ? sessions.find((s) => s.id === leave.sessionId) : undefined;
+  const session = leave ? getLeaveSession(leave.sessionId) : undefined;
 
   const initialLeaveData = useMemo<LeaveDetailData | null>(() => {
     if (!leave) return null;

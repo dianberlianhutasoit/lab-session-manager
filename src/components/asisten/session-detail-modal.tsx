@@ -12,9 +12,11 @@ import { Feather } from '@expo/vector-icons';
 import { ThemedText } from '@/components/themed-text';
 import { LaboraColors, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
+import { useNow } from '@/features/aslab/use-now';
 import { useSessionContext, type SessionWithDetails } from '@/context/session-context';
 import {
   getEffectiveSessionStatus,
+  getSessionOpenBlockReason,
   isAsprakAssignedToSession,
   type RosterDisplayStatus,
 } from '@/features/asprak/asprak-dashboard-helpers';
@@ -82,6 +84,7 @@ export function SessionDetailModal({
   onEditSession,
 }: SessionDetailModalProps) {
   const { profile } = useAuth();
+  const now = useNow(1000);
   const {
     labs,
     isFirestoreConnected,
@@ -142,6 +145,7 @@ export function SessionDetailModal({
   const { schedule, assistant } = session;
   const effectiveStatus = getEffectiveSessionStatus(session);
   const isOpen = effectiveStatus === 'OPEN';
+  const openBlockReason = getSessionOpenBlockReason(session, now);
   const actingUserId = profile?.id ?? selectedAssistantId;
   const isAuthorized = isAsprakAssignedToSession(session, actingUserId);
 
@@ -259,12 +263,12 @@ export function SessionDetailModal({
                 </View>
 
                 <Pressable
-                  disabled={isUpdating || !isAuthorized}
+                  disabled={isUpdating || !isAuthorized || Boolean(openBlockReason)}
                   onPress={handleToggleWithConfirmation}
                   style={[
                     styles.toggleStatusBtn,
                     isOpen ? styles.toggleCloseBtn : styles.toggleOpenBtn,
-                    (isUpdating || !isAuthorized) && { opacity: 0.55 },
+                    (isUpdating || !isAuthorized || openBlockReason) && { opacity: 0.55 },
                   ]}>
                   {isUpdating ? (
                     <ActivityIndicator size="small" color={isOpen ? '#991B1B' : '#047857'} style={{ marginRight: 6 }} />
@@ -285,6 +289,7 @@ export function SessionDetailModal({
                   </ThemedText>
                 </Pressable>
               </View>
+              {isAuthorized && openBlockReason && <ThemedText type="small">{openBlockReason}</ThemedText>}
             </View>
 
             {/* Ringkasan Kehadiran */}

@@ -18,6 +18,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { formatDistance } from "@/constants/lab-location";
 import { useAuth } from "@/context/auth-context";
+import { useNow } from "@/features/aslab/use-now";
+import { isSessionWithinSchedule } from "@/features/asprak/asprak-dashboard-helpers";
 import { useSessionContext } from "@/context/session-context";
 import { distanceInMeters } from "@/utils/attendance-location";
 import { BatikBackground } from "@/components/common/batik-background";
@@ -84,6 +86,7 @@ function formatTime(timeStr?: string): string {
 }
 
 export default function ScanPresensiScreen() {
+  const now = useNow(1000);
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ id?: string; sessionId?: string }>();
@@ -282,7 +285,7 @@ export default function ScanPresensiScreen() {
   }, [currentCoords, geofence]);
 
   const isWithinRadius = distance !== null && maxRadius !== null && distance <= maxRadius;
-  const isOpen = session?.status === "OPEN";
+  const isOpen = session?.status === "OPEN" && isSessionWithinSchedule(session, now);
   const hasAttended = myPresence.kind !== "NONE";
   const attendedLabel =
     myPresence.kind === "EXCUSED"

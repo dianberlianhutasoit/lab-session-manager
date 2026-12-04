@@ -15,10 +15,10 @@ import {
 import {
   AslabDatePickerModal,
   formatDateIndo,
-  toLocalDateStr,
 } from '@/components/aslab/aslab-date-picker-modal';
 import { AslabTimePickerModal } from '@/components/aslab/aslab-time-picker-modal';
 import { LaboraColors } from '@/constants/theme';
+import { getDashboardDateRangeBounds } from '@/features/aslab/aslab-dashboard-helpers';
 
 /** Lab (ruangan) yang sudah terdaftar: nama lab, gedungnya, dan titik geofence. */
 export interface RoomOption {
@@ -144,7 +144,8 @@ function SessionFormContent({
   const [labFocused, setLabFocused] = useState(false);
 
   // Mode Tambah Sesi
-  const [date, setDate] = useState(() => editingSession?.date ?? toLocalDateStr(new Date()));
+  const [date, setDate] = useState(() =>
+    editingSession?.date ?? getDashboardDateRangeBounds('today').startIsoWib.slice(0, 10));
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [timePickerTarget, setTimePickerTarget] = useState<'start' | 'end' | null>(null);
   const [startTime, setStartTime] = useState(editingSession?.startTime ?? '');
@@ -254,6 +255,10 @@ function SessionFormContent({
     }
     if (endTime <= startTime) {
       setError('Jam selesai harus setelah jam mulai.');
+      return;
+    }
+    if (Date.parse(`${date}T${startTime}:00+07:00`) <= Date.now()) {
+      setError('Jadwal harus dimulai setelah waktu sekarang (WIB).');
       return;
     }
     if (!onSubmitSession) return;
