@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AslabHeader } from '@/components/aslab/aslab-header';
 import { formatDateIndo, toLocalDateStr } from '@/components/aslab/aslab-date-picker-modal';
 import { useAslab } from '@/features/aslab/aslab-context';
+import { getDashboardDateRangeBounds } from '@/features/aslab/aslab-dashboard-helpers';
 import { AslabMemberSheet } from '@/features/aslab/components/AslabMemberSheet';
 import { buildRoomOptions, getLabPlace, toRoomOption } from '@/features/aslab/lab-place';
 import { describeSessionClash, findSessionClash } from '@/features/aslab/session-clash';
@@ -29,6 +30,8 @@ import {
   type SessionFormValues,
 } from '@/features/aslab/components/AslabSessionFormModal';
 import type { SprintSessionDoc } from '@/types';
+import { adaptSession, sessionDocumentId, sessionScheduleView } from '@/features/asprak/services/canonical-session';
+import { firestoreSaveCanonicalSession } from '@/features/asprak/services/session-api';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -79,6 +82,7 @@ export default function AslabKelasDetailScreen() {
   const now = useNow();
   const insets = useSafeAreaInsets();
   const [addSessionOpen, setAddSessionOpen] = useState(false);
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editClassOpen, setEditClassOpen] = useState(false);
   const [memberSheetOpen, setMemberSheetOpen] = useState(false);
   const [memberSheetTop, setMemberSheetTop] = useState(0);
@@ -163,6 +167,10 @@ export default function AslabKelasDetailScreen() {
 
   const { building, labName } = getLabPlace(lab, roomsById);
   const roomName = labName || '-';
+  const editingSession = classSessions.find(sess => sess.id === editingSessionId);
+  const getScheduleView = (sess: SprintSessionDoc) =>
+    sessionScheduleView(adaptSession(sess.id, sess), { courseCode: course?.code ?? '', labName: lab.name });
+  const editingSchedule = editingSession ? getScheduleView(editingSession) : null;
 
   // Label kelas: kontrak V2 menyimpan "A1"; awalan nama praktikum dipotong bila ada (data lama)
   const prefix = course ? `${course.name} - ` : '';
@@ -299,6 +307,30 @@ export default function AslabKelasDetailScreen() {
     });
   };
 
+  const handleEditSession = async (values: SessionFormValues) => {
+    if (!editingSession || editingSession.status !== 'SCHEDULED' || !editingSchedule) {
+      throw new Error('Sesi sudah tidak tersedia untuk diedit. Hanya sesi terjadwal yang dapat diubah.');
+    }
+    if (editingSession.id !== sessionDocumentId(editingSession.labId, editingSession.sessionNumber)) {
+      throw new Error('ID sesi tidak sesuai dengan nomor pertemuan.');
+    }
+    const startAt = values.date === editingSchedule.date && values.startTime === editingSchedule.startTime
+      ? editingSession.startAt : new Date(`${values.date}T${values.startTime}:00+07:00`).toISOString();
+    const endAt = values.date === editingSchedule.date && values.endTime === editingSchedule.endTime
+      ? editingSession.endAt : new Date(`${values.date}T${values.endTime}:00+07:00`).toISOString();
+    const clash = findSessionClash({
+      labId: editingSession.labId,
+      roomId: editingSession.roomId,
+      start: Date.parse(startAt),
+      end: Date.parse(endAt),
+      labs,
+      sessions,
+      excludeSessionIds: new Set([editingSession.id]),
+    });
+    if (clash) throw new Error(describeSessionClash(clash, labName || undefined));
+    await firestoreSaveCanonicalSession({ ...editingSession, title: undefined, startAt, endAt }, true);
+  };
+
   /**
    * Hapus sesi (soft delete -> status CANCELLED) setelah konfirmasi. Hanya sesi Terjadwal;
    * backend menolak bila sudah ada presensi, denda, atau pengajuan izin yang belum ditolak.
@@ -336,7 +368,7 @@ export default function AslabKelasDetailScreen() {
     ? members.praktikan
     : members.praktikan.slice(0, PREVIEW_COUNT);
   const visibleSessions = showAllSessions ? classSessions : classSessions.slice(0, PREVIEW_COUNT);
-  const todayStr = toLocalDateStr(new Date(now));
+  const todayStr = getDashboardDateRangeBounds('today', new Date(now)).startIsoWib.slice(0, 10);
 
   return (
     <View style={styles.screen}>
@@ -455,10 +487,9 @@ export default function AslabKelasDetailScreen() {
             </Text>
           ) : (
             visibleSessions.map((sess, idx) => {
-              const start = new Date(sess.startAt);
-              const end = new Date(sess.endAt);
+              const schedule = getScheduleView(sess);
               const status = getSessionStatus(sess);
-              const dateStr = toLocalDateStr(start);
+              const dateStr = schedule?.date;
               return (
                 <View key={sess.id} style={[styles.sessionRow, idx > 0 && styles.rowDivider]}>
                   <View style={styles.sessionText}>
@@ -467,14 +498,25 @@ export default function AslabKelasDetailScreen() {
                       {dateStr === todayStr ? '  ·  Hari ini' : ''}
                     </Text>
                     <Text style={styles.personSub} numberOfLines={1}>
-                      {formatDateIndo(dateStr)} · {formatClock(start)} – {formatClock(end)} ·{' '}
+                      {formatDateIndo(dateStr)} · {schedule?.startTime.replace(':', '.') ?? '-'} –{' '}
+                      {schedule?.endTime.replace(':', '.') ?? '-'} ·{' '}
                       {roomName}
                     </Text>
                   </View>
                   <View style={[styles.badge, { backgroundColor: status.bg }]}>
                     <Text style={[styles.badgeText, { color: status.fg }]}>{status.label}</Text>
                   </View>
-                  {/* Hapus hanya untuk sesi yang belum dibuka */}
+                  {sess.status === 'SCHEDULED' && (
+                    <TouchableOpacity
+                      style={styles.deleteSessionBtn}
+                      onPress={() => setEditingSessionId(sess.id)}
+                      disabled={cancellingId !== null}
+                      hitSlop={8}
+                      accessibilityLabel={`Edit Pertemuan ${sess.sessionNumber}`}
+                    >
+                      <Ionicons name="pencil-outline" size={18} color={COLOR_MAROON} />
+                    </TouchableOpacity>
+                  )}
                   {sess.status === 'SCHEDULED' ? (
                     <TouchableOpacity
                       style={styles.deleteSessionBtn}
@@ -509,7 +551,7 @@ export default function AslabKelasDetailScreen() {
       />
 
       <AslabSessionFormModal
-        visible={addSessionOpen}
+        visible={addSessionOpen || Boolean(editingSession && editingSchedule)}
         totalMeetings={course?.totalMeetings}
         classes={[lockedClass]}
         rooms={[]}
@@ -518,8 +560,17 @@ export default function AslabKelasDetailScreen() {
           labId: sess.labId,
           sessionNumber: sess.sessionNumber,
         }))}
-        onClose={() => setAddSessionOpen(false)}
-        onSubmitSession={handleAddSession}
+        editingSession={editingSession && editingSchedule ? {
+          sessionNumber: editingSession.sessionNumber,
+          date: editingSchedule.date,
+          startTime: editingSchedule.startTime,
+          endTime: editingSchedule.endTime,
+        } : undefined}
+        onClose={() => {
+          setAddSessionOpen(false);
+          setEditingSessionId(null);
+        }}
+        onSubmitSession={editingSessionId ? handleEditSession : handleAddSession}
       />
 
       <AslabSessionFormModal

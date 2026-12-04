@@ -71,6 +71,7 @@ interface AslabSessionFormModalProps {
    * hanya tanggal & jam yang diisi. Bila kosong, form berada dalam mode "Tambah Kelas".
    */
   lockedClass?: ClassOption;
+  editingSession?: SessionFormValues;
   /**
    * Bila diisi (tanpa lockedClass), form berada dalam mode "Edit Kelas":
    * nama kelas & lab terisi dari kelas ini.
@@ -92,7 +93,7 @@ export function AslabSessionFormModal(props: AslabSessionFormModalProps) {
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.overlay}>
         <Pressable style={styles.backdrop} onPress={onClose} />
-        <SessionFormContent key={visible ? 'open' : 'closed'} {...props} />
+        <SessionFormContent key={visible ? props.editingSession?.sessionNumber ?? 'new' : 'closed'} {...props} />
       </View>
     </Modal>
   );
@@ -119,6 +120,7 @@ function SessionFormContent({
   rooms,
   takenSessions,
   lockedClass,
+  editingSession,
   editingClass,
   roomLockedReason,
   onSubmitClass,
@@ -142,11 +144,11 @@ function SessionFormContent({
   const [labFocused, setLabFocused] = useState(false);
 
   // Mode Tambah Sesi
-  const [date, setDate] = useState(() => toLocalDateStr(new Date()));
+  const [date, setDate] = useState(() => editingSession?.date ?? toLocalDateStr(new Date()));
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [timePickerTarget, setTimePickerTarget] = useState<'start' | 'end' | null>(null);
-  const [startTime, setStartTime] = useState('');
-  const [endTime, setEndTime] = useState('');
+  const [startTime, setStartTime] = useState(editingSession?.startTime ?? '');
+  const [endTime, setEndTime] = useState(editingSession?.endTime ?? '');
 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -188,7 +190,7 @@ function SessionFormContent({
     for (let n = 1; n <= maxMeetings; n += 1) if (!used.has(n)) return n;
     return null;
   };
-  const nextSessionNumber = lockedClass ? nextNumberFor(lockedClass.labId) : null;
+  const nextSessionNumber = editingSession?.sessionNumber ?? (lockedClass ? nextNumberFor(lockedClass.labId) : null);
 
   const handleSelectRoom = (room: RoomOption) => {
     setLabQuery(room.name);
@@ -271,11 +273,11 @@ function SessionFormContent({
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>
-            {isSessionMode ? 'Tambah Sesi' : isEditMode ? 'Edit Kelas' : 'Tambah Kelas Praktikum'}
+            {isSessionMode ? (editingSession ? 'Edit Sesi' : 'Tambah Sesi') : isEditMode ? 'Edit Kelas' : 'Tambah Kelas Praktikum'}
           </Text>
           <Text style={styles.subtitle}>
             {isSessionMode
-              ? `Jadwalkan pertemuan berikutnya untuk kelas ${lockedClass?.label ?? ''}${
+              ? `${editingSession ? 'Ubah jadwal pertemuan' : 'Jadwalkan pertemuan berikutnya'} untuk kelas ${lockedClass?.label ?? ''}${
                   lockedRoomLabel ? ` di ${lockedRoomLabel}` : ''
                 }.`
               : isEditMode

@@ -29,6 +29,7 @@ import {
 } from '@/features/aslab/aslab-dashboard-helpers';
 import { useAslabNotifications } from '@/features/aslab/aslab-notifications';
 import { useNow } from '@/features/aslab/use-now';
+import { findSessionRoom, getMeetingLabel, getPlaceLabel } from '@/features/praktikan/session-display';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -52,7 +53,7 @@ function toLocalDateStr(ms: number): string {
 
 export default function AslabHomeScreen() {
   const { profile } = useAuth();
-  const { users, labs, attendance, getSessionsWithDetails, getSessionStatusLogs } =
+  const { users, labs, rooms, attendance, getSessionsWithDetails, getSessionStatusLogs } =
     useSessionContext();
   const { fines, labs: aslabClasses } = useAslab();
   const activeClassIds = useMemo(
@@ -178,7 +179,7 @@ export default function AslabHomeScreen() {
                   <View key={sess.id} style={[styles.activeSessionCard, { width: CARD_WIDTH }]}>
                     <View style={styles.activeCardHeaderRow}>
                       <Text style={styles.meetingNumberText}>
-                        PERTEMUAN {sess.schedule?.sessionNumber ?? '-'}
+                        {getMeetingLabel(sess.schedule?.sessionNumber, 'Pertemuan -').toUpperCase()}
                       </Text>
                       <View style={styles.statusBadgePill}>
                         <View style={styles.statusDot} />
@@ -187,7 +188,7 @@ export default function AslabHomeScreen() {
                     </View>
 
                     <Text style={styles.courseTitleText} numberOfLines={2}>
-                      {sess.schedule?.title || 'Praktikum'}
+                      {sess.schedule?.courseName?.trim() || 'Praktikum'}
                     </Text>
                     <Text style={styles.classNameText}>
                       {formatClassName(sess.schedule?.className)}
@@ -196,7 +197,9 @@ export default function AslabHomeScreen() {
                     <View style={styles.locationTimeCol}>
                       <View style={styles.metaRow}>
                         <Ionicons name="location-outline" size={15} color="#FFFFFF" />
-                        <Text style={styles.metaText}>{sess.schedule?.room || '-'}</Text>
+                        <Text style={styles.metaText}>
+                          {getPlaceLabel(findSessionRoom(sess, rooms), sess.schedule, '-')}
+                        </Text>
                       </View>
                       <View style={styles.metaRow}>
                         <Ionicons name="time-outline" size={15} color="#FFFFFF" />
@@ -349,10 +352,11 @@ export default function AslabHomeScreen() {
                 </View>
                 <View style={styles.upcomingInfoCol}>
                   <Text style={styles.upcomingCourseTitle} numberOfLines={1}>
-                    {sess.schedule?.title || 'Praktikum'}
+                    {sess.schedule?.courseName?.trim() || 'Praktikum'}
                   </Text>
                   <Text style={styles.upcomingClassMeta} numberOfLines={1}>
-                    {formatClassName(sess.schedule?.className)} • {sess.schedule?.room || '-'}
+                    {formatClassName(sess.schedule?.className)} •{' '}
+                    {getPlaceLabel(findSessionRoom(sess, rooms), sess.schedule, '-')}
                   </Text>
                   <View style={styles.terjadwalPill}>
                     <Text style={styles.terjadwalPillText}>Terjadwal</Text>
