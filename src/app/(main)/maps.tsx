@@ -12,7 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import MapView, { Polyline, PROVIDER_GOOGLE, Region } from "react-native-maps";
+import MapView, { Circle, Polyline, PROVIDER_GOOGLE, Region } from "react-native-maps";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { LabActivitySheet } from "@/components/maps/lab-activity-sheet";
@@ -382,6 +382,22 @@ export default function MapsScreen() {
                   onPress={() => handleSelectRoom(room)}
                 />
               ))}
+
+              {/* Lingkaran radius presensi, hanya untuk ruangan terpilih. Digambar terpisah dari
+                  marker agar tidak ikut hilang saat marker digambar ulang (key berganti). */}
+              {activeRoom && activeRoom.radiusMeters > 0 ? (
+                <Circle
+                  key={`radius-${activeRoom.id}`}
+                  center={{
+                    latitude: activeRoom.latitude,
+                    longitude: activeRoom.longitude,
+                  }}
+                  radius={activeRoom.radiusMeters}
+                  fillColor="rgba(244, 63, 94, 0.16)"
+                  strokeColor="rgba(244, 63, 94, 0.45)"
+                  strokeWidth={1.5}
+                />
+              ) : null}
 
               {/* Marker Posisi Pengguna */}
               {userLocation ? <UserMarker location={userLocation} /> : null}
