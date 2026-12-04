@@ -650,7 +650,13 @@ export default function SessionDetailScreen() {
   const bannerSubtitle = topicText && topicText.toLowerCase() !== sessionNumberText.toLowerCase()
     ? `${sessionNumberText} – ${topicText}`
     : sessionNumberText;
-  const assistantName = assistantUser?.name || 'Data tidak ditemukan';
+  // Nama dari salinan di dokumen sesi (praktikan tidak boleh membaca users); cadangan users bila tersedia
+  const assistantName = session.asprakName?.trim() || assistantUser?.name || '-';
+  const substituteName = session.substituteAsprakId
+    ? session.substituteAsprakName?.trim() ||
+      users.find((user) => user.id === session.substituteAsprakId)?.name ||
+      '-'
+    : null;
 
   const formattedDate = formatDateIndo(schedule.date);
   const timeRange =
@@ -740,6 +746,9 @@ export default function SessionDetailScreen() {
             <View style={styles.infoCol}>
               <Text style={styles.infoLabel}>Asisten Praktikum</Text>
               <Text style={styles.infoValue}>{assistantName}</Text>
+              {substituteName ? (
+                <Text style={styles.infoLabel}>Asisten pengganti: {substituteName}</Text>
+              ) : null}
             </View>
           </View>
 
