@@ -162,6 +162,25 @@ try {
   assert.equal(await querySessions(student, 'labId', labId), 1);
   assert.equal((await asClient(outsider, '/sessions/' + sessionId)).status, 403);
   assert.equal((await save({ ...schedule, edit: true }, aslabOperator)).status, 200);
+  const shift = (value, ms) => new Date(Date.parse(value) + ms).toISOString();
+  const earlier = { ...schedule, edit: true, startAt: shift(schedule.startAt, -86400000),
+    endAt: shift(schedule.endAt, -86400000) };
+  const dateEdit = await save(earlier);
+  assert.equal(dateEdit.status, 200);
+  assert.equal((await dateEdit.json()).id, sessionId);
+  const timeEdit = { ...earlier, startAt: shift(earlier.startAt, 1800000), endAt: shift(earlier.endAt, 1800000) };
+  assert.equal((await save(timeEdit)).status, 200);
+  for (const actor of [aslabCreator, asprak, student]) {
+    const response = await asClient(actor, '/sessions/' + sessionId);
+    assert.equal(response.status, 200);
+    const { fields } = await response.json();
+    assert.equal(fields.startAt.stringValue, timeEdit.startAt);
+    assert.equal(fields.endAt.stringValue, timeEdit.endAt);
+    assert.equal(fields.asprakId.stringValue, schedule.asprakId);
+    assert.equal(fields.substituteAsprakId.stringValue, schedule.substituteAsprakId);
+  }
+  assert.equal((await save({ ...schedule, edit: true, endAt: schedule.startAt })).status, 400);
+  assert.equal((await save({ ...schedule, edit: true }, aslabOperator)).status, 200);
   assert.equal((await save({ ...schedule, substituteAsprakId: outsider.uid, edit: true })).status, 403);
   assert.equal((await save({ ...schedule, sessionNumber: 2 })).status, 409);
   const next = { ...schedule, sessionNumber: 2, startAt: schedule.endAt,
@@ -169,6 +188,7 @@ try {
   const competing = await Promise.all([save(next), save({ ...next, sessionNumber: 3 })]);
   assert.deepEqual(competing.map(response => response.status).sort(), [200, 409]);
   const secondId = (await competing.find(response => response.ok).json()).id;
+  assert.equal((await save({ ...schedule, edit: true, endAt: next.endAt })).status, 409);
   const submitLeave = (id, actor) => post('/api/attendance/leave-requests',
     { sessionId: id, category: 'SAKIT', reason: 'Pengajuan izin fixture emulator' }, actor);
   assert.equal((await submitLeave(secondId, outsider)).status, 403);
@@ -211,6 +231,7 @@ try {
   assert.equal(cancelled.status, 200, await cancelled.clone().text());
   const cancelledDoc = (await db.collection('sessions').doc(spareId).get()).data();
   assert.equal(cancelledDoc.status, 'CANCELLED');
+  assert.equal((await save({ ...spare, edit: true })).status, 409);
   assert.equal(cancelledDoc.cancelledBy, aslabOperator.uid);
   const cancelLogs = await db.collection('session_status_logs').where('sessionId', '==', spareId).get();
   refs.push(...cancelLogs.docs.map((entry) => entry.ref));
@@ -382,6 +403,7 @@ try {
   assert.equal((await qrGet(sessionId, asprak)).status, 409);
   assert.equal((await submitLeave(sessionId, outsider)).status, 409);
   assert.equal((await change('CLOSED', asprak)).status, 200);
+  assert.equal((await save({ ...schedule, roomId: destination, edit: true })).status, 409);
   const absentId = `${sessionId}_${absentStudent.uid}`;
   const absentRef = db.collection('attendances').doc(absentId);
   refs.push(absentRef);
