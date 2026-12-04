@@ -2,10 +2,26 @@ import { firebaseAuth } from '@/services/firebase';
 import type { LeaveRequest } from '@/types';
 import { Platform } from 'react-native';
 
+const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+
+type LeaveAttachmentMime = 'application/pdf' | 'image/jpeg' | 'image/png';
+
 export interface LeaveAttachmentInput {
   name: string;
   size: number;
-  blob: Blob;
+  mimeType: LeaveAttachmentMime;
+  /** Android/iOS: URI file lokal (dikirim lewat FormData `{ uri, name, type }`). */
+  uri?: string;
+  /** Web: isi file sebagai Blob. */
+  blob?: Blob;
+}
+
+/** Jenis file dari 8 byte pertama (magic bytes), sama dengan pemeriksaan di server. */
+function detectAttachmentMime(bytes: Uint8Array): LeaveAttachmentMime | undefined {
+  const header = Array.from(bytes.subarray(0, 8), value => value.toString(16).padStart(2, '0')).join('');
+  return header.startsWith('255044462d') ? 'application/pdf'
+    : header.startsWith('ffd8ff') ? 'image/jpeg'
+    : header === '89504e470d0a1a0a' ? 'image/png' : undefined;
 }
 
 export async function pickLeaveAttachment(): Promise<LeaveAttachmentInput | null> {
@@ -18,19 +34,42 @@ export async function pickLeaveAttachment(): Promise<LeaveAttachmentInput | null
   if (result.canceled) return null;
   const asset = result.assets[0];
   if (!asset) return null;
-  const blob = Platform.OS === 'web' ? asset.file : new (await import('expo-file-system')).File(asset.uri);
-  if (!blob || blob.size < 1 || blob.size > 5 * 1024 * 1024) {
+
+  let size: number;
+  let header: Uint8Array;
+  let blob: Blob | undefined;
+  if (Platform.OS === 'web') {
+    blob = asset.file;
+    size = blob?.size ?? 0;
+    header = blob && size > 0 ? new Uint8Array(await blob.slice(0, 8).arrayBuffer()) : new Uint8Array();
+  } else {
+    // Android/iOS: jangan memakai File.slice()/Blob dari bytes. Blob React Native tidak mendukung
+    // ArrayBuffer ("Creating blobs from 'ArrayBuffer' ... are not supported"). Header dibaca lewat FileHandle.
+    const { File, FileMode } = await import('expo-file-system');
+    const file = new File(asset.uri);
+    size = file.size ?? asset.size ?? 0;
+    if (size > 0) {
+      const handle = file.open(FileMode.ReadOnly);
+      try {
+        header = await handle.readBytes(8);
+      } finally {
+        handle.close();
+      }
+    } else {
+      header = new Uint8Array();
+    }
+  }
+
+  if (size < 1 || size > MAX_ATTACHMENT_BYTES) {
     throw new Error('Pilih lampiran dengan ukuran maksimal 5 MB.');
   }
-  const bytes = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
-  const header = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
-  const mime = header.startsWith('255044462d') ? 'application/pdf'
-    : header.startsWith('ffd8ff') ? 'image/jpeg'
-    : header === '89504e470d0a1a0a' ? 'image/png' : undefined;
+  const mime = detectAttachmentMime(header);
   if (!mime || (asset.mimeType && asset.mimeType !== 'application/octet-stream' && asset.mimeType !== mime)) {
     throw new Error('Isi lampiran harus berupa PDF, JPG, atau PNG yang valid.');
   }
-  return { name: asset.name, size: blob.size, blob: blob.slice(0, blob.size, mime) };
+  return Platform.OS === 'web' && blob
+    ? { name: asset.name, size, mimeType: mime, blob: blob.slice(0, size, mime) }
+    : { name: asset.name, size, mimeType: mime, uri: asset.uri };
 }
 
 export function formatLeaveAttachmentSize(bytes: number): string {
@@ -51,10 +90,20 @@ export async function submitLeaveRequest(input: Pick<LeaveRequest, 'sessionId' |
   const form = attachment ? new FormData() : undefined;
   if (form && attachment) {
     form.append('data', JSON.stringify({ ...input, attachmentName: attachment.name }));
-    form.append('attachment', attachment.blob, attachment.name);
+    if (attachment.blob) {
+      form.append('attachment', attachment.blob, attachment.name);
+    } else if (attachment.uri) {
+      // Pola unggah file React Native: fetch membaca file dari URI dan mengirim Content-Type part ini
+      form.append('attachment', {
+        uri: attachment.uri,
+        name: attachment.name,
+        type: attachment.mimeType,
+      } as unknown as Blob);
+    } else {
+      throw new Error('Lampiran tidak dapat dibaca. Pilih ulang file.');
+    }
   }
-  const request = form && Platform.OS !== 'web' ? (await import('expo/fetch')).fetch : fetch;
-  const response = await request(url, {
+  const response = await fetch(url, {
     method: 'POST',
     headers: { ...(!form ? { 'Content-Type': 'application/json' } : {}), Authorization: authorization },
     body: form ?? JSON.stringify(input),
