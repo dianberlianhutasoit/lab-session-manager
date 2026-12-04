@@ -13,9 +13,18 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import type { Schedule, Session } from '@/types';
+import type { Schedule, Session, SessionStatus } from '@/types';
 import { useSessionContext } from '@/context/session-context';
 import { BatikBackground } from '@/components/common/batik-background';
+import {
+  findSessionRoom,
+  getClassTitle,
+  getMeetingLabel,
+  getPlaceLabel,
+  getSessionStatusLabel,
+  getTopicLabel,
+  toLocalDateKey,
+} from '@/features/praktikan/session-display';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -38,10 +47,28 @@ const MONTH_NAMES_INDO = [
 
 const DAY_NAMES_INDO = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 
+/** Warna badge status sesi (Terjadwal / Berlangsung / Selesai). */
+const STATUS_BADGE_COLORS: Record<SessionStatus, { bg: string; text: string }> = {
+  SCHEDULED: { bg: '#EFF6FF', text: '#1D4ED8' },
+  OPEN: { bg: '#F0FDF4', text: '#16A34A' },
+  CLOSED: { bg: '#F1F5F9', text: '#64748B' },
+};
+
+/** "YYYY-MM-DD" dari komponen tanggal lokal (pengganti toISOString yang memakai UTC). */
+function toCalendarKey(d: Date) {
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** "YYYY-MM-DD" → Date tengah malam lokal (new Date("YYYY-MM-DD") dibaca sebagai UTC). */
+function parseCalendarKey(dateStr: string) {
+  return new Date(`${dateStr}T00:00:00`);
+}
+
 function formatDateIndo(dateStr?: string) {
   if (!dateStr) return '';
   try {
-    const d = new Date(dateStr);
+    const d = parseCalendarKey(dateStr);
     if (!isNaN(d.getTime())) {
       const day = DAY_NAMES_INDO[d.getDay()];
       const dateNum = d.getDate();
@@ -66,7 +93,7 @@ function getWeekDates(refDate: Date) {
     d.setDate(monday.getDate() + i);
     week.push({
       date: d,
-      dateStr: d.toISOString().slice(0, 10),
+      dateStr: toCalendarKey(d),
       dayLabel: dayHeaders[i],
       dateNumber: d.getDate(),
     });
@@ -88,7 +115,7 @@ function getMonthCalendarDays(year: number, month: number) {
     const dateObj = new Date(year, month - 1, d);
     days.push({
       day: d,
-      dateStr: dateObj.toISOString().slice(0, 10),
+      dateStr: toCalendarKey(dateObj),
       isCurrentMonth: false,
     });
   }
@@ -97,7 +124,7 @@ function getMonthCalendarDays(year: number, month: number) {
     const dateObj = new Date(year, month, i);
     days.push({
       day: i,
-      dateStr: dateObj.toISOString().slice(0, 10),
+      dateStr: toCalendarKey(dateObj),
       isCurrentMonth: true,
     });
   }
@@ -107,7 +134,7 @@ function getMonthCalendarDays(year: number, month: number) {
     const dateObj = new Date(year, month + 1, i);
     days.push({
       day: i,
-      dateStr: dateObj.toISOString().slice(0, 10),
+      dateStr: toCalendarKey(dateObj),
       isCurrentMonth: false,
     });
   }
@@ -118,11 +145,11 @@ function getMonthCalendarDays(year: number, month: number) {
 export default function PraktikanJadwalScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
-  const { schedules, sessions, loading } = useSessionContext();
+  const { schedules, sessions, rooms, loading } = useSessionContext();
   const [refreshing, setRefreshing] = useState(false);
 
-  // Today string YYYY-MM-DD
-  const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  // Hari ini "YYYY-MM-DD" menurut WIB (sama dengan schedule.date), bukan UTC
+  const todayStr = useMemo(() => toLocalDateKey(), []);
 
   // Calendar strip state - tanggal hari ini langsung terpilih di awal
   const [currentWeekRef, setCurrentWeekRef] = useState<Date>(() => new Date());
@@ -138,12 +165,21 @@ export default function PraktikanJadwalScreen() {
     return `${MONTH_NAMES_INDO[currentWeekRef.getMonth()]} ${currentWeekRef.getFullYear()}`;
   }, [currentWeekRef]);
 
-  // Combine sessions with schedules
+  // Gabungkan sesi dengan jadwal, urut dari yang paling awal (startAt, cadangan tanggal + jam)
   const scheduledSessions: ScheduledSession[] = useMemo(() => {
-    return sessions.flatMap((session) => {
-      const schedule = schedules.find((item) => item.id === session.scheduleId);
-      return schedule ? [{ session, schedule }] : [];
-    });
+    const sortKey = (item: ScheduledSession) =>
+      item.session.startAt || `${item.schedule.date}T${item.schedule.startTime || '00:00'}`;
+    return sessions
+      .flatMap((session) => {
+        const schedule = schedules.find((item) => item.id === session.scheduleId);
+        return schedule ? [{ session, schedule }] : [];
+      })
+      .sort((a, b) => {
+        const aMs = Date.parse(sortKey(a));
+        const bMs = Date.parse(sortKey(b));
+        if (Number.isFinite(aMs) && Number.isFinite(bMs)) return aMs - bMs;
+        return sortKey(a).localeCompare(sortKey(b));
+      });
   }, [sessions, schedules]);
 
   // Set of dates that have sessions for calendar dots
@@ -274,7 +310,9 @@ export default function PraktikanJadwalScreen() {
             {/* Tombol Garis Tiga (Pilih Tanggal Kalender) di sisi kanan */}
             <TouchableOpacity
               onPress={() => {
-                setModalMonthRef(new Date(selectedDateStr || currentWeekRef));
+                setModalMonthRef(
+                  selectedDateStr ? parseCalendarKey(selectedDateStr) : new Date(currentWeekRef),
+                );
                 setShowDatePickerModal(true);
               }}
               style={styles.datePickerTriggerBtn}
@@ -435,8 +473,21 @@ export default function PraktikanJadwalScreen() {
           </View>
         }
         renderItem={({ item }) => {
-          const formattedDate =
-            formatDateIndo(item.schedule.date) || 'Rab, 12 Mar 2025';
+          // Tanpa teks contoh: nilai yang tidak ada ditampilkan "-" atau disembunyikan
+          const formattedDate = formatDateIndo(item.schedule.date) || '-';
+          const timeLabel =
+            item.schedule.startTime && item.schedule.endTime
+              ? `${item.schedule.startTime} – ${item.schedule.endTime}`
+              : '-';
+          const subtitle = [
+            getMeetingLabel(item.schedule.sessionNumber, ''),
+            getTopicLabel(item.schedule),
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          // Lokasi dari rooms[session.roomId] (cadangan roomName/building), bukan nama kelas
+          const placeLabel = getPlaceLabel(findSessionRoom(item.session, rooms), item.schedule);
+          const statusColors = STATUS_BADGE_COLORS[item.session.status] ?? STATUS_BADGE_COLORS.SCHEDULED;
 
           return (
             <TouchableOpacity
@@ -451,12 +502,21 @@ export default function PraktikanJadwalScreen() {
 
               {/* Info Column */}
               <View style={styles.cardInfoCol}>
-                <Text style={styles.courseTitle} numberOfLines={1}>
-                  {item.schedule.title}
-                </Text>
-                <Text style={styles.sessionSubtitle}>
-                  Pertemuan {item.schedule.sessionNumber ?? 1}
-                </Text>
+                <View style={styles.titleRow}>
+                  <Text style={[styles.courseTitle, styles.titleFlex]} numberOfLines={1}>
+                    {getClassTitle(item.schedule, 'Praktikum')}
+                  </Text>
+                  <View style={[styles.statusBadge, { backgroundColor: statusColors.bg }]}>
+                    <Text style={[styles.statusBadgeText, { color: statusColors.text }]}>
+                      {getSessionStatusLabel(item.session.status)}
+                    </Text>
+                  </View>
+                </View>
+                {subtitle ? (
+                  <Text style={styles.sessionSubtitle} numberOfLines={1}>
+                    {subtitle}
+                  </Text>
+                ) : null}
 
                 {/* Metadata with Icons */}
                 <View style={styles.metaRow}>
@@ -474,9 +534,7 @@ export default function PraktikanJadwalScreen() {
                     size={13}
                     color={COLOR_TEXT_MUTED}
                   />
-                  <Text style={styles.metaText}>
-                    {item.schedule.startTime} – {item.schedule.endTime}
-                  </Text>
+                  <Text style={styles.metaText}>{timeLabel}</Text>
                 </View>
 
                 <View style={styles.metaRow}>
@@ -485,7 +543,9 @@ export default function PraktikanJadwalScreen() {
                     size={13}
                     color={COLOR_TEXT_MUTED}
                   />
-                  <Text style={styles.metaText}>{item.schedule.room}</Text>
+                  <Text style={styles.metaText} numberOfLines={1}>
+                    {placeLabel}
+                  </Text>
                 </View>
               </View>
 
@@ -581,7 +641,7 @@ export default function PraktikanJadwalScreen() {
                       !cell.isCurrentMonth && styles.modalDayCellOutside,
                     ]}
                     onPress={() => {
-                      const pickedDate = new Date(cell.dateStr);
+                      const pickedDate = parseCalendarKey(cell.dateStr);
                       setCurrentWeekRef(pickedDate);
                       setSelectedDateStr(cell.dateStr);
                       setActiveFilter(null);
@@ -856,6 +916,24 @@ const styles = StyleSheet.create({
     color: COLOR_TEXT_DARK,
     marginBottom: s(2),
     includeFontPadding: false,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(6),
+  },
+  titleFlex: {
+    flex: 1,
+  },
+  statusBadge: {
+    paddingHorizontal: s(8),
+    paddingVertical: s(2),
+    borderRadius: s(10),
+    marginBottom: s(2),
+  },
+  statusBadgeText: {
+    fontSize: s(10.5),
+    fontWeight: '700',
   },
   sessionSubtitle: {
     fontSize: s(12),
