@@ -32,6 +32,7 @@ import {
   toLocalDateKey,
   type MyAttendanceKind,
 } from '@/features/praktikan/session-display';
+import { usePraktikanNotifications } from '@/features/praktikan/use-praktikan-notifications';
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -359,6 +360,8 @@ export default function PraktikanHomeScreen() {
     router.push("/praktikan/tagihan" as Href);
   };
 
+  const { unreadCount: unreadNotificationCount } = usePraktikanNotifications();
+
   const handleNotificationPress = () => {
     router.push("/praktikan/notifikasi" as Href);
   };
@@ -417,6 +420,13 @@ export default function PraktikanHomeScreen() {
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             >
               <Ionicons name="notifications" size={24} color="#FFFFFF" />
+              {unreadNotificationCount > 0 && (
+                <View style={styles.notificationBadge}>
+                  <Text style={styles.notificationBadgeText}>
+                    {unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
+                  </Text>
+                </View>
+              )}
             </TouchableOpacity>
           </View>
         </View>
@@ -825,6 +835,26 @@ const styles = StyleSheet.create({
     padding: s(6),
     marginLeft: s(12),
     position: "relative",
+  },
+  notificationBadge: {
+    position: "absolute",
+    top: s(1),
+    right: s(1),
+    minWidth: s(17),
+    height: s(17),
+    paddingHorizontal: s(4),
+    borderRadius: s(9),
+    backgroundColor: "#DC2626",
+    borderWidth: 1.5,
+    borderColor: COLOR_MAROON,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  notificationBadgeText: {
+    color: "#FFFFFF",
+    fontSize: s(9.5),
+    fontWeight: "700",
+    includeFontPadding: false,
   },
 
   /* ================= 2. TOMBOL AKSI CEPAT ================= */
