@@ -30,6 +30,8 @@ import {
 import { useAslabNotifications } from '@/features/aslab/aslab-notifications';
 import { useNow } from '@/features/aslab/use-now';
 import { findSessionRoom, getMeetingLabel, getPlaceLabel } from '@/features/praktikan/session-display';
+import { formatClassTitle } from '@/utils/class-title';
+import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -344,25 +346,37 @@ export default function AslabHomeScreen() {
                 onPress={() => setDetailSession(sess)}
                 activeOpacity={0.75}
               >
-                <View style={styles.timeBadgeBox}>
-                  <Text style={styles.timeBadgeText}>
-                    {formatScheduleTime(sess.schedule?.startTime)} –{' '}
-                    {formatScheduleTime(sess.schedule?.endTime)}
-                  </Text>
+                {/* Ikon mata praktikum di kiri (sama dengan kartu praktikum lain) */}
+                <View style={styles.upcomingIconBox}>
+                  <Ionicons
+                    name={pickCourseIcon(sess.schedule?.courseName)}
+                    size={22}
+                    color={COLOR_MAROON}
+                  />
                 </View>
+                {/* Info Tengah: "Nama Praktikum Kelas", jam, lab */}
                 <View style={styles.upcomingInfoCol}>
                   <Text style={styles.upcomingCourseTitle} numberOfLines={1}>
-                    {sess.schedule?.courseName?.trim() || 'Praktikum'}
+                    {formatClassTitle(sess.schedule?.courseName, sess.schedule?.className, 'Praktikum')}
                   </Text>
-                  <Text style={styles.upcomingClassMeta} numberOfLines={1}>
-                    {formatClassName(sess.schedule?.className)} •{' '}
-                    {getPlaceLabel(findSessionRoom(sess, rooms), sess.schedule, '-')}
-                  </Text>
-                  <View style={styles.terjadwalPill}>
-                    <Text style={styles.terjadwalPillText}>Terjadwal</Text>
+                  <View style={styles.upcomingMetaRow}>
+                    <Ionicons name="time-outline" size={13} color={COLOR_TEXT_MUTED} />
+                    <Text style={styles.upcomingClassMeta} numberOfLines={1}>
+                      {formatScheduleTime(sess.schedule?.startTime)} –{' '}
+                      {formatScheduleTime(sess.schedule?.endTime)}
+                    </Text>
+                  </View>
+                  <View style={styles.upcomingMetaRow}>
+                    <Ionicons name="location-outline" size={13} color={COLOR_TEXT_MUTED} />
+                    <Text style={styles.upcomingClassMeta} numberOfLines={1}>
+                      {findSessionRoom(sess, rooms)?.name || sess.schedule?.roomName || '-'}
+                    </Text>
                   </View>
                 </View>
-                <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+                {/* Status di kanan */}
+                <View style={styles.terjadwalPill}>
+                  <Text style={styles.terjadwalPillText}>Terjadwal</Text>
+                </View>
               </TouchableOpacity>
             ))}
           </View>
@@ -710,24 +724,19 @@ const styles = StyleSheet.create({
     shadowRadius: 5,
     elevation: 1.5,
   },
-  timeBadgeBox: {
+  // Kotak ikon mata praktikum (sama dengan beranda asprak)
+  upcomingIconBox: {
+    width: s(44),
+    height: s(44),
+    borderRadius: s(12),
     backgroundColor: '#FDF2F4',
-    borderRadius: s(10),
-    paddingVertical: s(8),
-    paddingHorizontal: s(10),
     alignItems: 'center',
     justifyContent: 'center',
-    minWidth: s(76),
     marginRight: s(12),
-  },
-  timeBadgeText: {
-    fontSize: s(11),
-    fontWeight: '700',
-    color: COLOR_MAROON,
-    textAlign: 'center',
   },
   upcomingInfoCol: {
     flex: 1,
+    marginRight: s(8),
   },
   upcomingCourseTitle: {
     fontSize: s(14),
@@ -735,13 +744,19 @@ const styles = StyleSheet.create({
     color: COLOR_TEXT_DARK,
     marginBottom: s(2),
   },
+  upcomingMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(4),
+    marginTop: s(2),
+  },
   upcomingClassMeta: {
+    flexShrink: 1,
     fontSize: s(12),
     color: COLOR_TEXT_MUTED,
-    marginBottom: s(4),
   },
   terjadwalPill: {
-    alignSelf: 'flex-start',
+    alignSelf: 'center',
     backgroundColor: '#F1F5F9',
     paddingHorizontal: s(7),
     paddingVertical: s(2),

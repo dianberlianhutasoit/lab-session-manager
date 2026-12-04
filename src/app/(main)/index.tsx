@@ -18,6 +18,8 @@ import { useAuth } from '@/context/auth-context';
 import { SessionDetailModal } from '@/components/asisten/session-detail-modal';
 import { confirmSessionStatusChange } from '@/components/asisten/session-card';
 import { BatikBackground } from '@/components/common/batik-background';
+import { formatClassTitle } from '@/utils/class-title';
+import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -423,12 +425,14 @@ export default function AsistenHomeScreen() {
         {upcomingSessions.length > 0 ? (
           <View style={styles.upcomingList}>
             {upcomingSessions.map((item) => {
+              // "Sistem Operasi A1" (nama praktikum + kelas), jam, lalu nama lab
+              const classTitle = formatClassTitle(
+                item.schedule?.courseName,
+                item.schedule?.className,
+                getCourseLabel(item)
+              );
               const timeDisplay = getTimeLabel(item) || '-';
-              const courseName = getCourseLabel(item);
-              // "Kelas A1 • Lab A" (bagian yang kosong tidak ditampilkan)
-              const classMeta = [getClassLabel(item), item.schedule?.roomName]
-                .filter(Boolean)
-                .join(' • ');
+              const labName = item.schedule?.roomName?.trim() || '-';
 
               return (
                 <TouchableOpacity
@@ -437,28 +441,38 @@ export default function AsistenHomeScreen() {
                   onPress={() => router.push(`/praktikan/${item.id}` as Href)}
                   activeOpacity={0.75}
                 >
-                  {/* Kotak Jam di Kiri */}
-                  <View style={styles.timeBadgeBox}>
-                    <Text style={styles.timeBadgeText}>{timeDisplay}</Text>
+                  {/* Ikon mata praktikum di kiri (sama dengan kartu praktikum lain) */}
+                  <View style={styles.upcomingIconBox}>
+                    <Ionicons
+                      name={pickCourseIcon(item.schedule?.courseName)}
+                      size={22}
+                      color={COLOR_MAROON}
+                    />
                   </View>
 
-                  {/* Info Tengah */}
+                  {/* Info Tengah: judul, jam, lab */}
                   <View style={styles.upcomingInfoCol}>
                     <Text style={styles.upcomingCourseTitle} numberOfLines={1}>
-                      {courseName}
+                      {classTitle}
                     </Text>
-                    {classMeta ? (
+                    <View style={styles.upcomingMetaRow}>
+                      <Ionicons name="time-outline" size={13} color={COLOR_TEXT_MUTED} />
                       <Text style={styles.upcomingClassMeta} numberOfLines={1}>
-                        {classMeta}
+                        {timeDisplay}
                       </Text>
-                    ) : null}
-                    <View style={styles.terjadwalPill}>
-                      <Text style={styles.terjadwalPillText}>Terjadwal</Text>
+                    </View>
+                    <View style={styles.upcomingMetaRow}>
+                      <Ionicons name="location-outline" size={13} color={COLOR_TEXT_MUTED} />
+                      <Text style={styles.upcomingClassMeta} numberOfLines={1}>
+                        {labName}
+                      </Text>
                     </View>
                   </View>
 
-                  {/* Panah Kanan */}
-                  <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+                  {/* Status di kanan */}
+                  <View style={styles.terjadwalPill}>
+                    <Text style={styles.terjadwalPillText}>Terjadwal</Text>
+                  </View>
                 </TouchableOpacity>
               );
             })}
@@ -812,24 +826,25 @@ const styles = StyleSheet.create({
     shadowRadius: 5,
     elevation: 1.5,
   },
-  timeBadgeBox: {
+  // Kotak ikon mata praktikum (sama dengan kartu Jadwal asprak)
+  upcomingIconBox: {
+    width: s(44),
+    height: s(44),
+    borderRadius: s(12),
     backgroundColor: '#FDF2F4',
-    borderRadius: s(10),
-    paddingVertical: s(8),
-    paddingHorizontal: s(10),
     alignItems: 'center',
     justifyContent: 'center',
-    minWidth: s(76),
     marginRight: s(12),
-  },
-  timeBadgeText: {
-    fontSize: s(11),
-    fontWeight: '700',
-    color: COLOR_MAROON,
-    textAlign: 'center',
   },
   upcomingInfoCol: {
     flex: 1,
+    marginRight: s(8),
+  },
+  upcomingMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(4),
+    marginTop: s(2),
   },
   upcomingCourseTitle: {
     fontSize: s(14),
@@ -838,12 +853,12 @@ const styles = StyleSheet.create({
     marginBottom: s(2),
   },
   upcomingClassMeta: {
+    flexShrink: 1,
     fontSize: s(12),
     color: COLOR_TEXT_MUTED,
-    marginBottom: s(4),
   },
   terjadwalPill: {
-    alignSelf: 'flex-start',
+    alignSelf: 'center',
     backgroundColor: '#F1F5F9',
     paddingHorizontal: s(7),
     paddingVertical: s(2),
