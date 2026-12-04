@@ -49,6 +49,7 @@ const COLOR_HADIR = "#16A34A";
 const COLOR_TERLAMBAT = "#D97706";
 const COLOR_IZIN = "#7C3AED";
 const COLOR_TIDAK_HADIR = "#DC2626";
+const COLOR_CLEAR_TEXT = "#15803D"; // banner tagihan saat tidak ada denda
 
 const RING_SIZE = s(112);
 const RING_STROKE = s(12);
@@ -432,8 +433,10 @@ export default function PraktikanHomeScreen() {
           </View>
         </View>
 
-        {/* ================= 2. BANNER PERINGATAN TAGIHAN DENDA (PALING ATAS, HANYA MUNCUL JIKA ADA) ================= */}
-        {hasUnpaidFines && (
+        {/* ================= 2. BANNER TAGIHAN (SELALU TAMPIL) =================
+            Ada denda → peringatan maroon dengan nominal; tanpa denda → keadaan aman (hijau) yang tetap
+            membuka halaman Tagihan (riwayat pembayaran). Riwayat presensi dibuka dari Ringkasan Presensi. */}
+        {hasUnpaidFines ? (
           <TouchableOpacity
             style={styles.penaltyBannerCard}
             onPress={handleTagihanPress}
@@ -461,28 +464,28 @@ export default function PraktikanHomeScreen() {
 
             <Ionicons name="chevron-forward" size={18} color={COLOR_MAROON} />
           </TouchableOpacity>
-        )}
-
-        {/* ================= 3. TOMBOL AKSI CEPAT: RIWAYAT & TAGIHAN ================= */}
-        <View style={styles.quickActionsRow}>
+        ) : (
           <TouchableOpacity
-            style={styles.actionCard}
-            onPress={handleRiwayatPress}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="time-outline" size={22} color={COLOR_MAROON} />
-            <Text style={styles.actionCardText}>Riwayat</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.actionCard}
+            style={[styles.penaltyBannerCard, styles.clearBannerCard]}
             onPress={handleTagihanPress}
-            activeOpacity={0.8}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel="Tidak ada tagihan. Lihat riwayat pembayaran"
           >
-            <Ionicons name="card-outline" size={22} color={COLOR_MAROON} />
-            <Text style={styles.actionCardText}>Tagihan</Text>
+            <View style={styles.penaltyIconContainer}>
+              <Ionicons name="checkmark-circle-outline" size={26} color={COLOR_CLEAR_TEXT} />
+            </View>
+
+            <View style={styles.penaltyTextCol}>
+              <Text style={[styles.penaltyTitle, styles.clearBannerTitle]}>
+                Tidak ada tagihan
+              </Text>
+              <Text style={styles.penaltySubtitle}>Lihat riwayat pembayaran</Text>
+            </View>
+
+            <Ionicons name="chevron-forward" size={18} color={COLOR_CLEAR_TEXT} />
           </TouchableOpacity>
-        </View>
+        )}
 
         {/* ================= 3. SESI AKTIF (DESAIN SAMA DENGAN BERANDA ASPRAK) ================= */}
         {activeSessions.length === 0 ? (
@@ -856,35 +859,6 @@ const styles = StyleSheet.create({
     fontSize: s(9.5),
     fontWeight: "700",
     includeFontPadding: false,
-  },
-
-  /* ================= 2. TOMBOL AKSI CEPAT ================= */
-  quickActionsRow: {
-    flexDirection: "row",
-    paddingHorizontal: s(16),
-    gap: s(12),
-    marginTop: s(12),
-  },
-  actionCard: {
-    flex: 1,
-    height: s(60),
-    backgroundColor: "#FDF2F4",
-    borderWidth: 1,
-    borderColor: "#F8D2DB",
-    borderRadius: s(14),
-    alignItems: "center",
-    justifyContent: "center",
-    gap: s(3),
-    shadowColor: COLOR_MAROON,
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.03,
-    shadowRadius: 4,
-    elevation: 1,
-  },
-  actionCardText: {
-    fontSize: s(13.5),
-    fontWeight: "600",
-    color: COLOR_MAROON,
   },
 
   /* ================= 3. SESI AKTIF (identik activeSessionCard asprak) ================= */
@@ -1335,5 +1309,14 @@ const styles = StyleSheet.create({
   penaltyAmount: {
     fontWeight: "700",
     color: COLOR_MAROON,
+  },
+  /* Keadaan tanpa denda: hijau lembut, lebih kalem dari peringatan */
+  clearBannerCard: {
+    backgroundColor: "#F0FDF4",
+    borderColor: "#BBF7D0",
+    shadowColor: COLOR_CLEAR_TEXT,
+  },
+  clearBannerTitle: {
+    color: COLOR_CLEAR_TEXT,
   },
 });
