@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
+import { getStorage } from 'firebase-admin/storage';
 
 Object.assign(process.env, {
   FIREBASE_PROJECT_ID: 'demo-labora',
+  FIREBASE_STORAGE_BUCKET: 'demo-labora.example',
   FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080',
   FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099',
   FIREBASE_CLIENT_EMAIL: '',
@@ -49,6 +52,19 @@ globalThis.fetch = async (input, options) => {
 const { server } = await import('../dist/index.js');
 if (!server.listening) await once(server, 'listening');
 const db = getFirestore();
+const objects = new Map();
+let failAttachmentSave = false;
+getStorage().bucket = name => {
+  assert.equal(name, 'demo-labora.example');
+  return { file: path => ({
+    save: async bytes => {
+      objects.set(path, Buffer.from(bytes));
+      if (failAttachmentSave) throw new Error('Mock upload interrupted');
+    },
+    download: async () => [objects.get(path)],
+    delete: async () => objects.delete(path),
+  }) };
+};
 const { drainPushQueue } = await import('../dist/notifications/push-queue.js');
 const baseUrl = `http://127.0.0.1:${server.address().port}`;
 const suffix = randomUUID();
@@ -191,6 +207,51 @@ try {
   assert.equal((await save({ ...schedule, edit: true, endAt: next.endAt })).status, 409);
   const submitLeave = (id, actor) => post('/api/attendance/leave-requests',
     { sessionId: id, category: 'SAKIT', reason: 'Pengajuan izin fixture emulator' }, actor);
+  const submitAttachment = (id, bytes, type, name = 'bukti.dat') => {
+    const form = new FormData();
+    form.append('data', JSON.stringify({ sessionId: id, category: 'SAKIT', reason: 'Bukti izin fixture emulator' }));
+    form.append('attachment', new Blob([bytes], { type }), name);
+    return realFetch(baseUrl + '/api/attendance/leave-requests', {
+      method: 'POST', headers: { Authorization: `Bearer ${student.idToken}` }, body: form,
+    });
+  };
+  assert.equal((await submitAttachment(secondId, Buffer.from('teks biasa'), 'application/pdf', 'fake.pdf')).status, 400);
+  assert.equal((await submitAttachment(secondId, Buffer.alloc(5 * 1024 * 1024 + 1), 'application/pdf')).status, 413);
+  failAttachmentSave = true;
+  assert.equal((await submitAttachment(secondId, Buffer.from('%PDF-1.4\n%%EOF'), 'application/pdf')).status, 503);
+  failAttachmentSave = false;
+  assert.equal(objects.size, 0);
+  assert.equal((await db.collection('leave_requests').where('sessionId', '==', secondId).get()).size, 0);
+  for (const [index, sample] of [
+    [Buffer.from('%PDF-1.4\n%%EOF'), 'application/pdf'],
+    [Buffer.from('ffd8ffe00010ffd9', 'hex'), 'image/jpeg'],
+    [Buffer.from('89504e470d0a1a0a00000000', 'hex'), 'image/png'],
+  ].entries()) {
+    const [bytes, mime] = sample;
+    const attachmentSessionId = `attachment-${index}-${suffix}`;
+    const fixtureSession = await put('sessions', attachmentSessionId, { ...schedule, status: 'SCHEDULED' });
+    const response = await submitAttachment(attachmentSessionId, bytes, mime, `fixture-${index}`);
+    assert.equal(response.status, 201, await response.clone().text());
+    const leave = await response.json();
+    refs.push(db.collection('leave_requests').doc(leave.id));
+    assert.equal(leave.attachmentMimeType, mime);
+    assert.equal(leave.attachmentSize, bytes.length);
+    assert.deepEqual(objects.get(leave.attachmentPath), bytes);
+    const download = actor => realFetch(baseUrl + `/api/attendance/leave-requests/${leave.id}/attachment`, {
+      headers: { Authorization: `Bearer ${actor.idToken}` },
+    });
+    for (const actor of [student, asprak, substitute]) {
+      const result = await download(actor);
+      assert.equal(result.status, 200);
+      assert.deepEqual(Buffer.from(await result.arrayBuffer()), bytes);
+      assert.match(result.headers.get('cache-control'), /no-store/);
+    }
+    for (const actor of [outsider, aslabCreator]) assert.equal((await download(actor)).status, 403);
+    await commit(asprak, write('leave_requests', leave.id, {
+      status: 'REJECTED', reviewedBy: asprak.uid, reviewedAt: new Date().toISOString(),
+    }, true));
+    await fixtureSession.delete();
+  }
   assert.equal((await submitLeave(secondId, outsider)).status, 403);
   assert.equal((await submitLeave(secondId, asprak)).status, 403);
   const concurrentLeaves = await Promise.all([submitLeave(secondId, student), submitLeave(secondId, student)]);

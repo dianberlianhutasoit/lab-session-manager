@@ -1,4 +1,4 @@
-import { submitLeaveRequest } from '@/features/presensi/services/leave-api';
+import { submitLeaveRequest, type LeaveAttachmentInput } from '@/features/presensi/services/leave-api';
 import React, {
   createContext,
   useCallback,
@@ -161,6 +161,7 @@ interface SessionContextValue {
   currentStudentId: string;
   setCurrentStudentId: (id: string) => void;
   addPermission: (data: {
+    attachment?: LeaveAttachmentInput;
     sessionId: string;
     reason: string;
     sentiment?: SentimentLabel;
@@ -822,6 +823,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   // Mengajukan izin baru dengan analisis AI sentimen dan persistensi Firestore
   const addPermission = useCallback(
     async (data: {
+      attachment?: LeaveAttachmentInput;
       sessionId: string;
       reason: string;
       sentiment?: SentimentLabel;
@@ -842,7 +844,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
             ? data.category : 'LAINNYA',
         sentiment: data.sentiment,
         aiAnalysis: data.aiAnalysis,
-      });
+      }, data.attachment);
       const requestId = newLeaveRequest.id;
       const newPermission: Permission = {
         id: requestId, sessionId: newLeaveRequest.sessionId, userId: student.id,

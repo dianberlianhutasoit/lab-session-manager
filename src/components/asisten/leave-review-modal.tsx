@@ -12,6 +12,7 @@ import { Feather } from '@expo/vector-icons';
 import { ThemedText } from '@/components/themed-text';
 import { LaboraColors, Spacing } from '@/constants/theme';
 import { evaluateLeaveActionState } from '@/features/asprak/asprak-dashboard-helpers';
+import { formatLeaveAttachmentSize, openLeaveAttachment } from '@/features/presensi/services/leave-api';
 import type { FineDoc, LeaveRequest, LeaveStatus } from '@/types';
 import { formatAttendanceTime } from './attendance-record-card';
 import { getLeaveCategoryLabel } from './leave-request-card';
@@ -63,6 +64,7 @@ function LeaveReviewContent({
   onSubmitDecision,
 }: LeaveReviewModalProps & { request: LeaveRequest }) {
   const [reviewerNote, setReviewerNote] = useState(request.reviewerNote ?? '');
+  const [openingAttachment, setOpeningAttachment] = useState(false);
 
   const actionState = evaluateLeaveActionState({
     request,
@@ -78,13 +80,15 @@ function LeaveReviewContent({
     onClose();
   };
 
-  const handlePreviewDocument = () => {
-    if (!request.attachmentName) return;
-    Alert.alert(
-      'Lampiran Pengajuan Izin',
-      `Berkas terlampir: ${request.attachmentName}`,
-      [{ text: 'Tutup' }]
-    );
+  const handlePreviewDocument = async () => {
+    setOpeningAttachment(true);
+    try {
+      await openLeaveAttachment(request);
+    } catch (error) {
+      Alert.alert('Gagal Membuka Lampiran', error instanceof Error ? error.message : 'Lampiran tidak dapat dibuka.');
+    } finally {
+      setOpeningAttachment(false);
+    }
   };
 
   const initials = request.userName
@@ -247,14 +251,15 @@ function LeaveReviewContent({
                   {request.attachmentName ?? 'Tidak ada berkas lampiran'}
                 </ThemedText>
                 <ThemedText style={styles.attachmentFileSize}>
-                  {request.attachmentName ? 'Lampiran pendukung izin' : 'Pengajuan tanpa lampiran'}
+                  {request.attachmentSize ? formatLeaveAttachmentSize(request.attachmentSize)
+                    : request.attachmentName ? 'File asli tidak tersedia' : 'Pengajuan tanpa lampiran'}
                 </ThemedText>
               </View>
             </View>
 
-            {request.attachmentName ? (
-              <Pressable style={styles.previewBtn} onPress={handlePreviewDocument}>
-                <ThemedText style={styles.previewBtnText}>Lihat</ThemedText>
+            {request.attachmentPath ? (
+              <Pressable style={styles.previewBtn} onPress={handlePreviewDocument} disabled={openingAttachment}>
+                <ThemedText style={styles.previewBtnText}>{openingAttachment ? 'Membuka...' : 'Lihat'}</ThemedText>
               </Pressable>
             ) : null}
           </View>
