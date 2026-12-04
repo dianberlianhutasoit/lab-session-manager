@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSessionContext } from "@/context/session-context";
 import type { LeaveCategory, LeaveStatus } from "@/types";
 import { BatikBackground } from "@/components/common/batik-background";
+import { pickCourseIcon } from "@/utils/course-icon";
 
 // Palette warna desain Labora
 const COLOR_MAROON = "#64102A";
@@ -28,6 +29,8 @@ interface LeaveDisplayItem {
   studentName: string;
   studentNim: string;
   courseTitle: string;
+  /** Nama mata praktikum dari schedule, hanya untuk memilih ikon (tidak ditampilkan). */
+  courseName?: string;
   className: string;
   reason: string;
   categoryLabel: string;
@@ -74,6 +77,7 @@ export default function AsistenIzinScreen() {
         studentName,
         studentNim,
         courseTitle,
+        courseName: scheduleMatch?.courseName,
         className,
         reason: req.reason,
         categoryLabel,
@@ -252,7 +256,7 @@ export default function AsistenIzinScreen() {
 
               {/* Baris 2: Praktikum & Kelas */}
               <View style={styles.cardMetaRow}>
-                <Ionicons name="flask-outline" size={17} color={COLOR_MAROON} style={styles.metaIcon} />
+                <Ionicons name={pickCourseIcon(item.courseName || item.courseTitle)} size={17} color={COLOR_MAROON} style={styles.metaIcon} />
                 <Text style={styles.courseClassText} numberOfLines={1}>
                   {item.courseTitle} – {item.className}
                 </Text>

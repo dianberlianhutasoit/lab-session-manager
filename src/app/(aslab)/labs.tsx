@@ -18,6 +18,7 @@ import { AslabCourseFormModal } from '@/features/aslab/components/AslabCourseFor
 import { RoomMasterModal } from '@/features/aslab/components/RoomMasterModal';
 import type { CourseFormInput } from '@/features/aslab/types';
 import type { CourseDoc, LabDoc } from '@/types';
+import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -77,18 +78,6 @@ function formatRange(values: number[], format: (v: number) => string): string {
   const min = Math.min(...values);
   const max = Math.max(...values);
   return min === max ? format(min) : `${format(min)}–${format(max)}`;
-}
-
-function pickCourseIcon(name: string): IconName {
-  const n = name.toLowerCase();
-  if (n.includes('basis data') || n.includes('database')) return 'server-outline';
-  if (n.includes('web') || n.includes('platform') || n.includes('mobile')) return 'laptop-outline';
-  if (n.includes('sistem operasi') || n.includes('jaringan')) return 'settings-outline';
-  if (n.includes('machine') || n.includes('kecerdasan') || n.includes('data mining'))
-    return 'hardware-chip-outline';
-  if (n.includes('struktur') || n.includes('algoritma') || n.includes('pemrograman'))
-    return 'code-slash-outline';
-  return 'book-outline';
 }
 
 export default function AslabPraktikumScreen() {
@@ -293,7 +282,7 @@ function PraktikumCard({ row }: { row: PraktikumRow }) {
       <View style={styles.cardBody}>
         <View style={styles.cardTop}>
           <View style={styles.courseIcon}>
-            <Ionicons name={pickCourseIcon(row.course.name)} size={22} color={COLOR_MAROON} />
+            <Ionicons name={pickCourseIcon(row.course.name, 'book-outline')} size={22} color={COLOR_MAROON} />
           </View>
           <View style={styles.cardTitleWrap}>
             <Text style={styles.courseName} numberOfLines={1}>

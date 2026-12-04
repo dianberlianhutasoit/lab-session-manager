@@ -24,6 +24,7 @@ import {
 import { buildRoomOptions, getLabPlace, toRoomOption } from '@/features/aslab/lab-place';
 import type { CourseFormInput } from '@/features/aslab/types';
 import type { LabDoc } from '@/types';
+import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -65,18 +66,6 @@ function formatRupiah(value: number): string {
 function notify(title: string, message: string) {
   if (Platform.OS === 'web') window.alert(`${title}\n\n${message}`);
   else Alert.alert(title, message);
-}
-
-function pickCourseIcon(name: string): IconName {
-  const n = name.toLowerCase();
-  if (n.includes('basis data') || n.includes('database')) return 'server-outline';
-  if (n.includes('web') || n.includes('platform') || n.includes('mobile')) return 'laptop-outline';
-  if (n.includes('sistem operasi') || n.includes('jaringan')) return 'settings-outline';
-  if (n.includes('machine') || n.includes('kecerdasan') || n.includes('data mining'))
-    return 'hardware-chip-outline';
-  if (n.includes('struktur') || n.includes('algoritma') || n.includes('pemrograman'))
-    return 'code-slash-outline';
-  return 'flask-outline';
 }
 
 export default function AslabPraktikumDetailScreen() {

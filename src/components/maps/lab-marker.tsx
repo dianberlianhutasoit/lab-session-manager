@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, StyleSheet, Text } from 'react-native';
-import { Marker, Circle } from 'react-native-maps';
+import { Marker } from 'react-native-maps';
 import { Ionicons } from '@expo/vector-icons';
 import type { MapRoom } from '@/features/maps/room-map';
 
@@ -10,7 +10,10 @@ interface LabMarkerProps {
   onPress: () => void;
 }
 
-/** Marker satu ruangan; lingkaran radius presensi tampil saat ruangan dipilih. */
+/**
+ * Marker satu ruangan. Lingkaran radius presensi digambar di maps.tsx (setelah daftar marker)
+ * agar tidak ikut hilang saat marker ini digambar ulang.
+ */
 export const LabMarker = React.memo(function LabMarker({
   room,
   isSelected,
@@ -18,19 +21,6 @@ export const LabMarker = React.memo(function LabMarker({
 }: LabMarkerProps) {
   return (
     <>
-      {isSelected ? (
-        <Circle
-          center={{
-            latitude: room.latitude,
-            longitude: room.longitude,
-          }}
-          radius={room.radiusMeters}
-          fillColor="rgba(244, 63, 94, 0.16)"
-          strokeColor="rgba(244, 63, 94, 0.45)"
-          strokeWidth={1.5}
-        />
-      ) : null}
-
       <Marker
         // Tampilan marker kustom di-cache peta (terutama Android); key berganti saat dipilih
         // agar marker digambar ulang dan badge maroon langsung terlihat

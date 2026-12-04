@@ -24,6 +24,7 @@ import type { RoomDoc, Schedule, Session, SessionStatus } from '@/types';
 import { BatikBackground } from '@/components/common/batik-background';
 import { getLeaveBlockReason } from '@/utils/leave-eligibility';
 import { formatClassTitle } from '@/utils/class-title';
+import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -321,7 +322,7 @@ export default function SessionDetailScreen() {
             {/* Header Card: Icon Flask, Nama Praktikum, Kelas */}
             <View style={styles.cardHeaderTopRow}>
               <View style={styles.flaskAvatar}>
-                <Ionicons name="flask-outline" size={24} color={COLOR_BUTTON} />
+                <Ionicons name={pickCourseIcon(classTitle)} size={24} color={COLOR_BUTTON} />
               </View>
 
               <View style={styles.cardHeaderTitleCol}>
@@ -650,7 +651,13 @@ export default function SessionDetailScreen() {
   const bannerSubtitle = topicText && topicText.toLowerCase() !== sessionNumberText.toLowerCase()
     ? `${sessionNumberText} – ${topicText}`
     : sessionNumberText;
-  const assistantName = assistantUser?.name || 'Data tidak ditemukan';
+  // Nama dari salinan di dokumen sesi (praktikan tidak boleh membaca users); cadangan users bila tersedia
+  const assistantName = session.asprakName?.trim() || assistantUser?.name || '-';
+  const substituteName = session.substituteAsprakId
+    ? session.substituteAsprakName?.trim() ||
+      users.find((user) => user.id === session.substituteAsprakId)?.name ||
+      '-'
+    : null;
 
   const formattedDate = formatDateIndo(schedule.date);
   const timeRange =
@@ -721,7 +728,7 @@ export default function SessionDetailScreen() {
           {/* Banner Top Praktikum */}
           <View style={styles.courseBanner}>
             <View style={styles.flaskBadge}>
-              <Ionicons name="flask-outline" size={26} color="#FFFFFF" />
+              <Ionicons name={pickCourseIcon(courseTitle)} size={26} color="#FFFFFF" />
             </View>
 
             <View style={styles.courseBannerTextCol}>
@@ -740,6 +747,9 @@ export default function SessionDetailScreen() {
             <View style={styles.infoCol}>
               <Text style={styles.infoLabel}>Asisten Praktikum</Text>
               <Text style={styles.infoValue}>{assistantName}</Text>
+              {substituteName ? (
+                <Text style={styles.infoLabel}>Asisten pengganti: {substituteName}</Text>
+              ) : null}
             </View>
           </View>
 

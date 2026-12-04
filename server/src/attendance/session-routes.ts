@@ -44,7 +44,8 @@ async function requireFreeRoom(tx: Transaction, roomId: string, candidates: { id
   return room;
 }
 
-async function requireAsprakMember(tx: Transaction, labId: string, uid: string) {
+/** Memastikan asprak anggota aktif kelas; mengembalikan namanya (users.name) untuk salinan tampilan di sesi. */
+async function requireAsprakMember(tx: Transaction, labId: string, uid: string): Promise<string | null> {
   const db = getFirestore();
   const [profile, member] = await tx.getAll(db.collection('users').doc(uid),
     db.collection('labMembers').doc(`${labId}_${uid}`));
@@ -53,6 +54,8 @@ async function requireAsprakMember(tx: Transaction, labId: string, uid: string) 
       data.userId !== uid || data.labId !== labId || data.isActive !== true || !validDate(data.assignedAt)) {
     throw new SessionError('Asprak harus menjadi anggota aktif kelas.', 403);
   }
+  const name = profile.data()?.name;
+  return typeof name === 'string' && name.trim() ? name.trim().slice(0, 200) : null;
 }
 
 async function changeSchedule(actor: string, input: DocumentData) {
@@ -77,11 +80,15 @@ async function changeSchedule(actor: string, input: DocumentData) {
     if (edit ? previous.data()?.status !== 'SCHEDULED' : previous.exists && !reusable) {
       throw new SessionError('Jadwal sudah ada atau sudah berjalan.', 409);
     }
-    await requireAsprakMember(tx, labId, asprakId);
-    if (substituteAsprakId) await requireAsprakMember(tx, labId, substituteAsprakId);
+    const asprakName = await requireAsprakMember(tx, labId, asprakId);
+    const substituteAsprakName = substituteAsprakId
+      ? await requireAsprakMember(tx, labId, substituteAsprakId)
+      : null;
     const room = await requireFreeRoom(tx, roomId, [{ id, data: { startAt, endAt } }]);
     const now = new Date().toISOString();
+    // asprakName/substituteAsprakName: salinan nama untuk tampilan praktikan (praktikan tidak boleh membaca users)
     const schedule = { labId, courseId, roomId, asprakId, substituteAsprakId: substituteAsprakId ?? null,
+      asprakName, substituteAsprakName,
       sessionNumber, startAt, endAt, ...(title === undefined ? {} : { title }), status: 'SCHEDULED',
       updatedAt: now, lastUpdatedBy: actor };
     if (edit) tx.update(ref, schedule);
