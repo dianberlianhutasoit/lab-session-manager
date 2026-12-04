@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Redirect, Stack, useRouter, type Href } from 'expo-router';
 import {
   Dimensions,
@@ -19,6 +19,19 @@ import type { Schedule, Session } from '@/types';
 import { useSessionContext } from '@/context/session-context';
 import { useAuth } from '@/context/auth-context';
 import { BatikBackground } from '@/components/common/batik-background';
+import {
+  addDaysToDateKey,
+  findMyAttendance,
+  findSessionRoom,
+  getClassTitle,
+  getMeetingLabel,
+  getMyAttendanceStatus,
+  getOnTimeDeadline,
+  getPlaceLabel,
+  isFineOpen,
+  toLocalDateKey,
+  type MyAttendanceKind,
+} from '@/features/praktikan/session-display';
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -33,29 +46,33 @@ const COLOR_DIVIDER = "#F1F5F9";
 const COLOR_HADIR = "#16A34A";
 const COLOR_TERLAMBAT = "#D97706";
 const COLOR_IZIN = "#7C3AED";
+const COLOR_TIDAK_HADIR = "#DC2626";
 
 const RING_SIZE = s(112);
 const RING_STROKE = s(12);
 
-/** Diagram cincin komposisi presensi: tepat waktu, terlambat, izin. */
+/** Diagram cincin komposisi presensi: tepat waktu, terlambat, izin, tidak hadir. */
 function PresenceRing({
   hadir,
   terlambat,
   izin,
+  tidakHadir,
   percent,
 }: {
   hadir: number;
   terlambat: number;
   izin: number;
+  tidakHadir: number;
   percent: number;
 }) {
   const radius = (RING_SIZE - RING_STROKE) / 2;
   const circumference = 2 * Math.PI * radius;
-  const total = hadir + terlambat + izin;
+  const total = hadir + terlambat + izin + tidakHadir;
   const segments = [
     { value: hadir, color: COLOR_HADIR },
     { value: terlambat, color: COLOR_TERLAMBAT },
     { value: izin, color: COLOR_IZIN },
+    { value: tidakHadir, color: COLOR_TIDAK_HADIR },
   ].filter((seg) => seg.value > 0);
   // Celah kecil antar segmen agar batas warna terlihat jelas
   const gap = segments.length > 1 ? s(3) : 0;
@@ -112,16 +129,29 @@ const CARD_WIDTH = SCREEN_WIDTH - s(32);
 type ScheduledSession = { session: Session; schedule: Schedule };
 
 type MyPresence = {
-  checkedIn: boolean;
-  isLate: boolean;
+  kind: MyAttendanceKind;
+  /** Label lengkap dari attendances, mis. "Terlambat 12 menit" */
+  label: string;
   timeLabel: string;
   deadlineLabel: string;
 };
 
-function toLocalDateStr(d: Date) {
-  const pad = (n: number) => n.toString().padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
+/** Label singkat status presensi untuk kolom kecil di kartu sesi berlangsung. */
+const PRESENCE_SHORT_LABEL: Record<MyAttendanceKind, string> = {
+  PRESENT: "Tepat waktu",
+  LATE: "Terlambat",
+  EXCUSED: "Izin",
+  ABSENT: "Tidak hadir",
+  NONE: "Belum presensi",
+};
+
+const PRESENCE_ICON: Record<MyAttendanceKind, keyof typeof Ionicons.glyphMap> = {
+  PRESENT: "checkmark-circle-outline",
+  LATE: "time-outline",
+  EXCUSED: "document-text-outline",
+  ABSENT: "close-circle-outline",
+  NONE: "person-outline",
+};
 
 function formatClassName(raw?: string) {
   const name = raw?.trim();
@@ -129,25 +159,20 @@ function formatClassName(raw?: string) {
   return /^kelas\b/i.test(name) ? name : `Kelas ${name}`;
 }
 
-function addMinutes(time: string | undefined, minutes: number) {
-  if (!time) return "--:--";
-  const [h, m] = time.split(":").map(Number);
-  if (Number.isNaN(h) || Number.isNaN(m)) return "--:--";
-  const total = (h * 60 + m + minutes + 24 * 60) % (24 * 60);
-  const pad = (n: number) => n.toString().padStart(2, "0");
-  return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
+function formatClockTime(iso?: string) {
+  if (!iso) return "--:--";
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime())
+    ? "--:--"
+    : date.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false }).replace(".", ":");
 }
 
 function getDayName(dateStr?: string) {
   if (!dateStr) return "";
   const days = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
-  try {
-    const d = new Date(dateStr);
-    if (!isNaN(d.getTime())) {
-      return days[d.getDay()];
-    }
-  } catch {}
-  return "";
+  // Tanggal kalender "YYYY-MM-DD" dibaca sebagai tanggal lokal (bukan UTC)
+  const d = new Date(`${dateStr}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? "" : days[d.getDay()];
 }
 
 function formatSessionTiming(
@@ -162,12 +187,9 @@ function formatSessionTiming(
   }
   if (!dateStr) return time;
 
-  const today = new Date();
-  const todayDateStr = today.toISOString().slice(0, 10);
-
-  const tomorrow = new Date();
-  tomorrow.setDate(today.getDate() + 1);
-  const tomorrowDateStr = tomorrow.toISOString().slice(0, 10);
+  // "Hari ini"/"Besok" menurut tanggal WIB, sama dengan schedule.date (bukan UTC)
+  const todayDateStr = toLocalDateKey();
+  const tomorrowDateStr = addDaysToDateKey(todayDateStr, 1);
 
   if (dateStr === todayDateStr) {
     return time ? `Hari ini, ${time}` : "Hari ini";
@@ -187,11 +209,17 @@ function formatRupiah(amount: number) {
 export default function PraktikanHomeScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
-  const { schedules, sessions, attendance, leaveRequests, fines, loading } =
+  const { schedules, sessions, attendances, rooms, leaveRequests, fines, loading } =
     useSessionContext();
   const { profile } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  // Waktu sekarang (diperbarui tiap menit) untuk menyaring sesi yang sudah lewat
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const scheduledSessions: ScheduledSession[] = useMemo(() => {
     return sessions.flatMap((session) => {
@@ -206,29 +234,30 @@ export default function PraktikanHomeScreen() {
     [scheduledSessions],
   );
 
-  // Sesi Berikutnya: belum dibuka & belum ditutup, mulai hari ini atau setelahnya
+  // Sesi Berikutnya: belum dibuka & belum ditutup, dan jam selesainya belum lewat
   const upcomingSessions = useMemo(() => {
-    const todayStr = toLocalDateStr(new Date());
+    const todayStr = toLocalDateKey(nowMs);
     return scheduledSessions
-      .filter(
-        (s) =>
-          s.session.status !== "OPEN" &&
-          s.session.status !== "CLOSED" &&
-          !s.session.closedAt &&
-          s.schedule.date >= todayStr,
-      )
+      .filter((s) => {
+        if (s.session.status === "OPEN" || s.session.status === "CLOSED" || s.session.closedAt) {
+          return false;
+        }
+        const endMs = s.session.endAt ? Date.parse(s.session.endAt) : Number.NaN;
+        // Sesi tanpa endAt (data lama) tetap memakai pembanding tanggal WIB
+        return Number.isFinite(endMs) ? endMs > nowMs : s.schedule.date >= todayStr;
+      })
       .sort((a, b) =>
         `${a.schedule.date} ${a.schedule.startTime}`.localeCompare(
           `${b.schedule.date} ${b.schedule.startTime}`,
         ),
       );
-  }, [scheduledSessions]);
+  }, [scheduledSessions, nowMs]);
 
-  // Ringkasan Presensi Praktikan (100% Real-time dari Database / Context)
-  const myAttendances = useMemo(() => {
+  // Seluruh dokumen attendances milik praktikan, termasuk ABSENT & EXCUSED tanpa check-in
+  const myAttendanceDocs = useMemo(() => {
     if (!profile) return [];
-    return attendance.filter((a) => a.userId === profile.id);
-  }, [attendance, profile]);
+    return attendances.filter((a) => a.studentId === profile.id);
+  }, [attendances, profile]);
 
   // Status presensi milik praktikan sendiri untuk tiap sesi aktif.
   // (Aturan Firestore hanya mengizinkan praktikan membaca presensinya sendiri,
@@ -236,86 +265,77 @@ export default function PraktikanHomeScreen() {
   const myPresenceBySession = useMemo(() => {
     const map = new Map<string, MyPresence>();
     for (const item of activeSessions) {
-      const record = myAttendances.find((a) => a.sessionId === item.session.id);
+      const status = getMyAttendanceStatus(
+        findMyAttendance(myAttendanceDocs, item.session.id, profile?.id),
+      );
       // Batas tepat waktu = jam mulai + toleransi yang disalin server ke snapshot saat sesi dibuka
       const grace = item.session.snapshot?.gracePeriodMinutes;
-      const deadlineLabel =
-        typeof grace === "number" ? addMinutes(item.schedule.startTime, grace) : "--:--";
-      if (!record) {
-        map.set(item.session.id, { checkedIn: false, isLate: false, timeLabel: "--:--", deadlineLabel });
-        continue;
-      }
-      const recDate = new Date(record.recordedAt);
-      const timeLabel = Number.isNaN(recDate.getTime())
-        ? "--:--"
-        : recDate.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false }).replace(".", ":");
-      // Keterlambatan dari server (sama dengan yang dilihat asprak)
-      map.set(item.session.id, { checkedIn: true, isLate: record.isLate === true, timeLabel, deadlineLabel });
+      const deadline =
+        typeof grace === "number" ? getOnTimeDeadline(item.schedule.startTime, grace) : "--:--";
+      map.set(item.session.id, {
+        kind: status.kind,
+        label: status.label,
+        timeLabel: formatClockTime(status.checkedInAt),
+        deadlineLabel: deadline === "-" ? "--:--" : deadline,
+      });
     }
     return map;
-  }, [activeSessions, myAttendances]);
-
-  const myApprovedLeaves = useMemo(() => {
-    if (!profile) return [];
-    return leaveRequests.filter(
-      (l) => l.userId === profile.id && l.status === "APPROVED",
-    );
-  }, [leaveRequests, profile]);
+  }, [activeSessions, myAttendanceDocs, profile?.id]);
 
   const attendanceSummary = useMemo(() => {
     let hadir = 0;
     let terlambat = 0;
+    let izin = 0;
+    let tidakHadir = 0;
     let last: { title: string; recordedAt: Date; isLate: boolean } | null = null;
+    const recordedSessionIds = new Set<string>();
 
-    myAttendances.forEach((record) => {
+    myAttendanceDocs.forEach((record) => {
+      recordedSessionIds.add(record.sessionId);
+      const status = getMyAttendanceStatus(record);
+      if (status.kind === "PRESENT") hadir += 1;
+      else if (status.kind === "LATE") terlambat += 1;
       // Hadir lalu izinnya disetujui (EXCUSED) dihitung sebagai izin, bukan hadir
-      if (record.status === "EXCUSED") return;
+      else if (status.kind === "EXCUSED") izin += 1;
+      else if (status.kind === "ABSENT") tidakHadir += 1;
+
+      // Presensi terakhir: hanya check-in yang benar-benar hadir
+      if (status.kind !== "PRESENT" && status.kind !== "LATE") return;
+      const recDate = new Date(record.checkedInAt ?? "");
+      if (Number.isNaN(recDate.getTime()) || (last && recDate <= last.recordedAt)) return;
       const session = sessions.find((s) => s.id === record.sessionId);
       const schedule = session
         ? schedules.find((sch) => sch.id === session.scheduleId)
         : undefined;
-
-      // Keterlambatan dari server, bukan dihitung ulang dengan toleransi tetap
-      const isLate = record.isLate === true;
-
-      if (isLate) {
-        terlambat += 1;
-      } else {
-        hadir += 1;
-      }
-
-      // Simpan presensi paling baru untuk ditampilkan di card
-      const recDate = new Date(record.recordedAt);
-      if (!isNaN(recDate.getTime()) && (!last || recDate > last.recordedAt)) {
-        last = { title: schedule?.courseName || schedule?.title || "Praktikum", recordedAt: recDate, isLate };
-      }
+      last = { title: getClassTitle(schedule, "Praktikum"), recordedAt: recDate, isLate: status.kind === "LATE" };
     });
 
-    const izin = myApprovedLeaves.length;
-    return { hadir, terlambat, izin, last };
-  }, [myAttendances, sessions, schedules, myApprovedLeaves]);
+    // Cadangan data lama: izin disetujui yang belum punya dokumen attendance
+    izin += leaveRequests.filter(
+      (l) => l.userId === profile?.id && l.status === "APPROVED" && !recordedSessionIds.has(l.sessionId),
+    ).length;
+
+    return { hadir, terlambat, izin, tidakHadir, last };
+  }, [myAttendanceDocs, sessions, schedules, leaveRequests, profile?.id]);
 
   const hadirCount = attendanceSummary.hadir;
   const terlambatCount = attendanceSummary.terlambat;
   const izinCount = attendanceSummary.izin;
+  const tidakHadirCount = attendanceSummary.tidakHadir;
   const lastPresence = attendanceSummary.last as {
     title: string;
     recordedAt: Date;
     isLate: boolean;
   } | null;
-  const totalTercatat = hadirCount + terlambatCount + izinCount;
+  const totalTercatat = hadirCount + terlambatCount + izinCount + tidakHadirCount;
   // Persentase kehadiran = datang (tepat waktu + terlambat) dari seluruh pertemuan tercatat
   const kehadiranPercent =
     totalTercatat > 0 ? Math.round(((hadirCount + terlambatCount) / totalTercatat) * 100) : 0;
 
-  // Status denda belum dibayar dari database (jika 0, banner tidak muncul)
+  // Denda yang masih harus diurus (unpaid/pending, huruf kecil sesuai skema); 0 → banner tidak muncul
   const myUnpaidFines = useMemo(() => {
     if (!profile) return [];
-    return fines.filter(
-      (f) =>
-        (!f.userId || f.userId === profile.id) &&
-        (f.status === "BELUM_DIBAYAR" || f.status === "MENUNGGU"),
-    );
+    return fines.filter((f) => f.studentId === profile.id && isFineOpen(f.status));
   }, [fines, profile]);
 
   const unpaidFineCount = myUnpaidFines.length;
@@ -479,11 +499,13 @@ export default function PraktikanHomeScreen() {
             >
               {activeSessions.map((item) => {
                 const presence = myPresenceBySession.get(item.session.id);
-                const statusLabel = !presence?.checkedIn
-                  ? "Belum presensi"
-                  : presence.isLate
-                    ? "Terlambat"
-                    : "Tepat waktu";
+                const presenceKind: MyAttendanceKind = presence?.kind ?? "NONE";
+                const hasPresenceRecord = presenceKind !== "NONE";
+                // Lokasi dari rooms[session.roomId] (cadangan roomName/building), bukan nama kelas
+                const placeLabel = getPlaceLabel(
+                  findSessionRoom(item.session, rooms),
+                  item.schedule,
+                );
                 return (
                   <View
                     key={item.session.id}
@@ -499,8 +521,9 @@ export default function PraktikanHomeScreen() {
                       </View>
                     </View>
 
+                    {/* Nama praktikum (courses.name) seperti kartu asprak; kelas di baris kedua */}
                     <Text style={styles.courseTitleText} numberOfLines={2}>
-                      {item.schedule.title || "Praktikum"}
+                      {item.schedule.courseName || "Praktikum"}
                     </Text>
                     <Text style={styles.classNameText}>
                       {formatClassName(item.schedule.className)}
@@ -509,7 +532,7 @@ export default function PraktikanHomeScreen() {
                     <View style={styles.locationTimeCol}>
                       <View style={styles.metaRow}>
                         <Ionicons name="location-outline" size={15} color="#FFFFFF" />
-                        <Text style={styles.metaText}>{item.schedule.room || "-"}</Text>
+                        <Text style={styles.metaText}>{placeLabel}</Text>
                       </View>
                       <View style={styles.metaRow}>
                         <Ionicons name="time-outline" size={15} color="#FFFFFF" />
@@ -526,12 +549,12 @@ export default function PraktikanHomeScreen() {
                     <View style={styles.attendanceHeaderRow}>
                       <Text style={styles.attendanceTitleText}>Presensi Kamu</Text>
                       <Text style={styles.attendanceFractionText}>
-                        {presence?.checkedIn ? "Sudah presensi" : "Belum presensi"}
+                        {presence?.label ?? "Belum presensi"}
                       </Text>
                     </View>
 
                     <View style={styles.progressBarTrack}>
-                      {presence?.checkedIn ? (
+                      {hasPresenceRecord ? (
                         <View style={[styles.progressBarFill, { width: "100%" }]} />
                       ) : null}
                     </View>
@@ -560,18 +583,12 @@ export default function PraktikanHomeScreen() {
                       <View style={styles.breakdownCol}>
                         <View style={styles.breakdownLabelRow}>
                           <Ionicons
-                            name={
-                              !presence?.checkedIn
-                                ? "person-outline"
-                                : presence.isLate
-                                  ? "time-outline"
-                                  : "checkmark-circle-outline"
-                            }
+                            name={PRESENCE_ICON[presenceKind]}
                             size={15}
                             color="#FFFFFF"
                           />
                         </View>
-                        <Text style={styles.breakdownSub}>{statusLabel}</Text>
+                        <Text style={styles.breakdownSub}>{PRESENCE_SHORT_LABEL[presenceKind]}</Text>
                       </View>
                     </View>
 
@@ -615,6 +632,12 @@ export default function PraktikanHomeScreen() {
           ) : (
             upcomingSessions.map((item, index) => {
               const isLast = index === upcomingSessions.length - 1;
+              // "Pertemuan N • Lab B": nomor dari sesi (tanpa angka contoh), ruangan dari rooms
+              const roomName =
+                findSessionRoom(item.session, rooms)?.name || item.schedule.roomName;
+              const metaLine = [getMeetingLabel(item.schedule.sessionNumber, ""), roomName]
+                .filter(Boolean)
+                .join(" • ");
               return (
                 <View key={`upcoming-${item.session.id}`}>
                   <TouchableOpacity
@@ -633,11 +656,10 @@ export default function PraktikanHomeScreen() {
 
                     <View style={styles.sessionInfoCol}>
                       <Text style={styles.sessionCourseTitle} numberOfLines={1}>
-                        {item.schedule.title}
+                        {getClassTitle(item.schedule, "Praktikum")}
                       </Text>
                       <Text style={styles.sessionMetaLine1} numberOfLines={1}>
-                        Pertemuan {item.schedule.sessionNumber ?? 2} •{" "}
-                        {item.schedule.room}
+                        {metaLine || "-"}
                       </Text>
                       <Text style={styles.sessionMetaLine2} numberOfLines={1}>
                         {formatSessionTiming(
@@ -687,6 +709,7 @@ export default function PraktikanHomeScreen() {
               hadir={hadirCount}
               terlambat={terlambatCount}
               izin={izinCount}
+              tidakHadir={tidakHadirCount}
               percent={kehadiranPercent}
             />
 
@@ -695,6 +718,7 @@ export default function PraktikanHomeScreen() {
                 { label: "Tepat waktu", value: hadirCount, color: COLOR_HADIR },
                 { label: "Terlambat", value: terlambatCount, color: COLOR_TERLAMBAT },
                 { label: "Izin disetujui", value: izinCount, color: COLOR_IZIN },
+                { label: "Tidak hadir", value: tidakHadirCount, color: COLOR_TIDAK_HADIR },
               ].map((row) => (
                 <View key={row.label} style={styles.legendRow}>
                   <View style={[styles.legendDot, { backgroundColor: row.color }]} />
