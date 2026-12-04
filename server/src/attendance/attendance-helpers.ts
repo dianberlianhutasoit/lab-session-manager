@@ -52,3 +52,10 @@ export function calculateLateness(
     lateMinutes: lateByMs > 0 ? Math.ceil(lateByMs / 60_000) : 0,
   };
 }
+export function sessionWindow(session: { startAt?: unknown; endAt?: unknown }, now: number) {
+  const start = typeof session.startAt === 'string' ? Date.parse(session.startAt) : NaN;
+  const end = typeof session.endAt === 'string' ? Date.parse(session.endAt) : NaN;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 'invalid';
+  if (now < start) return 'early';
+  return now >= end ? 'expired' : 'active';
+}

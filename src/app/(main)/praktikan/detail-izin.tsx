@@ -20,6 +20,7 @@ import type { LeaveCategory, LeaveStatus } from "@/types";
 import { BatikBackground } from "@/components/common/batik-background";
 import { isAsprakAssignedToSession } from "@/features/asprak/asprak-dashboard-helpers";
 import { formatClassTitle } from "@/utils/class-title";
+import { formatLeaveAttachmentSize, openLeaveAttachment } from "@/features/presensi/services/leave-api";
 
 // Palette warna desain Labora
 const COLOR_MAROON = "#64102A";
@@ -90,13 +91,13 @@ export default function DetailPengajuanIzinScreen() {
     leaveRequests,
     reviewLeaveRequest,
     schedules,
-    sessions,
+    getLeaveSession,
     users,
     actionError,
   } = useSessionContext();
 
   const leave = leaveRequests.find((l) => l.id === id);
-  const session = leave ? sessions.find((s) => s.id === leave.sessionId) : undefined;
+  const session = leave ? getLeaveSession(leave.sessionId) : undefined;
 
   const initialLeaveData = useMemo<LeaveDetailData | null>(() => {
     if (!leave) return null;
@@ -134,6 +135,18 @@ export default function DetailPengajuanIzinScreen() {
   const [pendingDecision, setPendingDecision] = useState<LeaveStatus | null>(null);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [openingAttachment, setOpeningAttachment] = useState(false);
+  const handleOpenAttachment = async () => {
+    if (!leave) return;
+    setOpeningAttachment(true);
+    try {
+      await openLeaveAttachment(leave);
+    } catch (error) {
+      Alert.alert('Gagal Membuka Lampiran', error instanceof Error ? error.message : 'Lampiran tidak dapat dibuka.');
+    } finally {
+      setOpeningAttachment(false);
+    }
+  };
   // Pesan gagal dibaca dari actionError render terbaru (bukan closure lama setelah await)
   const [decisionFailed, setDecisionFailed] = useState(false);
   const [thrownError, setThrownError] = useState<string | null>(null);
@@ -355,7 +368,8 @@ export default function DetailPengajuanIzinScreen() {
               </View>
               <View style={styles.specValueCol}>
                 {initialLeaveData.attachmentName ? (
-                  <View style={styles.attachmentBox}>
+                  <TouchableOpacity style={styles.attachmentBox} onPress={handleOpenAttachment}
+                    disabled={!leave?.attachmentPath || openingAttachment}>
                     <View style={styles.attachmentIconBox}>
                       <Ionicons name="document-text-outline" size={20} color="#64748B" />
                     </View>
@@ -363,8 +377,13 @@ export default function DetailPengajuanIzinScreen() {
                       <Text style={styles.attachmentNameText} numberOfLines={1}>
                         {initialLeaveData.attachmentName}
                       </Text>
+                      <Text style={styles.attachmentSizeText}>
+                        {openingAttachment ? 'Membuka...' : leave?.attachmentPath
+                          ? `Buka lampiran${leave.attachmentSize ? ` · ${formatLeaveAttachmentSize(leave.attachmentSize)}` : ''}`
+                          : 'File asli tidak tersedia'}
+                      </Text>
                     </View>
-                  </View>
+                  </TouchableOpacity>
                 ) : (
                   <Text style={styles.attachmentEmptyText}>Tidak ada lampiran</Text>
                 )}

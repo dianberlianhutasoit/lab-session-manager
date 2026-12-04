@@ -20,6 +20,7 @@ import { useSessionContext } from '@/context/session-context';
 import type { PermissionCategory } from '@/types';
 import { BatikBackground } from '@/components/common/batik-background';
 import { getLeaveBlockReason } from '@/utils/leave-eligibility';
+import { formatLeaveAttachmentSize, pickLeaveAttachment, type LeaveAttachmentInput } from '@/features/presensi/services/leave-api';
 import { formatClassTitle } from '@/utils/class-title';
 import { pickCourseIcon } from '@/utils/course-icon';
 
@@ -90,10 +91,7 @@ export default function IzinScreen() {
 
   // Form state
   const [reason, setReason] = useState('');
-  const [attachment, setAttachment] = useState<{
-    name: string;
-    size: string;
-  } | null>(null);
+  const [attachment, setAttachment] = useState<LeaveAttachmentInput | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Deteksi Kategori AI secara otomatis berdasarkan teks alasan.
@@ -139,25 +137,30 @@ export default function IzinScreen() {
     return null;
   }, [reason]);
 
-  // Handle upload attachment (simulasi pemilihan dokumen)
+  const selectFile = async () => {
+    try {
+      const selected = await pickLeaveAttachment();
+      if (selected) setAttachment(selected);
+    } catch (error) {
+      Alert.alert('Gagal Memilih Lampiran', error instanceof Error ? error.message : 'File tidak dapat dibuka.');
+    }
+  };
+
   const handleSelectFile = () => {
     if (attachment) {
       Alert.alert(
-        'Hapus Lampiran',
-        'Apakah Anda ingin menghapus lampiran ini?',
+        'Kelola Lampiran',
+        attachment.name,
         [
           { text: 'Batal', style: 'cancel' },
+          { text: 'Ganti', onPress: () => void selectFile() },
           { text: 'Hapus', style: 'destructive', onPress: () => setAttachment(null) },
         ]
       );
       return;
     }
 
-    // Simulasi pemilihan file pendukung
-    setAttachment({
-      name: 'surat_keterangan_dokter.pdf',
-      size: '1.2 MB',
-    });
+    void selectFile();
   };
 
   // Submit pengajuan izin
@@ -181,6 +184,7 @@ export default function IzinScreen() {
           category: detectedCategory?.category ?? 'LAINNYA',
           sentiment: 'netral',
           aiAnalysis: `Kategori AI: ${detectedCategory?.label ?? 'Lainnya'}`,
+          attachment: attachment ?? undefined,
       });
 
       Alert.alert(
@@ -370,7 +374,7 @@ export default function IzinScreen() {
                 </Text>
                 <Text style={styles.uploadSubtitle} numberOfLines={2}>
                   {attachment
-                    ? `Ukuran file: ${attachment.size}`
+                    ? `Ukuran file: ${formatLeaveAttachmentSize(attachment.size)}`
                     : 'Contoh: surat keterangan dokter, hasil pemeriksaan, atau dokumen relevan lainnya.'}
                 </Text>
                 <Text style={styles.uploadMeta}>
@@ -384,6 +388,7 @@ export default function IzinScreen() {
                   attachment && styles.selectFileButtonActive,
                 ]}
                 onPress={handleSelectFile}
+                disabled={isSubmitting}
                 activeOpacity={0.7}
               >
                 <Ionicons
@@ -393,7 +398,7 @@ export default function IzinScreen() {
                   style={{ marginRight: 4 }}
                 />
                 <Text style={styles.selectFileButtonText}>
-                  {attachment ? 'Hapus' : 'Pilih File'}
+                  {attachment ? 'Kelola' : 'Pilih File'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -468,7 +473,7 @@ export default function IzinScreen() {
               style={{ marginRight: 8 }}
             />
             <Text style={styles.submitButtonText}>
-              {isSubmitting ? 'Mengirim...' : 'Ajukan Izin'}
+              {isSubmitting ? (attachment ? 'Mengunggah lampiran...' : 'Mengirim...') : 'Ajukan Izin'}
             </Text>
           </TouchableOpacity>
         </ScrollView>

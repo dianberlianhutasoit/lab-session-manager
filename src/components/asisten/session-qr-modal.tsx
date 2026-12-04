@@ -15,6 +15,8 @@ import {
 import { QRDisplay } from '@/components/common/qr-display';
 import type { SessionWithDetails } from '@/context/session-context';
 import { getSessionQr, regenerateSessionQr } from '@/features/asprak/services/session-api';
+import { useNow } from '@/features/aslab/use-now';
+import { isSessionWithinSchedule } from '@/features/asprak/asprak-dashboard-helpers';
 import type { SessionQr } from '@/types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -65,7 +67,8 @@ export function SessionQRModal({ visible, session, onClose }: SessionQRModalProp
   const [confirmingRegenerate, setConfirmingRegenerate] = useState(false);
 
   const sessionId = session?.id;
-  const isOpen = session?.status === 'OPEN';
+  const now = useNow(1000);
+  const isOpen = session?.status === 'OPEN' && isSessionWithinSchedule(session, now);
   const active = visible && Boolean(sessionId) && isOpen;
 
   // Buka modal: ambil QR aktif dari server (tidak membuat token baru)

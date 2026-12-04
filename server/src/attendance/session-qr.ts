@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
 import { getFirestore } from 'firebase-admin/firestore';
 import { requireFirebaseUser } from '../payments/firebase-auth-middleware.js';
+import { sessionWindow } from './attendance-helpers.js';
 
 export const SESSION_QR = 'session_qr';
 export const sessionQrRouter = Router();
@@ -50,7 +51,9 @@ for (const action of ['generate', 'regenerate', 'get'] as const) {
             throw new QrError(403, 'Akses QR ditolak.');
           }
         }
-        if (session.status !== 'OPEN') throw new QrError(409, 'QR hanya tersedia saat sesi terbuka.');
+        if (session.status !== 'OPEN' || sessionWindow(session, Date.now()) !== 'active') {
+          throw new QrError(409, 'QR hanya tersedia selama waktu sesi terbuka.');
+        }
         const [lab, current] = await tx.getAll(db.collection('labs').doc(labId), ref);
         if (!lab.exists) throw new QrError(409, 'Kelas sesi tidak ditemukan.');
         const qr = current.data();

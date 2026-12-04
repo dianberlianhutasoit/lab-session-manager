@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { getFirestore } from 'firebase-admin/firestore';
+import { createLeaveAttachment, LeaveAttachmentError, parseLeaveSubmission } from './leave-attachment.js';
 
 class LeaveError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -17,8 +18,13 @@ function parseTime(value: unknown): number | null {
 
 export async function submitLeaveRequest(req: Request, res: Response) {
   const uid = res.locals.authenticatedUserId as string;
-  const { sessionId, category, sentiment, aiAnalysis } = req.body ?? {};
-  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+  const submission = await parseLeaveSubmission(req).catch((error: LeaveAttachmentError) => {
+    res.status(error.status).json({ error: error.message });
+    return null;
+  });
+  if (!submission) return;
+  const { sessionId, category, sentiment, aiAnalysis, reason: inputReason } = submission.fields ?? {};
+  const reason = typeof inputReason === 'string' ? inputReason.trim() : '';
   if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 128 ||
       sessionId.includes('/') || sessionId === '.' || sessionId === '..' ||
       reason.length < 5 || reason.length > 2000 ||
@@ -32,6 +38,9 @@ export async function submitLeaveRequest(req: Request, res: Response) {
   const requests = db.collection('leave_requests');
   const id = 'leave-' + createHash('sha256').update(JSON.stringify([sessionId, uid])).digest('hex');
   const requestRef = requests.doc(id);
+  const { attachment } = submission;
+  let object: ReturnType<typeof createLeaveAttachment> | undefined;
+  let upload: Promise<void> | undefined;
   try {
     const leave = await db.runTransaction(async tx => {
       const [sessionDoc, userDoc] = await tx.getAll(db.collection('sessions').doc(sessionId), db.collection('users').doc(uid));
@@ -76,6 +85,16 @@ export async function submitLeaveRequest(req: Request, res: Response) {
       if (canonical.exists || existing.docs.some(doc => doc.data().userId === uid || doc.data().studentId === uid)) {
         throw new LeaveError(409, 'Anda sudah pernah mengajukan izin untuk sesi ini.');
       }
+      if (attachment) {
+        object ??= createLeaveAttachment(id);
+        // Reuse this upload if Firestore retries the transaction.
+        upload ??= object.file.save(attachment.bytes, {
+          resumable: false,
+          metadata: { contentType: attachment.mime, cacheControl: 'private, no-store' },
+          preconditionOpts: { ifGenerationMatch: 0 },
+        }).catch(() => { throw new LeaveAttachmentError(503, 'Lampiran gagal diunggah. Coba lagi.'); });
+        await upload;
+      }
       const record = {
         id, sessionId, labId, userId: uid, reason, category, status: 'PENDING',
         submittedAt: new Date().toISOString(),
@@ -83,15 +102,26 @@ export async function submitLeaveRequest(req: Request, res: Response) {
         ...(typeof user.email === 'string' ? { userEmail: user.email.slice(0, 254) } : {}),
         ...(sentiment == null ? {} : { sentiment }),
         ...(aiAnalysis === undefined ? {} : { aiAnalysis }),
+        ...(attachment && object ? { attachmentName: attachment.name, attachmentPath: object.path,
+          attachmentMimeType: attachment.mime, attachmentSize: attachment.bytes.length } : {}),
       };
       tx.create(requestRef, record);
       return record;
     });
     res.status(201).json(leave);
   } catch (error) {
-    if (!(error instanceof LeaveError)) console.error('[Leave] Pengajuan izin gagal.');
-    res.status(error instanceof LeaveError ? error.status : 500).json({
-      error: error instanceof LeaveError ? error.message : 'Pengajuan izin gagal disimpan. Silakan coba lagi.',
+    if (object) {
+      try {
+        const saved = (await requestRef.get()).data();
+        if (saved?.attachmentPath !== object.path) await object.file.delete({ ignoreNotFound: true });
+      } catch {
+        console.error('[Leave] Lampiran memerlukan rekonsiliasi penyimpanan.');
+      }
+    }
+    const expected = error instanceof LeaveError || error instanceof LeaveAttachmentError;
+    if (!expected) console.error('[Leave] Pengajuan izin gagal.');
+    res.status(expected ? error.status : 500).json({
+      error: expected ? error.message : 'Pengajuan izin gagal disimpan. Silakan coba lagi.',
     });
   }
 }
