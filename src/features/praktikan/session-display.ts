@@ -84,6 +84,27 @@ export function getSessionStatusLabel(status: SessionStatus | null | undefined):
   return status ? SESSION_STATUS_LABELS[status] ?? EMPTY_VALUE : EMPTY_VALUE;
 }
 
+/** Praktikan tercatat di `rosterSnapshot` sesi (syarat server untuk check-in). */
+export function isInSessionRoster(
+  session: Pick<Session, 'rosterSnapshot'> | null | undefined,
+  uid: string | null | undefined
+): boolean {
+  return Boolean(uid) && Array.isArray(session?.rosterSnapshot) && session.rosterSnapshot.includes(uid as string);
+}
+
+/**
+ * Sesi OPEN yang roster-nya memuat praktikan (dibuka paling akhir bila lebih dari satu).
+ * Tidak pernah jatuh ke sesi lain (selesai/bukan milik praktikan).
+ */
+export function findMyOpenSession<T extends Pick<Session, 'status' | 'rosterSnapshot' | 'openedAt'>>(
+  sessions: readonly T[],
+  uid: string | null | undefined
+): T | undefined {
+  return sessions
+    .filter((session) => session.status === 'OPEN' && isInSessionRoster(session, uid))
+    .sort((a, b) => (b.openedAt ?? '').localeCompare(a.openedAt ?? ''))[0];
+}
+
 // ============================================================
 // Status kehadiran (dari koleksi attendances)
 // ============================================================

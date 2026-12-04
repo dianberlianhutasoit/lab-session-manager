@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@/context/auth-context';
 import { useSessionContext } from '@/context/session-context';
+import { findMyOpenSession } from '@/features/praktikan/session-display';
 
 const COLOR_MAROON = '#64102A';
 const COLOR_BUTTON = '#791636';
@@ -48,8 +49,8 @@ function CustomLaboraTabBar() {
   const isProfil = pathname === '/praktikan/profil';
 
   const handleQRScan = () => {
-    // Cari sesi yang sedang OPEN
-    const openSession = sessions.find((s) => s.status === 'OPEN');
+    // Sesi OPEN yang roster-nya memuat praktikan ini (sama dengan syarat check-in di server)
+    const openSession = findMyOpenSession(sessions, profile?.id);
     if (openSession) {
       router.push(`/praktikan/presensi?sessionId=${openSession.id}` as Href);
     } else {
