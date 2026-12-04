@@ -17,6 +17,7 @@ import { useSessionContext, type SessionWithDetails } from '@/context/session-co
 import { SessionDetailModal } from '@/components/asisten/session-detail-modal';
 import { confirmSessionStatusChange } from '@/components/asisten/session-card';
 import { BatikBackground } from '@/components/common/batik-background';
+import { formatClassTitle } from '@/utils/class-title';
 import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -558,10 +559,14 @@ export default function DaftarSesiScreen() {
         renderItem={({ item }) => {
           const sched = item.schedule;
           const statusInfo = getSessionStatusInfo(item);
-          const formattedDate = formatDateIndo(sched?.date) || 'Sen, 28 Apr 2025';
-          const startTime = formatTime(sched?.startTime) || '08.00';
-          const endTime = formatTime(sched?.endTime) || '10.00';
-          const roomName = sched?.room || 'Lab Komputer 01';
+          const formattedDate = formatDateIndo(sched?.date) || '-';
+          const startTime = formatTime(sched?.startTime) || '-';
+          const endTime = formatTime(sched?.endTime) || '-';
+          // Nama lab saja dari rooms (schedule.roomName), tanpa gedung; schedule.room adalah id kelas
+          const roomName = sched?.roomName?.trim() || '-';
+          // "Sistem Operasi A1" (nama praktikum + kelas) dan "Pertemuan ke-N" di bawahnya
+          const classTitle = formatClassTitle(sched?.courseName, sched?.className, 'Praktikum');
+          const meetingLabel = sched?.sessionNumber ? `Pertemuan ke-${sched.sessionNumber}` : '-';
 
           const matchingClass = classes.find((c) => c.id === sched?.classId);
           const studentCount = matchingClass?.capacity || defaultTotalPractitioners;
@@ -582,10 +587,10 @@ export default function DaftarSesiScreen() {
                 {/* Judul & Kelas */}
                 <View style={styles.titleColumn}>
                   <Text style={styles.courseTitle} numberOfLines={1}>
-                    {sched?.title || 'Praktikum'}
+                    {classTitle}
                   </Text>
                   <Text style={styles.classSubtitle}>
-                    {sched?.className || 'Kelas A'}
+                    {meetingLabel}
                   </Text>
                 </View>
 

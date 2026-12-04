@@ -25,6 +25,7 @@ import { BatikBackground } from '@/components/common/batik-background';
 import { getLeaveBlockReason } from '@/utils/leave-eligibility';
 import { formatClassTitle } from '@/utils/class-title';
 import { pickCourseIcon } from '@/utils/course-icon';
+import { getMeetingLabel } from '@/features/praktikan/session-display';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -531,7 +532,7 @@ export default function SessionDetailScreen() {
                 <View>
                   <Text style={styles.monitoringModalTitle}>Monitoring Presensi</Text>
                   <Text style={styles.monitoringModalSubtitle}>
-                    {schedule.title} – {schedule.className}
+                    {classTitle} · {getMeetingLabel(schedule.sessionNumber)}
                   </Text>
                 </View>
                 <TouchableOpacity

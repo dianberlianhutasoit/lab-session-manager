@@ -22,6 +22,7 @@ import {
 } from '@/features/asprak/asprak-dashboard-helpers';
 import { resolveSessionConfigSnapshotOptional } from '@/features/asprak/services/session-snapshot-helpers';
 import { findLabForRoom } from '@/utils/attendance-location';
+import { formatClassTitle } from '@/utils/class-title';
 import type { FineStatus, SessionStatusLog, User } from '@/types';
 import { confirmSessionStatusChange } from './session-card';
 import { SessionStatusBadge } from './session-status-badge';
@@ -153,6 +154,7 @@ export function SessionDetailModal({
   const relatedLab =
     (session.labId ? getLabById(session.labId) : undefined) ??
     findLabForRoom(labs, schedule?.room);
+  const placeBuilding = schedule?.building || relatedLab?.building;
   const configSnapshot = resolveSessionConfigSnapshotOptional(
     relatedLab,
     session.snapshot
@@ -195,15 +197,21 @@ export function SessionDetailModal({
             <View style={styles.courseHeader}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <ThemedText style={[styles.courseTitle, { flex: 1 }]}>
-                  {relatedCourse?.name ?? schedule?.title ?? 'Sesi Praktikum'}
+                  {/* "Sistem Operasi A1": nama praktikum + kelas; schedule.title ("Pertemuan N") tidak dipakai */}
+                  {formatClassTitle(
+                    relatedCourse?.name ?? schedule?.courseName,
+                    schedule?.className,
+                    'Sesi Praktikum'
+                  )}
                 </ThemedText>
                 <SessionStatusBadge status={effectiveStatus} size="small" isUpdating={isUpdating} />
               </View>
               <View style={styles.metaRow}>
                 <Feather name="map-pin" size={13} color={LaboraColors.primary} />
                 <ThemedText style={styles.metaText}>
-                  {relatedLab?.name ?? schedule?.room ?? 'Lab belum ditentukan'}
-                  {relatedLab?.building ? ` • ${relatedLab.building}` : ''}
+                  {/* Ruangan dari rooms (session.roomId); labs.name adalah nama kelas, bukan ruangan */}
+                  {schedule?.roomName || 'Lab belum ditentukan'}
+                  {placeBuilding && placeBuilding !== schedule?.roomName ? ` • ${placeBuilding}` : ''}
                 </ThemedText>
               </View>
               <View style={styles.metaRow}>
