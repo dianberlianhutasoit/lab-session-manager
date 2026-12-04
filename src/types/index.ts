@@ -436,6 +436,9 @@ export interface LeaveRequest {
   category: LeaveCategory;
   reason: string;
   attachmentName?: string;
+  attachmentPath?: string;
+  attachmentMimeType?: 'application/pdf' | 'image/jpeg' | 'image/png';
+  attachmentSize?: number;
   status: LeaveStatus;
   submittedAt: string;
   reviewedBy?: string;

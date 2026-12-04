@@ -431,7 +431,7 @@ service cloud.firestore {
       return data.keys().hasAll(['sessionId', 'userId', 'reason', 'status']) &&
         data.keys().hasOnly([
           'id', 'sessionId', 'labId', 'userId', 'userName', 'userEmail', 'category',
-          'reason', 'attachmentName', 'status', 'submittedAt',
+          'reason', 'attachmentName', 'attachmentPath', 'attachmentMimeType', 'attachmentSize', 'status', 'submittedAt',
           'reviewedBy', 'reviewedByName', 'reviewedAt', 'reviewerNote', 'reviewNote',
           'sentiment', 'aiAnalysis'
         ]) &&
@@ -444,6 +444,11 @@ service cloud.firestore {
         (!('category' in data) || data.category in ['SAKIT', 'DISPENSASI', 'IZIN_AKADEMIK', 'LAINNYA']) &&
         data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 2000 &&
         isValidOptionalString(data, 'attachmentName', 0, 255) &&
+        (!data.keys().hasAny(['attachmentPath', 'attachmentMimeType', 'attachmentSize']) ||
+          (data.keys().hasAll(['attachmentName', 'attachmentPath', 'attachmentMimeType', 'attachmentSize']) &&
+            isValidOptionalString(data, 'attachmentPath', 1, 300) &&
+            data.attachmentMimeType in ['application/pdf', 'image/jpeg', 'image/png'] &&
+            data.attachmentSize is int && data.attachmentSize > 0 && data.attachmentSize <= 5242880)) &&
         data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
         isValidOptionalTimestampOrIso(data, 'submittedAt') &&
         isValidOptionalString(data, 'reviewedBy', 0, 128) &&

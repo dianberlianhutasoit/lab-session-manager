@@ -242,6 +242,10 @@ Field tambahan ketika OPEN (dihasilkan aplikasi/backend, bukan input manual):
 
 ### QR presensi V2.1
 
+Jadwal baru dan perubahan jadwal harus memiliki `startAt` setelah waktu server dan `endAt` setelah `startAt`. Asprak hanya dapat membuka sesi, dan Praktikan hanya dapat check-in, pada rentang `startAt <= sekarang < endAt`. Waktu disimpan sebagai ISO UTC dan form jadwal memakai WIB.
+
+Express memeriksa sesi kedaluwarsa saat startup dan setiap 30 detik. Sesi OPEN ditutup lewat transaksi finalisasi yang sama dengan penutupan manual. Sesi SCHEDULED yang terlewat menjadi CANCELLED tanpa membuat ABSENT atau denda. Audit mencatat aktor `system`. Izin PENDING tetap dapat ditinjau. Sebelum menjalankan versi backend ini pada Firebase utama, terapkan indeks `sessions(status, endAt)` dan tunggu sampai siap. Sesi OPEN lama tanpa roster historis yang valid perlu diperiksa manual.
+
 `session_qr/{sessionId}` memiliki lima field string wajib: `sessionId`, `labId`, `token`, `issuedBy` (UID) dan `issuedAt` (ISO UTC). Token berisi 32 byte acak dalam base64url. Backend menghapus dokumen QR dalam transaksi penutupan sesi. Lookup langsung tidak memerlukan composite index.
 
 | Endpoint | Akses sesi OPEN | Perilaku |
@@ -313,6 +317,12 @@ Contoh presensi terlambat (mengasumsikan menit terlambat dihitung setelah tolera
 | `reviewedAt` | string ISO | C |
 
 Kategori: `SAKIT`, `DISPENSASI`, `IZIN_AKADEMIK`, `LAINNYA`. Status: `PENDING → APPROVED / REJECTED`.
+
+Lampiran opsional dikirim sebagai `multipart/form-data` melalui endpoint pengajuan yang sama. Field `data` berisi JSON izin dan `attachment` berisi PDF, JPEG atau PNG hingga 5 MiB. Metadata opsional di `leave_requests` adalah `attachmentName` (string), `attachmentPath` (string), `attachmentMimeType` (string) dan `attachmentSize` (integer byte). Data lama dapat memiliki nama tanpa file asli. Review tidak dapat mengubah metadata lampiran.
+
+Atur `FIREBASE_STORAGE_BUCKET` di backend memakai nama bucket Firebase yang sudah diprovisikan, tanpa `gs://`, lalu restart Express. Gunakan identitas server existing yang punya izin baca, tulis dan hapus objek. Pastikan objek `leave-attachments/` privat di IAM Cloud Storage dan Security Rules Storage, termasuk tidak adanya aturan wildcard klien yang mengizinkan akses ke prefix ini. Klien membuka objek melalui `GET /api/attendance/leave-requests/:requestId/attachment` dengan Firebase ID Token. Akses untuk pemilik dan Asprak yang ditugaskan serta masih aktif di kelas. Aslab tidak diberi akses lampiran.
+
+Backend mencoba menghapus lampiran ketika transaksi gagal dan Firestore tidak menunjuk objek tersebut. Jika proses terhenti atau cleanup gagal, cocokkan objek lama di prefix `leave-attachments/` dengan `attachmentPath` sebelum menghapus objek yatim. Jangan menerapkan lifecycle delete ke seluruh prefix karena dapat menghapus lampiran aktif.
 
 Pengajuan baru melalui `POST /api/attendance/leave-requests` dengan Firebase ID Token dan body `{sessionId, reason, category, sentiment?, aiAnalysis?}`. Backend memeriksa membership aktif dan status aktual `SCHEDULED` atau `OPEN`, kemudian menyimpan satu izin per Praktikan–sesi dalam transaksi. Izin lama tetap menggunakan ID asal dan ikut diperiksa untuk mencegah duplikasi. Klien Firestore tidak dapat membuat izin langsung. Asprak yang berwenang tetap dapat meninjau izin `PENDING` setelah sesi `CLOSED`.
 

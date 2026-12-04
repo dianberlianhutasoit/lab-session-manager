@@ -6,7 +6,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 
 import { paymentRouter } from './payments/payment-routes.js';
 import { attendanceRouter } from './attendance/attendance-routes.js';
-import { sessionRouter } from './attendance/session-routes.js';
+import { sessionRouter, startSessionWorker } from './attendance/session-routes.js';
 import { pushRouter } from './notifications/push-routes.js';
 import { startPushWorker } from './notifications/push-queue.js';
 
@@ -67,10 +67,12 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
 }
 const host = process.env.HOST?.trim() || '0.0.0.0';
 let stopPushWorker = () => {};
+let stopSessionWorker = () => {};
 export const server = app.listen(port, host, () => {
   const address = server.address();
   const activePort = typeof address === 'object' && address ? address.port : port;
   console.log(`[LaboraServer] Berjalan pada port ${activePort}`);
+  stopSessionWorker = startSessionWorker();
   console.log(`[Firebase] Project: ${projectId || 'tidak ditetapkan lewat FIREBASE_PROJECT_ID'}`);
   if (pushSetting === 'true') {
     console.log('[Push Worker] ENABLED');
@@ -79,4 +81,7 @@ export const server = app.listen(port, host, () => {
     console.warn('[Push Worker] DISABLED — antrean push tidak akan diproses.');
   }
 });
-server.once('close', () => stopPushWorker());
+server.once('close', () => {
+  stopSessionWorker();
+  stopPushWorker();
+});
