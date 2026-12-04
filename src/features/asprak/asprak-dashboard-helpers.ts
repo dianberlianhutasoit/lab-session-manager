@@ -295,3 +295,24 @@ export function evaluateLeaveActionState(params: {
     fineNoticeMessage,
   };
 }
+export function getSessionOpenBlockReason(
+  session: { status: string; startAt?: string; endAt?: string }, now: number,
+): string | null {
+  if (session.status === 'OPEN') return null;
+  if (session.status !== 'SCHEDULED') return 'Sesi tidak dapat dibuka kembali.';
+  const start = Date.parse(session.startAt ?? '');
+  const end = Date.parse(session.endAt ?? '');
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 'Jadwal sesi tidak tersedia.';
+  if (now >= end) return 'Waktu sesi sudah berakhir.';
+  if (now < start) {
+    const clock = new Intl.DateTimeFormat('id-ID', {
+      day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta',
+    }).format(start);
+    return `Sesi bisa dibuka pada ${clock} WIB.`;
+  }
+  return null;
+}
+
+export function isSessionWithinSchedule(session: { startAt?: string; endAt?: string }, now: number): boolean {
+  return Date.parse(session.startAt ?? '') <= now && now < Date.parse(session.endAt ?? '');
+}

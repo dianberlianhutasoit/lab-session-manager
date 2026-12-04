@@ -6,6 +6,7 @@ import {
   calculateLateness,
   distanceInMeters,
   isInsideGeofence,
+  sessionWindow,
   validateCoordinates,
 } from './attendance-helpers.js';
 
@@ -106,7 +107,11 @@ export async function handleCheckIn(req: Request, res: Response) {
       if (!snapshot || typeof snapshot.gracePeriodMinutes !== 'number' || typeof snapshot.lateFineAmount !== 'number' || typeof startAt !== 'string') {
         throw new CheckInError('Snapshot konfigurasi dan waktu mulai sesi belum tersedia.', 409);
       }
-      const checkedInAt = new Date().toISOString();
+      const checkInMs = Date.now();
+      if (sessionWindow(session, checkInMs) !== 'active') {
+        throw new CheckInError('Presensi hanya tersedia dalam rentang waktu sesi.', 409);
+      }
+      const checkedInAt = new Date(checkInMs).toISOString();
       const lateness = calculateLateness(startAt, checkedInAt, snapshot.gracePeriodMinutes);
       const attendance = {
         id: attendanceId,

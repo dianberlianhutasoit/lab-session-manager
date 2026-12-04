@@ -14,10 +14,12 @@ import { formatTimeWIB } from './active-sessions-banner';
 import type { SessionWithDetails } from '@/context/session-context';
 import {
   getEffectiveSessionStatus,
+  getSessionOpenBlockReason,
   isAsprakAssignedToSession,
 } from '@/features/asprak/asprak-dashboard-helpers';
 import type { User } from '@/types';
 import { Spacing } from '@/constants/theme';
+import { useNow } from '@/features/aslab/use-now';
 
 interface SessionCardProps {
   session: SessionWithDetails;
@@ -100,6 +102,7 @@ export function SessionCard({
   const { schedule, assistant, attendanceCount, openedAt, closedAt, snapshot } = session;
   const effectiveStatus = getEffectiveSessionStatus(session);
   const isOpen = effectiveStatus === 'OPEN';
+  const openBlockReason = getSessionOpenBlockReason(session, useNow(1000));
   const isAuthorized = !selectedAssistantId || selectedAssistantId === 'ALL'
     ? true
     : isAsprakAssignedToSession(session, selectedAssistantId);
@@ -282,12 +285,12 @@ export function SessionCard({
         ) : null}
 
         <Pressable
-          disabled={isUpdating || !isAuthorized}
+          disabled={isUpdating || !isAuthorized || Boolean(openBlockReason)}
           onPress={handleToggleWithConfirmation}
           style={({ pressed }) => [
             styles.toggleButton,
             isOpen ? styles.toggleButtonClose : styles.toggleButtonOpen,
-            (isUpdating || !isAuthorized) && styles.disabledButton,
+            (isUpdating || !isAuthorized || openBlockReason) && styles.disabledButton,
             pressed && styles.pressed,
           ]}>
           <ThemedText type="smallBold" style={styles.toggleButtonText}>
@@ -299,6 +302,9 @@ export function SessionCard({
           </ThemedText>
         </Pressable>
       </View>
+      {isAuthorized && openBlockReason && (
+        <ThemedText type="small">{openBlockReason}</ThemedText>
+      )}
     </ThemedView>
   );
 }
