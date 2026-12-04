@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Stack, useRouter, type Href } from 'expo-router';
 import {
   Dimensions,
@@ -34,8 +34,23 @@ const COLOR_TEXT_MUTED = '#64748B';
 const COLOR_BORDER = '#E2E8F0';
 const COLOR_CARD_BORDER = '#F1E9E9';
 
-type FilterModalType = 'class' | 'status' | null;
+type FilterModalType = 'class' | null;
 type StatusFilterOption = 'all' | 'OPEN' | 'SCHEDULED' | 'CLOSED';
+
+// Opsi dropdown filter status sesi
+const STATUS_FILTER_OPTIONS: { key: StatusFilterOption; label: string }[] = [
+  { key: 'all', label: 'Semua' },
+  { key: 'OPEN', label: 'Aktif' },
+  { key: 'SCHEDULED', label: 'Terjadwal' },
+  { key: 'CLOSED', label: 'Selesai' },
+];
+
+/** Posisi dropdown status (di bawah tombol Status, rata kanan dengan tombol). */
+interface DropdownAnchor {
+  top: number;
+  right: number;
+  width: number;
+}
 
 const MONTH_NAMES_INDO = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
@@ -315,6 +330,25 @@ export default function DaftarSesiScreen() {
     return 'Status';
   }, [statusFilter]);
 
+  // Dropdown filter status: diukur dari posisi tombol Status agar muncul tepat di bawahnya
+  const statusPillRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
+  const [statusDropdown, setStatusDropdown] = useState<DropdownAnchor | null>(null);
+
+  const openStatusDropdown = () => {
+    statusPillRef.current?.measureInWindow((x, y, width, height) => {
+      setStatusDropdown({
+        top: y + height + s(6),
+        right: Math.max(SCREEN_WIDTH - (x + width), s(8)),
+        width: Math.max(width, s(160)),
+      });
+    });
+  };
+
+  const handleSelectStatus = (option: StatusFilterOption) => {
+    setStatusFilter(option);
+    setStatusDropdown(null);
+  };
+
   return (
     <View style={styles.screen}>
       <StatusBar style="light" />
@@ -497,13 +531,14 @@ export default function DaftarSesiScreen() {
             />
           </TouchableOpacity>
 
-          {/* Filter Status */}
+          {/* Filter Status (dropdown) */}
           <TouchableOpacity
+            ref={statusPillRef}
             style={[
               styles.filterPill,
-              statusFilter !== 'all' && styles.filterPillActive,
+              (statusFilter !== 'all' || statusDropdown) && styles.filterPillActive,
             ]}
-            onPress={() => setActiveFilterModal('status')}
+            onPress={openStatusDropdown}
             activeOpacity={0.75}
           >
             <Ionicons
@@ -521,7 +556,7 @@ export default function DaftarSesiScreen() {
               {statusFilterLabel}
             </Text>
             <Ionicons
-              name="chevron-down"
+              name={statusDropdown ? 'chevron-up' : 'chevron-down'}
               size={14}
               color={statusFilter !== 'all' ? COLOR_MAROON : COLOR_TEXT_MUTED}
             />
@@ -664,7 +699,7 @@ export default function DaftarSesiScreen() {
           <View style={styles.modalContentCard} onStartShouldSetResponder={() => true}>
             <View style={styles.modalHeaderRow}>
               <Text style={styles.modalTitle}>
-                {activeFilterModal === 'class' ? 'Filter Kelas' : 'Filter Status Sesi'}
+                Filter Kelas
               </Text>
               <TouchableOpacity
                 onPress={() => setActiveFilterModal(null)}
@@ -728,104 +763,52 @@ export default function DaftarSesiScreen() {
               </View>
             )}
 
-            {/* Opsi Filter Status */}
-            {activeFilterModal === 'status' && (
-              <View style={styles.optionsList}>
-                <TouchableOpacity
-                  style={[
-                    styles.optionItem,
-                    statusFilter === 'all' && styles.optionItemActive,
-                  ]}
-                  onPress={() => {
-                    setStatusFilter('all');
-                    setActiveFilterModal(null);
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.optionText,
-                      statusFilter === 'all' && styles.optionTextActive,
-                    ]}
-                  >
-                    Semua Status
-                  </Text>
-                  {statusFilter === 'all' && (
-                    <Ionicons name="checkmark" size={18} color={COLOR_MAROON} />
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.optionItem,
-                    statusFilter === 'OPEN' && styles.optionItemActive,
-                  ]}
-                  onPress={() => {
-                    setStatusFilter('OPEN');
-                    setActiveFilterModal(null);
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.optionText,
-                      statusFilter === 'OPEN' && styles.optionTextActive,
-                    ]}
-                  >
-                    Aktif (Sedang Berlangsung)
-                  </Text>
-                  {statusFilter === 'OPEN' && (
-                    <Ionicons name="checkmark" size={18} color={COLOR_MAROON} />
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.optionItem,
-                    statusFilter === 'SCHEDULED' && styles.optionItemActive,
-                  ]}
-                  onPress={() => {
-                    setStatusFilter('SCHEDULED');
-                    setActiveFilterModal(null);
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.optionText,
-                      statusFilter === 'SCHEDULED' && styles.optionTextActive,
-                    ]}
-                  >
-                    Terjadwal
-                  </Text>
-                  {statusFilter === 'SCHEDULED' && (
-                    <Ionicons name="checkmark" size={18} color={COLOR_MAROON} />
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.optionItem,
-                    statusFilter === 'CLOSED' && styles.optionItemActive,
-                  ]}
-                  onPress={() => {
-                    setStatusFilter('CLOSED');
-                    setActiveFilterModal(null);
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.optionText,
-                      statusFilter === 'CLOSED' && styles.optionTextActive,
-                    ]}
-                  >
-                    Selesai
-                  </Text>
-                  {statusFilter === 'CLOSED' && (
-                    <Ionicons name="checkmark" size={18} color={COLOR_MAROON} />
-                  )}
-                </TouchableOpacity>
-              </View>
-            )}
           </View>
         </TouchableOpacity>
+      </Modal>
+
+      {/* ================= 5b. DROPDOWN FILTER STATUS SESI ================= */}
+      <Modal
+        visible={Boolean(statusDropdown)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setStatusDropdown(null)}
+      >
+        {/* Ketuk di luar dropdown untuk menutup */}
+        <TouchableOpacity
+          style={StyleSheet.absoluteFill}
+          activeOpacity={1}
+          onPress={() => setStatusDropdown(null)}
+        />
+        {statusDropdown ? (
+          <View
+            style={[
+              styles.statusDropdownCard,
+              {
+                top: statusDropdown.top,
+                right: statusDropdown.right,
+                width: statusDropdown.width,
+              },
+            ]}
+          >
+            {STATUS_FILTER_OPTIONS.map((option) => {
+              const isActive = statusFilter === option.key;
+              return (
+                <TouchableOpacity
+                  key={option.key}
+                  style={[styles.statusDropdownItem, isActive && styles.optionItemActive]}
+                  onPress={() => handleSelectStatus(option.key)}
+                  activeOpacity={0.75}
+                >
+                  <Text style={[styles.optionText, isActive && styles.optionTextActive]}>
+                    {option.label}
+                  </Text>
+                  {isActive ? <Ionicons name="checkmark" size={16} color={COLOR_MAROON} /> : null}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : null}
       </Modal>
 
       {/* ================= 6. MODAL DATE PICKER ================= */}
@@ -1382,6 +1365,29 @@ const styles = StyleSheet.create({
   optionTextActive: {
     color: COLOR_MAROON,
     fontWeight: '700',
+  },
+  /* Dropdown filter status (melayang di bawah tombol Status) */
+  statusDropdownCard: {
+    position: 'absolute',
+    backgroundColor: COLOR_WHITE,
+    borderRadius: s(14),
+    borderWidth: 1,
+    borderColor: COLOR_BORDER,
+    padding: s(6),
+    gap: s(2),
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.12,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  statusDropdownItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: s(10),
+    paddingHorizontal: s(12),
+    borderRadius: s(10),
   },
 
   /* ================= 6. MODAL DATE PICKER ================= */
