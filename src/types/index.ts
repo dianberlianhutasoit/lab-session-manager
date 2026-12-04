@@ -114,6 +114,9 @@ export interface CanonicalSession {
   roomId: string;
   asprakId: string;
   substituteAsprakId?: string | null;
+  /** Salinan users.name asprak, ditulis server saat jadwal dibuat/diubah (untuk tampilan praktikan) */
+  asprakName?: string | null;
+  substituteAsprakName?: string | null;
   rosterSnapshot?: string[];
   sessionNumber: number;
   title?: string;
@@ -275,6 +278,9 @@ export interface Schedule {
  */
 export interface Session {
   substituteAsprakId?: string | null;
+  /** Salinan nama asprak dari dokumen sesi (lihat CanonicalSession.asprakName) */
+  asprakName?: string | null;
+  substituteAsprakName?: string | null;
   rosterSnapshot?: string[];
   title?: string;
   sessionNumber?: number;

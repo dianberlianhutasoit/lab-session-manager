@@ -14,8 +14,10 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { sendPasswordResetEmail } from '@react-native-firebase/auth';
 import { useAuth } from '@/context/auth-context';
 import { BatikBackground } from '@/components/common/batik-background';
+import { firebaseAuth } from '@/services/firebase';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -61,6 +63,32 @@ export default function PraktikanProfilScreen() {
     }
   };
 
+  /** Kirim email reset kata sandi lewat Firebase Auth ke email akun yang sedang masuk. */
+  const handleSendResetLink = async () => {
+    const email = profile?.email?.trim();
+    if (!email) {
+      Alert.alert('Email Tidak Tersedia', 'Akun ini belum memiliki email terdaftar.');
+      return;
+    }
+    try {
+      await sendPasswordResetEmail(firebaseAuth, email);
+      Alert.alert(
+        'Tautan Terkirim',
+        `Tautan reset kata sandi telah dikirim ke ${email}. Silakan periksa kotak masuk atau folder spam.`
+      );
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      Alert.alert(
+        'Gagal Mengirim Tautan',
+        code === 'auth/too-many-requests'
+          ? 'Terlalu banyak permintaan. Coba lagi beberapa saat lagi.'
+          : code === 'auth/network-request-failed'
+          ? 'Periksa koneksi internet lalu coba lagi.'
+          : 'Terjadi kesalahan saat mengirim tautan reset kata sandi.'
+      );
+    }
+  };
+
   const menuItems: MenuItem[] = [
     {
       id: 'edit-profile',
@@ -89,10 +117,7 @@ export default function PraktikanProfilScreen() {
             {
               text: 'Kirim Tautan',
               onPress: () => {
-                Alert.alert(
-                  'Tautan Terkirim',
-                  'Silakan periksa kotak masuk atau folder spam email Anda.'
-                );
+                void handleSendResetLink();
               },
             },
           ]
@@ -101,7 +126,7 @@ export default function PraktikanProfilScreen() {
     },
     {
       id: 'notifications',
-      title: 'Pengaturan Notifikasi',
+      title: 'Notifikasi',
       icon: 'notifications-outline',
       onPress: () => {
         router.push('/praktikan/notifikasi' as Href);
@@ -166,18 +191,7 @@ export default function PraktikanProfilScreen() {
                 resizeMode="cover"
               />
             </View>
-            <TouchableOpacity
-              style={styles.editBadgeBtn}
-              activeOpacity={0.8}
-              onPress={() => {
-                Alert.alert('Foto Profil', 'Ingin mengubah foto profil?', [
-                  { text: 'Batal', style: 'cancel' },
-                  { text: 'Pilih dari Galeri', onPress: () => {} },
-                ]);
-              }}
-            >
-              <Ionicons name="pencil" size={11} color="#FFFFFF" />
-            </TouchableOpacity>
+            {/* Tombol ubah foto disembunyikan: fitur unggah foto belum tersedia (PF2) */}
           </View>
 
           <View style={styles.userInfoCol}>
@@ -401,19 +415,6 @@ const styles = StyleSheet.create({
     width: s(68),
     height: s(68),
     borderRadius: s(34),
-  },
-  editBadgeBtn: {
-    position: 'absolute',
-    bottom: s(1),
-    right: s(1),
-    width: s(22),
-    height: s(22),
-    borderRadius: s(11),
-    backgroundColor: COLOR_BUTTON,
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   userInfoCol: {
     flex: 1,

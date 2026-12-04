@@ -16,12 +16,21 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { formatDistance, getLabLocationForRoom } from "@/constants/lab-location";
+import { formatDistance } from "@/constants/lab-location";
 import { useAuth } from "@/context/auth-context";
 import { useSessionContext } from "@/context/session-context";
-import { distanceInMeters, findLabForRoom } from "@/utils/attendance-location";
+import { distanceInMeters } from "@/utils/attendance-location";
 import { BatikBackground } from "@/components/common/batik-background";
 import { formatClassTitle } from "@/utils/class-title";
+import { pickCourseIconSolid } from "@/utils/course-icon";
+import {
+  EMPTY_VALUE,
+  findMyAttendance,
+  findMyOpenSession,
+  findSessionRoom,
+  getMeetingLabel,
+  getMyAttendanceStatus,
+} from "@/features/praktikan/session-display";
 
 // Safe wrapper untuk expo-camera agar aplikasi tidak crash jika native module belum dikompilasi
 let CameraViewComponent: any = null;
@@ -53,8 +62,9 @@ const COLOR_TEXT_SECONDARY = "#64748B";
 const COLOR_BORDER = "#E2E8F0";
 
 function formatDateIndo(dateStr?: string): string {
-  if (!dateStr) return "Selasa, 21 Jan 2025";
-  const dateObj = new Date(dateStr);
+  if (!dateStr) return EMPTY_VALUE;
+  // "YYYY-MM-DD" (schedule.date, WIB) dibaca sebagai tanggal lokal agar tidak bergeser zona waktu
+  const dateObj = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? new Date(`${dateStr}T00:00:00`) : new Date(dateStr);
   if (isNaN(dateObj.getTime())) return dateStr;
   const days = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
   const months = [
@@ -82,9 +92,8 @@ export default function ScanPresensiScreen() {
   const {
     sessions,
     schedules,
-    attendance,
+    attendances,
     recordAttendance,
-    labs,
     rooms,
   } = useSessionContext();
   const { profile } = useAuth();
@@ -131,14 +140,16 @@ export default function ScanPresensiScreen() {
     return () => loop.stop();
   }, [scanLineAnim]);
 
-  // Temukan sesi aktif atau yang diteruskan dari id
+  // Sesi dari parameter id; tanpa parameter hanya sesi OPEN yang roster-nya memuat praktikan.
+  // Tidak jatuh ke sesi lain (mis. sesi selesai atau bukan milik praktikan).
+  const profileId = profile?.id;
   const session = useMemo(() => {
     if (targetSessionId) {
       const match = sessions.find((s) => s.id === targetSessionId);
       if (match) return match;
     }
-    return sessions.find((s) => s.status === "OPEN") || sessions[0];
-  }, [sessions, targetSessionId]);
+    return findMyOpenSession(sessions, profileId);
+  }, [sessions, targetSessionId, profileId]);
 
   const schedule = useMemo(() => {
     if (!session) return undefined;
@@ -146,36 +157,44 @@ export default function ScanPresensiScreen() {
   }, [session, schedules]);
 
   // Nama kelas dari data Firebase, mis. "Sistem Operasi A1" (bukan judul sesi "Pertemuan 1")
-  const classTitle = formatClassTitle(schedule?.courseName, schedule?.className, "Praktikum");
+  const classTitle = session
+    ? formatClassTitle(schedule?.courseName, schedule?.className, "Praktikum")
+    : "Tidak ada sesi dibuka";
 
   // Ruangan & gedung sesi dari data Firebase (rooms/{roomId})
-  const room = session?.roomId ? rooms.find((item) => item.id === session.roomId) : undefined;
+  const room = findSessionRoom(session, rooms);
   const roomName = room?.name || schedule?.roomName;
   const building = room?.building || schedule?.building;
 
   const practitioner = profile;
-  const attendanceRecord = useMemo(() => {
-    if (!session || !practitioner) return undefined;
-    return attendance.find(
-      (a) => a.sessionId === session.id && a.userId === practitioner.id
-    );
-  }, [session, practitioner, attendance]);
+  // Semua dokumen attendances (termasuk EXCUSED/ABSENT tanpa check-in): server menolak
+  // check-in bila dokumen presensi sesi ini sudah ada.
+  const myPresence = getMyAttendanceStatus(
+    findMyAttendance(attendances, session?.id, practitioner?.id)
+  );
 
-  // Validasi Lokasi Lab & Radius
-  const sessionLabId = session?.labId;
-  const lab = useMemo(() => sessionLabId
-    ? labs.find(item => item.id === sessionLabId)
-    : findLabForRoom(labs, schedule?.room), [labs, schedule?.room, sessionLabId]);
+  // Validasi lokasi & radius: sumber utama snapshot sesi (yang dipakai server saat check-in);
+  // cadangan ruangan sesi (rooms[session.roomId]) bila snapshot belum ada.
   const pinned = session?.snapshot;
-  const labConfig = useMemo(() => getLabLocationForRoom(schedule?.room), [schedule?.room]);
+  const geofence = useMemo(() => {
+    const source = pinned ?? room;
+    if (
+      !source ||
+      typeof source.latitude !== "number" ||
+      typeof source.longitude !== "number" ||
+      typeof source.radiusMeters !== "number" ||
+      source.radiusMeters <= 0
+    ) {
+      return null;
+    }
+    return {
+      latitude: source.latitude,
+      longitude: source.longitude,
+      radiusMeters: source.radiusMeters,
+    };
+  }, [pinned, room]);
 
-  const targetCoords = useMemo(() => {
-    if (pinned) return { latitude: pinned.latitude, longitude: pinned.longitude };
-    if (lab) return { latitude: lab.latitude, longitude: lab.longitude };
-    return { latitude: labConfig.latitude, longitude: labConfig.longitude };
-  }, [lab, labConfig, pinned]);
-
-  const maxRadius = pinned?.radiusMeters ?? (lab?.radius || labConfig.radiusMeters || 30);
+  const maxRadius = geofence?.radiusMeters ?? null;
 
   // Inisialisasi pengambilan lokasi real dari GPS
   useEffect(() => {
@@ -252,25 +271,45 @@ export default function ScanPresensiScreen() {
     currentCoords !== null;
 
   const distance = useMemo(() => {
-    if (!currentCoords) return null;
+    if (!currentCoords || !geofence) return null;
     return distanceInMeters(
       currentCoords.latitude,
       currentCoords.longitude,
-      targetCoords.latitude,
-      targetCoords.longitude,
+      geofence.latitude,
+      geofence.longitude,
       false
     );
-  }, [currentCoords, targetCoords]);
+  }, [currentCoords, geofence]);
 
-  const isWithinRadius = (!session?.labId || Boolean(pinned || (lab && !lab.roomId))) &&
-    distance !== null && distance <= maxRadius;
+  const isWithinRadius = distance !== null && maxRadius !== null && distance <= maxRadius;
   const isOpen = session?.status === "OPEN";
-  const hasAttended = attendanceRecord !== undefined;
+  const hasAttended = myPresence.kind !== "NONE";
+  const attendedLabel =
+    myPresence.kind === "EXCUSED"
+      ? "Sudah Izin"
+      : myPresence.kind === "ABSENT"
+      ? "Tercatat Tidak Hadir"
+      : "Sudah Presensi";
 
   // Eksekusi Scan Presensi (Buka Kamera atau Tutup)
   const handleStartScan = async () => {
+    if (!session) {
+      Alert.alert(
+        "Tidak Ada Sesi Dibuka",
+        "Belum ada sesi praktikum Anda yang sedang dibuka. Tunggu asisten membuka sesi."
+      );
+      return;
+    }
+
     if (hasAttended) {
-      Alert.alert("Informasi Presensi", "Anda sudah melakukan presensi pada sesi praktikum ini.");
+      Alert.alert(
+        "Informasi Presensi",
+        myPresence.kind === "EXCUSED"
+          ? "Izin Anda untuk sesi ini sudah disetujui, sehingga presensi tidak diperlukan."
+          : myPresence.kind === "ABSENT"
+          ? "Sesi ini sudah ditutup dan Anda tercatat tidak hadir."
+          : "Anda sudah melakukan presensi pada sesi praktikum ini."
+      );
       return;
     }
 
@@ -290,6 +329,14 @@ export default function ScanPresensiScreen() {
           { text: "Batal", style: "cancel" },
           { text: "Coba Lagi", onPress: fetchLocation },
         ]
+      );
+      return;
+    }
+
+    if (!geofence) {
+      Alert.alert(
+        "Lokasi Ruangan Belum Tersedia",
+        "Koordinat dan radius ruangan sesi ini belum dikonfigurasi. Hubungi asisten praktikum."
       );
       return;
     }
@@ -452,9 +499,9 @@ export default function ScanPresensiScreen() {
         {/* ================= KARTU INFO PRAKTIKUM ================= */}
         <View style={styles.courseCard}>
           <View style={styles.courseHeaderRow}>
-            {/* Icon Database / Lab */}
+            {/* Ikon sesuai mata praktikum */}
             <View style={styles.courseIconBox}>
-              <Ionicons name="server" size={22} color="#FFFFFF" />
+              <Ionicons name={pickCourseIconSolid(schedule?.courseName)} size={22} color="#FFFFFF" />
             </View>
 
             <View style={styles.courseTitleCol}>
@@ -462,9 +509,9 @@ export default function ScanPresensiScreen() {
                 {classTitle}
               </Text>
               <Text style={styles.courseSessionText}>
-                {schedule?.sessionNumber != null
-                  ? `Pertemuan ke-${schedule.sessionNumber}`
-                  : "Pertemuan ke-5"}
+                {session
+                  ? getMeetingLabel(schedule?.sessionNumber ?? session.sessionNumber)
+                  : "Belum ada sesi praktikum Anda yang dibuka"}
               </Text>
             </View>
 
@@ -494,7 +541,7 @@ export default function ScanPresensiScreen() {
               <Text style={styles.metaText} numberOfLines={1}>
                 {schedule?.startTime && schedule?.endTime
                   ? `${formatTime(schedule.startTime)}–${formatTime(schedule.endTime)} WIB`
-                  : "13.00–15.00 WIB"}
+                  : EMPTY_VALUE}
               </Text>
             </View>
 
@@ -736,7 +783,9 @@ export default function ScanPresensiScreen() {
 
             <View style={styles.radarMetricCol}>
               <Text style={styles.radarMetricLabel}>Radius Diizinkan</Text>
-              <Text style={styles.radarMetricValue}>≤ {maxRadius} meter</Text>
+              <Text style={styles.radarMetricValue}>
+                {maxRadius !== null ? `≤ ${maxRadius} meter` : EMPTY_VALUE}
+              </Text>
             </View>
           </View>
 
@@ -830,7 +879,7 @@ export default function ScanPresensiScreen() {
                 />
                 <Text style={styles.btnPrimaryText}>
                   {hasAttended
-                    ? "Sudah Presensi"
+                    ? attendedLabel
                     : isCameraActive
                     ? "Tutup Kamera"
                     : "Mulai Scan"}

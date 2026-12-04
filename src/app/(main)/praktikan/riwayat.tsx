@@ -16,6 +16,16 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSessionContext } from '@/context/session-context';
 import { useAuth } from '@/context/auth-context';
 import { BatikBackground } from '@/components/common/batik-background';
+import type { LeaveCategory } from '@/types';
+import {
+  EMPTY_VALUE,
+  findSessionRoom,
+  getClassTitle,
+  getMeetingLabel,
+  getMyAttendanceStatus,
+  getPlaceLabel,
+} from '@/features/praktikan/session-display';
+import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -28,8 +38,40 @@ const COLOR_TEXT_DARK = '#1E293B';
 const COLOR_TEXT_MUTED = '#64748B';
 
 type TabType = 'kehadiran' | 'izin';
-type AttendanceFilter = 'ALL' | 'HADIR' | 'IZIN' | 'TERLAMBAT';
-type AttendanceStatusType = 'hadir' | 'izin' | 'terlambat';
+type AttendanceFilter = 'ALL' | 'HADIR' | 'IZIN' | 'TERLAMBAT' | 'TIDAK_HADIR';
+type AttendanceStatusType = 'hadir' | 'izin' | 'terlambat' | 'tidak_hadir';
+
+const FILTER_OPTIONS: { key: AttendanceFilter; label: string }[] = [
+  { key: 'ALL', label: 'Semua' },
+  { key: 'HADIR', label: 'Hadir' },
+  { key: 'IZIN', label: 'Izin' },
+  { key: 'TERLAMBAT', label: 'Terlambat' },
+  { key: 'TIDAK_HADIR', label: 'Tidak hadir' },
+];
+
+const FILTER_TO_STATUS: Record<Exclude<AttendanceFilter, 'ALL'>, AttendanceStatusType> = {
+  HADIR: 'hadir',
+  IZIN: 'izin',
+  TERLAMBAT: 'terlambat',
+  TIDAK_HADIR: 'tidak_hadir',
+};
+
+const LEAVE_CATEGORY_LABEL: Record<LeaveCategory, string> = {
+  SAKIT: 'Sakit',
+  DISPENSASI: 'Dispensasi',
+  IZIN_AKADEMIK: 'Izin Akademik',
+  LAINNYA: 'Lainnya',
+};
+
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+/** Jam "HH:MM" WIB dari timestamp ISO (jam check-in). */
+function formatTimeWib(value?: string) {
+  if (!value) return '';
+  const ms = new Date(value).getTime();
+  if (!Number.isFinite(ms)) return '';
+  return new Date(ms + WIB_OFFSET_MS).toISOString().slice(11, 16);
+}
 
 const MONTH_NAMES_INDO = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
@@ -41,7 +83,8 @@ const DAY_NAMES_INDO = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 function formatDateIndo(dateStr?: string) {
   if (!dateStr) return '';
   try {
-    const d = new Date(dateStr);
+    // "YYYY-MM-DD" (schedule.date, WIB) dibaca sebagai tanggal lokal agar tidak bergeser zona waktu
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? new Date(`${dateStr}T00:00:00`) : new Date(dateStr);
     if (!isNaN(d.getTime())) {
       const day = DAY_NAMES_INDO[d.getDay()];
       const dateNum = d.getDate();
@@ -61,99 +104,85 @@ export default function PraktikanRiwayatScreen() {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  const { attendance, sessions, schedules, leaveRequests, loading } = useSessionContext();
+  const { attendances, sessions, schedules, rooms, leaveRequests, loading } = useSessionContext();
   const { profile } = useAuth();
   const practitionerId = profile?.id;
 
-  // 1. Data Riwayat Kehadiran Pengguna (100% Real-time dari Database / Context)
+  // 1. Data Riwayat Kehadiran Pengguna dari koleksi `attendances` (sumber yang sama dengan asprak),
+  //    termasuk ABSENT (dibuat server saat sesi ditutup) dan EXCUSED tanpa check-in.
   const attendanceList = useMemo(() => {
-    // Ambil data presensi pengguna yang sedang login
-    const userRecords = attendance
-      .filter((record) => !practitionerId || record.userId === practitionerId)
+    const resolve = (sessionId: string) => {
+      const session = sessions.find((item) => item.id === sessionId);
+      const schedule = session ? schedules.find((item) => item.id === session.scheduleId) : undefined;
+      return { session, schedule };
+    };
+
+    const userRecords = attendances
+      .filter((record) => !practitionerId || record.studentId === practitionerId)
       .flatMap((record) => {
-        const session = sessions.find((item) => item.id === record.sessionId);
-        const schedule = session
-          ? schedules.find((item) => item.id === session.scheduleId)
-          : undefined;
-        return schedule ? [{ record, schedule, session }] : [];
+        const { session, schedule } = resolve(record.sessionId);
+        if (!session || !schedule) return [];
+        const presence = getMyAttendanceStatus(record);
+        if (presence.kind === 'NONE') return [];
+        const statusType: AttendanceStatusType =
+          presence.kind === 'LATE' ? 'terlambat'
+            : presence.kind === 'EXCUSED' ? 'izin'
+            : presence.kind === 'ABSENT' ? 'tidak_hadir'
+            : 'hadir';
+        const status =
+          statusType === 'terlambat' ? 'Terlambat'
+            : statusType === 'izin' ? 'Izin'
+            : statusType === 'tidak_hadir' ? 'Tidak hadir'
+            : 'Hadir';
+        return [{
+          key: record.id,
+          session,
+          schedule,
+          status,
+          statusType,
+          checkedInAt: presence.checkedInAt,
+          lateMinutes: presence.lateMinutes,
+        }];
       });
 
-    // Ambil izin yang telah disetujui (APPROVED) sebagai bagian dari riwayat kehadiran berstatus Izin
+    // Izin disetujui yang belum punya dokumen presensi tetap tampil sebagai Izin
+    const recordedSessionIds = new Set(userRecords.map((item) => item.session.id));
     const approvedLeaves = leaveRequests
       .filter(
         (req) =>
           (!practitionerId || req.userId === practitionerId) &&
-          req.status === 'APPROVED'
+          req.status === 'APPROVED' &&
+          !recordedSessionIds.has(req.sessionId)
       )
       .flatMap((req) => {
-        const session = sessions.find((item) => item.id === req.sessionId);
-        const schedule = session
-          ? schedules.find((item) => item.id === session.scheduleId)
-          : undefined;
-        // Hindari duplikasi jika sudah tercatat presensi
-        const alreadyInAttendance = userRecords.some((r) => r.session?.id === session?.id);
-        if (alreadyInAttendance) return [];
-        return schedule
-          ? [
-              {
-                record: {
-                  id: `leave-att-${req.id}`,
-                  sessionId: req.sessionId,
-                  userId: req.userId,
-                  recordedAt: req.reviewedAt || req.submittedAt,
-                },
-                schedule,
-                session,
-                isApprovedLeave: true,
-              },
-            ]
-          : [];
+        const { session, schedule } = resolve(req.sessionId);
+        if (!session || !schedule) return [];
+        recordedSessionIds.add(session.id);
+        return [{
+          key: `leave-att-${req.id}`,
+          session,
+          schedule,
+          status: 'Izin',
+          statusType: 'izin' as AttendanceStatusType,
+          checkedInAt: undefined as string | undefined,
+          lateMinutes: 0,
+        }];
       });
 
-    const combined = [...userRecords, ...approvedLeaves].sort((a, b) =>
-      b.record.recordedAt.localeCompare(a.record.recordedAt)
-    );
-
-    return combined.map((item) => {
-      if ('isApprovedLeave' in item && item.isApprovedLeave) {
-        return {
-          ...item,
-          status: 'Izin',
-          statusType: 'izin' as AttendanceStatusType,
-        };
-      }
-
-      // Hadir lalu izinnya disetujui: status server EXCUSED, tampil sebagai Izin
-      if ('status' in item.record && item.record.status === 'EXCUSED') {
-        return {
-          ...item,
-          status: 'Izin',
-          statusType: 'izin' as AttendanceStatusType,
-        };
-      }
-
-      // Keterlambatan dari server (toleransi snapshot sesi), sama dengan yang dilihat asprak
-      const isLate = 'isLate' in item.record && item.record.isLate === true;
-
-      const status = isLate ? 'Terlambat' : 'Hadir';
-      const statusType: AttendanceStatusType = isLate ? 'terlambat' : 'hadir';
-
-      return {
-        ...item,
-        status,
-        statusType,
-      };
-    });
-  }, [attendance, sessions, schedules, leaveRequests, practitionerId]);
+    // Urut berdasarkan waktu sesi (terbaru di atas), bukan waktu check-in/review
+    const sessionTime = (item: (typeof userRecords)[number]) =>
+      item.session.startAt || `${item.schedule.date}T${item.schedule.startTime || '00:00'}`;
+    return [...userRecords, ...approvedLeaves].sort((a, b) => sessionTime(b).localeCompare(sessionTime(a)));
+  }, [attendances, sessions, schedules, leaveRequests, practitionerId]);
 
   // Data Kehadiran yang Terfilter Berdasarkan Status
   const filteredAttendanceList = useMemo(() => {
     if (statusFilter === 'ALL') return attendanceList;
-    if (statusFilter === 'HADIR') return attendanceList.filter((item) => item.statusType === 'hadir');
-    if (statusFilter === 'IZIN') return attendanceList.filter((item) => item.statusType === 'izin');
-    if (statusFilter === 'TERLAMBAT') return attendanceList.filter((item) => item.statusType === 'terlambat');
-    return attendanceList;
+    const target = FILTER_TO_STATUS[statusFilter];
+    return attendanceList.filter((item) => item.statusType === target);
   }, [attendanceList, statusFilter]);
+
+  const statusFilterLabel = FILTER_OPTIONS.find((opt) => opt.key === statusFilter)?.label ?? 'Semua';
 
   // 2. Data Riwayat Izin Pengguna (100% Real-time dari Database / Context)
   const leaveList = useMemo(() => {
@@ -323,15 +352,7 @@ export default function PraktikanRiwayatScreen() {
                   onPress={() => setDropdownOpen((prev) => !prev)}
                   activeOpacity={0.7}
                 >
-                  <Text style={styles.statusFilterDropdownText}>
-                    {statusFilter === 'ALL'
-                      ? 'Semua'
-                      : statusFilter === 'HADIR'
-                      ? 'Hadir'
-                      : statusFilter === 'IZIN'
-                      ? 'Izin'
-                      : 'Terlambat'}
-                  </Text>
+                  <Text style={styles.statusFilterDropdownText}>{statusFilterLabel}</Text>
                   <Ionicons
                     name={dropdownOpen ? 'chevron-up' : 'chevron-down'}
                     size={14}
@@ -342,12 +363,7 @@ export default function PraktikanRiwayatScreen() {
                 {/* Dropdown Menu Popup - Langsung di bawah tombol dropdown */}
                 {dropdownOpen && (
                   <View style={styles.dropdownMenu}>
-                    {[
-                      { key: 'ALL', label: 'Semua' },
-                      { key: 'HADIR', label: 'Hadir' },
-                      { key: 'IZIN', label: 'Izin' },
-                      { key: 'TERLAMBAT', label: 'Terlambat' },
-                    ].map((opt) => {
+                    {FILTER_OPTIONS.map((opt) => {
                       const isSelected = statusFilter === opt.key;
                       return (
                         <TouchableOpacity
@@ -357,7 +373,7 @@ export default function PraktikanRiwayatScreen() {
                             isSelected && styles.dropdownMenuItemSelected,
                           ]}
                           onPress={() => {
-                            setStatusFilter(opt.key as AttendanceFilter);
+                            setStatusFilter(opt.key);
                             setDropdownOpen(false);
                           }}
                           activeOpacity={0.7}
@@ -402,13 +418,7 @@ export default function PraktikanRiwayatScreen() {
                 <Ionicons name="funnel-outline" size={44} color="#CBD5E1" />
                 <Text style={styles.emptyTitle}>Tidak Ada Data</Text>
                 <Text style={styles.emptySubtitle}>
-                  {`Tidak ditemukan riwayat kehadiran dengan status "${
-                    statusFilter === 'HADIR'
-                      ? 'Hadir'
-                      : statusFilter === 'IZIN'
-                      ? 'Izin'
-                      : 'Terlambat'
-                  }".`}
+                  {`Tidak ditemukan riwayat kehadiran dengan status "${statusFilterLabel}".`}
                 </Text>
                 <TouchableOpacity
                   style={styles.emptyFilterResetBtn}
@@ -420,25 +430,23 @@ export default function PraktikanRiwayatScreen() {
               </View>
             ) : (
               filteredAttendanceList.map((item, index) => {
-                const title = item.schedule?.title || 'Data tidak ditemukan';
-                const sessionNum = item.schedule?.sessionNumber ?? 1;
-                const dateText = item.record?.recordedAt
-                  ? formatDateIndo(item.record.recordedAt)
-                  : item.schedule?.date
-                  ? formatDateIndo(item.schedule.date)
-                  : 'Data tidak ditemukan';
-                const roomText = item.schedule?.room || 'Lab';
+                const title = getClassTitle(item.schedule);
+                const meetingText = getMeetingLabel(item.schedule.sessionNumber ?? item.session.sessionNumber);
+                // Tanggal sesi (bukan waktu check-in/review); jam check-in sebagai keterangan
+                const dateText = formatDateIndo(item.schedule.date) || EMPTY_VALUE;
+                const checkInTime = formatTimeWib(item.checkedInAt);
+                const roomText = getPlaceLabel(findSessionRoom(item.session, rooms), item.schedule);
 
                 return (
                   <TouchableOpacity
-                    key={`attendance-item-${item.record?.id || index}`}
+                    key={`attendance-item-${item.key || index}`}
                     style={styles.historyCard}
                     onPress={() => handleSessionPress(item.session?.id)}
                     activeOpacity={0.75}
                   >
                     {/* Lab Flask Avatar */}
                     <View style={styles.flaskAvatar}>
-                      <Ionicons name="flask-outline" size={22} color={COLOR_MAROON} />
+                      <Ionicons name={pickCourseIcon(item.schedule?.courseName)} size={22} color={COLOR_MAROON} />
                     </View>
 
                     {/* Info Card: Status di Kanan Atas Se-line dengan Nama Praktikum */}
@@ -454,6 +462,8 @@ export default function PraktikanRiwayatScreen() {
                               ? styles.statusPillHadir
                               : item.statusType === 'terlambat'
                               ? styles.statusPillTerlambat
+                              : item.statusType === 'tidak_hadir'
+                              ? styles.statusPillTidakHadir
                               : styles.statusPillIzin,
                           ]}
                         >
@@ -464,6 +474,8 @@ export default function PraktikanRiwayatScreen() {
                                 ? styles.statusPillTextHadir
                                 : item.statusType === 'terlambat'
                                 ? styles.statusPillTextTerlambat
+                                : item.statusType === 'tidak_hadir'
+                                ? styles.statusPillTextTidakHadir
                                 : styles.statusPillTextIzin,
                             ]}
                           >
@@ -472,7 +484,12 @@ export default function PraktikanRiwayatScreen() {
                         </View>
                       </View>
 
-                      <Text style={styles.sessionSubtitle}>Pertemuan {sessionNum}</Text>
+                      <Text style={styles.sessionSubtitle} numberOfLines={1}>
+                        {meetingText}
+                        {checkInTime
+                          ? `  •  Check-in ${checkInTime}${item.lateMinutes > 0 ? ` (terlambat ${item.lateMinutes} menit)` : ''}`
+                          : ''}
+                      </Text>
                       <Text style={styles.sessionMetaText} numberOfLines={1}>
                         {dateText}  |  {roomText}
                       </Text>
@@ -494,29 +511,38 @@ export default function PraktikanRiwayatScreen() {
               </View>
             ) : (
               leaveList.map((item, index) => {
-                const title = item.schedule?.title || 'Data tidak ditemukan';
-                const sessionNum = item.schedule?.sessionNumber ?? 1;
+                const title = getClassTitle(item.schedule);
+                const meetingText = getMeetingLabel(item.schedule?.sessionNumber ?? item.session?.sessionNumber);
                 const dateText = item.req?.submittedAt
                   ? formatDateIndo(item.req.submittedAt)
                   : item.schedule?.date
                   ? formatDateIndo(item.schedule.date)
-                  : 'Data tidak ditemukan';
+                  : EMPTY_VALUE;
+                const sessionDateText = item.schedule?.date ? formatDateIndo(item.schedule.date) : EMPTY_VALUE;
+                const categoryText = LEAVE_CATEGORY_LABEL[item.req?.category] ?? EMPTY_VALUE;
+                const reviewerNote = (item.req?.reviewNote || item.req?.reviewerNote || '').trim();
 
                 return (
                   <TouchableOpacity
                     key={`leave-item-${item.req?.id || index}`}
                     style={styles.historyCard}
                     onPress={() => {
-                      Alert.alert(
-                        'Detail Izin Praktikum',
-                        `Mata Kuliah: ${title}\nPertemuan: ${sessionNum}\nStatus: ${item.statusText}\nAlasan: ${item.req?.reason || 'Tidak ada keterangan tambahan.'}`
-                      );
+                      const lines = [
+                        `Kelas: ${title}`,
+                        `Pertemuan: ${meetingText}`,
+                        `Tanggal sesi: ${sessionDateText}`,
+                        `Kategori: ${categoryText}`,
+                        `Status: ${item.statusText}`,
+                        `Alasan: ${item.req?.reason || 'Tidak ada keterangan tambahan.'}`,
+                        ...(reviewerNote ? [`Catatan asisten: ${reviewerNote}`] : []),
+                      ];
+                      Alert.alert('Detail Izin Praktikum', lines.join('\n'));
                     }}
                     activeOpacity={0.75}
                   >
                     {/* Lab Flask Avatar */}
                     <View style={styles.flaskAvatar}>
-                      <Ionicons name="flask-outline" size={22} color={COLOR_MAROON} />
+                      <Ionicons name={pickCourseIcon(item.schedule?.courseName)} size={22} color={COLOR_MAROON} />
                     </View>
 
                     {/* Info Card: Status di Kanan Atas Se-line dengan Nama Praktikum */}
@@ -551,10 +577,10 @@ export default function PraktikanRiwayatScreen() {
                       </View>
 
                       <Text style={styles.sessionSubtitle} numberOfLines={1}>
-                        Pertemuan {sessionNum} – {dateText}
+                        {meetingText} – {dateText}
                       </Text>
                       <Text style={styles.sessionMetaText} numberOfLines={1}>
-                        Kategori: {item.req?.category || 'IZIN'}
+                        Kategori: {categoryText}
                       </Text>
                     </View>
                   </TouchableOpacity>
@@ -790,6 +816,12 @@ const styles = StyleSheet.create({
   },
   statusPillTextIzin: {
     color: '#0284C7',
+  },
+  statusPillTidakHadir: {
+    backgroundColor: '#FEE2E2',
+  },
+  statusPillTextTidakHadir: {
+    color: '#DC2626',
   },
 
   /* Izin types */

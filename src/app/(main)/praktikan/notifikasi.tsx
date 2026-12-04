@@ -13,9 +13,13 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useSessionContext } from '@/context/session-context';
 import { useAuth } from '@/context/auth-context';
 import { BatikBackground } from '@/components/common/batik-background';
+import {
+  usePraktikanNotifications,
+  type PraktikanNotificationCategory,
+  type PraktikanNotificationItem,
+} from '@/features/praktikan/use-praktikan-notifications';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -28,17 +32,8 @@ const COLOR_TEXT_DARK = '#1E293B';
 const COLOR_TEXT_MUTED = '#64748B';
 
 type FilterType = 'semua' | 'unread' | 'read';
-type NotificationCategory = 'sesi' | 'jadwal' | 'izin' | 'tagihan' | 'pembayaran';
-
-interface NotificationItem {
-  id: string;
-  title: string;
-  message: string;
-  time: string;
-  category: NotificationCategory;
-  isRead: boolean;
-  targetRoute?: string;
-}
+type NotificationCategory = PraktikanNotificationCategory;
+type NotificationItem = PraktikanNotificationItem;
 
 function formatTimeAgo(dateStr?: string) {
   if (!dateStr) return 'Baru saja';
@@ -64,107 +59,20 @@ function formatTimeAgo(dateStr?: string) {
 export default function PraktikanNotifikasiScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
-  const { sessions, schedules, leaveRequests, fines } = useSessionContext();
   const { profile } = useAuth();
   const [filter, setFilter] = useState<FilterType>('semua');
-  const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => new Set());
   const [refreshing, setRefreshing] = useState(false);
 
-  // Buat notifikasi aktual dari data database
-  const notifications: NotificationItem[] = useMemo(() => {
-    const list: NotificationItem[] = [];
-
-    // 1. Sesi Praktikum yang sedang OPEN
-    sessions
-      .filter((s) => s.status === 'OPEN')
-      .forEach((s) => {
-        const sched = schedules.find((sc) => sc.id === s.scheduleId);
-        const notifId = `notif-sess-${s.id}`;
-        list.push({
-          id: notifId,
-          title: 'Sesi praktikum dibuka',
-          message: `Pendaftaran sesi ${sched?.title || 'Praktikum'} kini sudah dibuka.`,
-          time: s.openedAt ? formatTimeAgo(s.openedAt) : 'Sedang berlangsung',
-          category: 'sesi',
-          isRead: readNotifIds.has(notifId),
-          targetRoute: profile?.role === 'asprak' ? '/' : `/praktikan/${s.id}`,
-        });
-      });
-
-    // 2. Status Pengajuan Izin
-    if (profile?.role === 'asprak') {
-      // Untuk asisten: tampilkan pengajuan izin praktikan yang menunggu keputusan
-      leaveRequests.forEach((l) => {
-        const notifId = `notif-leave-${l.id}`;
-        const isPending = l.status === 'PENDING';
-        list.push({
-          id: notifId,
-          title: isPending ? 'Pengajuan izin baru' : 'Izin telah diproses',
-          message: isPending
-            ? `Pengajuan izin praktikan (${l.category}) menunggu keputusan Anda.`
-            : `Pengajuan izin praktikan (${l.category}) telah berstatus ${l.status}.`,
-          time: formatTimeAgo(l.reviewedAt || l.submittedAt),
-          category: 'izin',
-          isRead: readNotifIds.has(notifId),
-          targetRoute: '/explore',
-        });
-      });
-    } else if (profile?.id) {
-      // Untuk praktikan: tampilkan status izin miliknya sendiri
-      leaveRequests
-        .filter((l) => l.userId === profile.id)
-        .forEach((l) => {
-          const notifId = `notif-leave-${l.id}`;
-          const isApproved = l.status === 'APPROVED';
-          const isRejected = l.status === 'REJECTED';
-          list.push({
-            id: notifId,
-            title: isApproved
-              ? 'Izin disetujui'
-              : isRejected
-              ? 'Izin ditolak'
-              : 'Pengajuan izin terkirim',
-            message: isApproved
-              ? `Pengajuan izin Anda (${l.category}) telah disetujui.`
-              : isRejected
-              ? `Pengajuan izin Anda belum disetujui. ${l.reviewerNote || ''}`.trim()
-              : `Pengajuan izin Anda untuk sesi praktikum sedang ditinjau.`,
-            time: formatTimeAgo(l.reviewedAt || l.submittedAt),
-            category: 'izin',
-            isRead: readNotifIds.has(notifId),
-            targetRoute: '/praktikan/riwayat',
-          });
-        });
-    }
-
-    // 3. Tagihan Denda (khusus Praktikan)
-    if (profile?.id && profile.role === 'praktikan') {
-      fines
-        .filter((f) => !f.userId || f.userId === profile.id)
-        .forEach((f) => {
-          const notifId = `notif-fine-${f.id}`;
-          const isPaid = f.status === 'LUNAS';
-          list.push({
-            id: notifId,
-            title: isPaid ? 'Pembayaran berhasil' : 'Tagihan denda baru',
-            message: isPaid
-              ? `Pembayaran denda sebesar Rp${f.amount.toLocaleString('id-ID')} telah berhasil dikonfirmasi.`
-              : `Terdapat tagihan denda sebesar Rp${f.amount.toLocaleString('id-ID')} untuk ${f.title}.`,
-            time: f.paymentDate || 'Belum dibayar',
-            category: isPaid ? 'pembayaran' : 'tagihan',
-            isRead: readNotifIds.has(notifId),
-            targetRoute: '/praktikan/tagihan',
-          });
-        });
-    }
-
-    return list;
-  }, [sessions, schedules, leaveRequests, fines, profile, readNotifIds]);
-
-  // Hitung jumlah notifikasi belum dibaca
-  const unreadCount = useMemo(() => {
-    return notifications.filter((n) => !n.isRead).length;
-  }, [notifications]);
+  // Sumber notifikasi (K2 opsi b): koleksi `notifications` dari server untuk denda/pembayaran,
+  // ditambah notifikasi turunan sesi dibuka & status izin; status dibaca tersimpan permanen.
+  const {
+    notifications,
+    unreadCount,
+    markAsRead,
+    markAllAsRead,
+    refresh,
+    error,
+  } = usePraktikanNotifications();
 
   // Filter notifikasi sesuai tab aktif
   const filteredNotifications = useMemo(() => {
@@ -179,16 +87,12 @@ export default function PraktikanNotifikasiScreen() {
 
   const onRefresh = () => {
     setRefreshing(true);
-    setTimeout(() => {
-      setRefreshing(false);
-    }, 600);
+    void refresh().finally(() => setRefreshing(false));
   };
 
   // Tandai satu notifikasi sebagai telah dibaca & navigasi opsional
   const handleNotificationPress = (item: NotificationItem) => {
-    if (!item.isRead) {
-      setReadNotifIds((prev) => new Set([...prev, item.id]));
-    }
+    markAsRead(item);
 
     if (item.targetRoute) {
       router.push(item.targetRoute as Href);
@@ -202,7 +106,7 @@ export default function PraktikanNotifikasiScreen() {
       return;
     }
 
-    setReadNotifIds(new Set(notifications.map((n) => n.id)));
+    markAllAsRead();
   };
 
   // Helper render ikon dan background berdasarkan kategori notifikasi
@@ -353,6 +257,11 @@ export default function PraktikanNotifikasiScreen() {
           />
         }
       >
+        {error ? (
+          <Text style={styles.errorText}>
+            Notifikasi tagihan belum bisa dimuat. Tarik ke bawah untuk mencoba lagi.
+          </Text>
+        ) : null}
         {filteredNotifications.length === 0 ? (
           <View style={styles.emptyContainer}>
             <Ionicons name="notifications-off-outline" size={48} color="#CBD5E1" />
@@ -390,7 +299,9 @@ export default function PraktikanNotifikasiScreen() {
                         {item.message}
                       </Text>
                       <Text style={styles.notifTime}>
-                        {item.time}
+                        {item.timestamp
+                          ? formatTimeAgo(item.timestamp)
+                          : item.fallbackTime || 'Baru saja'}
                       </Text>
                     </View>
 
@@ -573,6 +484,13 @@ const styles = StyleSheet.create({
     height: s(8),
     borderRadius: s(4),
     backgroundColor: COLOR_MAROON,
+  },
+
+  errorText: {
+    fontSize: s(12),
+    color: '#B91C1C',
+    textAlign: 'center',
+    marginBottom: s(10),
   },
 
   /* ================= EMPTY STATE ================= */

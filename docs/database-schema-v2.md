@@ -149,6 +149,8 @@ Contoh `rooms/room-lab-a` (koordinat ilustratif, bukan lokasi terverifikasi):
 
 `attendanceConfig`: `gracePeriodMinutes` dan `lateFineAmount`, integer nonnegatif. Nama kelas unik dalam satu course; UI membentuk label lengkap dari course dan kelas. `aslabId` adalah pembuat, bukan kepemilikan akses eksklusif. Lokasi hanya bersumber dari `rooms`. Hentikan mirror `location`, `building`, `latitude`, `longitude`, `radius`, `radiusMeters`, `code` setelah konsumen dimigrasikan.
 
+Hapus kelas = soft delete (`isActive: false`, `updatedAt`). Aplikasi menolak penghapusan selama kelas masih memiliki sesi `SCHEDULED` atau `OPEN`; sesi terjadwal dibatalkan dulu lewat `POST /api/sessions/cancel`. Sesi `CLOSED` dan `CANCELLED` tidak menghalangi, dan riwayatnya tetap tersimpan.
+
 Contoh `labs/lab-bd-a1`:
 
 ```json
@@ -222,7 +224,7 @@ Snapshot:
 - Penutupan menyimpan aktor/waktu dan audit log, serta menyelesaikan ketidakhadiran sesuai kebijakan roster yang disepakati.
 - Penghapusan sesi terjadwal memeriksa dependensi. Jangan menghapus sesi berhistori secara fisik.
 - **Soft delete sesi (V2.2):** `POST /api/sessions/cancel` dengan body `{sessionId}`. Hanya Aslab, hanya sesi `SCHEDULED`, dan ditolak bila sudah ada presensi, denda, atau pengajuan izin yang belum `REJECTED`. Backend mengubah status menjadi `CANCELLED`, mengisi `cancelledAt`/`cancelledBy`/`updatedAt`/`lastUpdatedBy`, dan menulis `session_status_logs` (`SCHEDULED → CANCELLED`) dalam satu transaksi. Dokumen tidak dihapus fisik.
-- Sesi `CANCELLED` tidak ditampilkan di aplikasi, tidak dihitung dalam pemeriksaan bentrok ruangan, tidak dapat dibuka, dan tidak menerima pengajuan izin baru (endpoint izin hanya menerima sesi `SCHEDULED`/`OPEN`). Penjadwalan ulang dengan `labId`/`sessionNumber` yang sama menimpa dokumen `CANCELLED` sehingga field pembatalan hilang.
+- Sesi `CANCELLED` tidak ditampilkan di aplikasi, tidak dihitung dalam pemeriksaan bentrok ruangan, tidak dapat dibuka, dan tidak menerima pengajuan izin baru (endpoint izin hanya menerima sesi `SCHEDULED`/`OPEN` yang `endAt`-nya belum lewat, `startAt`-nya paling lambat 7 hari ke depan, dan praktikan belum memiliki presensi selain `ABSENT` di sesi itu). Penjadwalan ulang dengan `labId`/`sessionNumber` yang sama menimpa dokumen `CANCELLED` sehingga field pembatalan hilang.
 - Kandidat bentrok pada lokasi sama memenuhi `existing.startAt < proposed.endAt && existing.endAt > proposed.startAt`. Query harus mencakup sesi yang mulai sebelum rentang tetapi masih berlangsung. Jika larangan bentrok diwajibkan, gunakan mekanisme atomik untuk mencegah race condition. Backend menolak bentrok secara atomik sesuai bagian 13.
 - Hentikan `assistantId`, `classId`, `scheduleId`, `configSnapshot`, `geofenceSnapshot` setelah semua pembaca/penulis disesuaikan. `asprakId` adalah field penugasan tunggal; aktor aktual disimpan terpisah.
 

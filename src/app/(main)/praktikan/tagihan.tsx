@@ -12,6 +12,14 @@ import {
 } from "@/features/payment/payment-api";
 import type { PaymentDoc } from "@/features/payment/types";
 import { subscribeToCollection } from "@/services/firestore-service";
+import {
+  EMPTY_VALUE,
+  findMyAttendance,
+  getClassTitle,
+  getMeetingLabel,
+  getOnTimeDeadline,
+} from "@/features/praktikan/session-display";
+import { pickCourseIcon } from "@/utils/course-icon";
 import type { FineItem } from "@/types";
 import { Ionicons } from "@expo/vector-icons";
 import { Stack, useLocalSearchParams, useRouter, type Href } from "expo-router";
@@ -56,10 +64,45 @@ function formatRupiah(amount: number) {
   return `Rp${amount.toLocaleString("id-ID")}`;
 }
 
+const MONTH_SHORT_INDO = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+/** "4 Des 2026, 10:05 WIB" dari timestamp ISO; kosong bila tidak valid. */
+function formatDateTimeWib(value?: string | null) {
+  if (!value) return "";
+  const ms = new Date(value).getTime();
+  if (!Number.isFinite(ms)) return "";
+  const iso = new Date(ms + WIB_OFFSET_MS).toISOString();
+  const [year, month, day] = iso.slice(0, 10).split("-").map(Number);
+  return `${day} ${MONTH_SHORT_INDO[month - 1]} ${year}, ${iso.slice(11, 16)} WIB`;
+}
+
+/** "Sen, 4 Des 2026" dari "YYYY-MM-DD" (schedule.date, WIB). */
+function formatDateKey(dateKey?: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey ?? "");
+  if (!match) return "";
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  const day = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"][date.getUTCDay()];
+  return `${day}, ${Number(match[3])} ${MONTH_SHORT_INDO[Number(match[2]) - 1]} ${match[1]}`;
+}
+
+/** Field yang memang ada di dokumen fines tetapi belum tercantum di tipe FineDoc. */
+type FineWithSettlement = FineItem & { waivedAt?: string };
+
+/** Data tampilan denda hasil gabungan fine + sesi + schedule + attendance + payment. */
+interface FineDisplay {
+  title: string;
+  meetingText: string;
+  sessionText: string;
+  toleranceText: string;
+  checkInText: string;
+  settledText: string;
+}
+
 export default function PraktikanTagihanScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
-  const { fines } = useSessionContext();
+  const { fines, sessions, schedules, attendances } = useSessionContext();
   const { profile } = useAuth();
   // ?tab=riwayat membuka tab Riwayat langsung (mis. dari halaman Status Pembayaran)
   const { tab } = useLocalSearchParams<{ tab?: string }>();
@@ -105,13 +148,64 @@ export default function PraktikanTagihanScreen() {
     );
   }, [studentId]);
 
-  // Ambil denda milik praktikan yang sedang login dari database
+  // Ambil denda milik praktikan yang sedang login dari database (field pemilik: studentId)
   const myFines = useMemo(() => {
     if (!profile) return [];
-    return fines.filter(
-      (f) => f.studentId === profile.id || f.userId === profile.id,
-    );
+    return fines.filter((f) => f.studentId === profile.id);
   }, [fines, profile]);
+
+  // Dokumen fines tidak menyimpan judul/sesi/jam check-in: gabungkan dengan sesi,
+  // schedule, attendance, dan payment agar tampilan sama dengan data asprak.
+  const getFineDisplay = useMemo(() => {
+    return (fine: FineItem): FineDisplay => {
+      const session = sessions.find((item) => item.id === fine.sessionId);
+      const schedule = session
+        ? schedules.find((item) => item.id === session.scheduleId)
+        : undefined;
+      const title = getClassTitle(schedule, "Denda praktikum");
+      const meetingText = getMeetingLabel(
+        schedule?.sessionNumber ?? session?.sessionNumber,
+      );
+      const dateText = formatDateKey(schedule?.date);
+      const timeText = schedule?.startTime
+        ? `${schedule.startTime}${schedule.endTime ? `–${schedule.endTime}` : ""}`
+        : "";
+      const sessionText =
+        [meetingText !== EMPTY_VALUE ? meetingText : "", dateText, timeText]
+          .filter(Boolean)
+          .join(" • ") || EMPTY_VALUE;
+
+      const grace = session?.snapshot?.gracePeriodMinutes;
+      const deadline = getOnTimeDeadline(schedule?.startTime, grace ?? 0);
+      const toleranceText =
+        typeof grace === "number" && deadline !== EMPTY_VALUE
+          ? `${deadline} WIB (${grace} menit)`
+          : EMPTY_VALUE;
+
+      const attendance = findMyAttendance(attendances, fine.sessionId, fine.studentId);
+      const checkInTime = formatDateTimeWib(attendance?.checkedInAt);
+      const lateMinutes = Math.max(0, Math.round(attendance?.lateMinutes ?? 0));
+      const checkInText = checkInTime
+        ? `${checkInTime}${lateMinutes > 0 ? ` (terlambat ${lateMinutes} menit)` : ""}`
+        : EMPTY_VALUE;
+
+      const settlement = fine as FineWithSettlement;
+      const successPayment = transactions.find(
+        (p) => p.fineId === fine.id && p.status === "success",
+      );
+      const settledText = formatDateTimeWib(
+        isFineWaived(fine.status)
+          ? settlement.waivedAt
+          : fine.paidAt ?? successPayment?.settledAt,
+      );
+
+      return { title, meetingText, sessionText, toleranceText, checkInText, settledText };
+    };
+  }, [sessions, schedules, attendances, transactions]);
+
+  const selectedDetailDisplay = selectedDetailFine
+    ? getFineDisplay(selectedDetailFine)
+    : null;
 
   // Filter tagihan aktif (Belum dibayar & Menunggu)
   const activeFines = useMemo(() => {
@@ -223,9 +317,10 @@ export default function PraktikanTagihanScreen() {
       return;
     }
 
+    const targetDisplay = getFineDisplay(targetFine);
     Alert.alert(
       "Konfirmasi Pembayaran Denda",
-      `Lakukan pembayaran untuk ${targetFine.title} (${targetFine.courseName}) sebesar ${formatRupiah(targetFine.amount)}?`,
+      `Lakukan pembayaran untuk ${targetDisplay.title} (${targetDisplay.meetingText}) sebesar ${formatRupiah(targetFine.amount)}?`,
       [
         { text: "Batal", style: "cancel" },
         {
@@ -241,9 +336,10 @@ export default function PraktikanTagihanScreen() {
 
   // 2. Bayar Satu-satu (di Dalam Detail Box)
   const handleBayarSingle = (item: FineItem) => {
+    const display = getFineDisplay(item);
     Alert.alert(
       "Konfirmasi Pembayaran",
-      `Bayar denda ${item.title} (${item.courseName}) sebesar ${formatRupiah(item.amount)}?`,
+      `Bayar denda ${display.title} (${display.meetingText}) sebesar ${formatRupiah(item.amount)}?`,
       [
         { text: "Batal", style: "cancel" },
         {
@@ -404,6 +500,7 @@ export default function PraktikanTagihanScreen() {
                   const isPayable = isFineUnpaid(item.status);
                   const isSelected = selectedFine?.id === item.id;
                   const isLast = index === activeFines.length - 1;
+                  const display = getFineDisplay(item);
 
                   return (
                     <React.Fragment key={item.id}>
@@ -442,7 +539,7 @@ export default function PraktikanTagihanScreen() {
                         {/* Flask Avatar */}
                         <View style={styles.flaskAvatar}>
                           <Ionicons
-                            name="flask-outline"
+                            name={pickCourseIcon(display.title)}
                             size={19}
                             color={COLOR_MAROON}
                           />
@@ -451,10 +548,10 @@ export default function PraktikanTagihanScreen() {
                         {/* Info Tengah */}
                         <View style={styles.cardInfoCol}>
                           <Text style={styles.cardTitle} numberOfLines={1}>
-                            {item.title}
+                            {display.title}
                           </Text>
                           <Text style={styles.cardSubtitle} numberOfLines={1}>
-                            {item.courseName}
+                            {display.meetingText}
                           </Text>
                         </View>
 
@@ -533,8 +630,10 @@ export default function PraktikanTagihanScreen() {
                   >
                     <View style={styles.cardInfoCol}>
                       <Text style={styles.cardTitle}>
-                        {myFines.find((fine) => fine.id === payment.fineId)
-                          ?.title ?? "Pembayaran denda"}
+                        {(() => {
+                          const fine = myFines.find((item) => item.id === payment.fineId);
+                          return fine ? getFineDisplay(fine).title : "Pembayaran denda";
+                        })()}
                       </Text>
                       <Text style={styles.cardSubtitle} numberOfLines={1}>
                         {payment.orderId}
@@ -578,6 +677,7 @@ export default function PraktikanTagihanScreen() {
               <View style={styles.groupedListContainer}>
                 {historyFines.map((item, index) => {
                   const isLast = index === historyFines.length - 1;
+                  const display = getFineDisplay(item);
 
                   return (
                     <React.Fragment key={item.id}>
@@ -589,16 +689,16 @@ export default function PraktikanTagihanScreen() {
                         {/* Info Tengah (Tanpa Icon) */}
                         <View style={styles.cardInfoCol}>
                           <Text style={styles.cardTitle} numberOfLines={1}>
-                            {item.title}
+                            {display.title}
                           </Text>
                           <Text style={styles.cardSubtitle} numberOfLines={1}>
-                            {item.courseName}
+                            {display.meetingText}
                           </Text>
-                          {item.paymentDate && (
+                          {display.settledText ? (
                             <Text style={styles.cardDateText}>
-                              {item.paymentDate}
+                              {display.settledText}
                             </Text>
-                          )}
+                          ) : null}
                         </View>
 
                         {/* Kolom Kanan: Nominal & Status Badge */}
@@ -673,8 +773,23 @@ export default function PraktikanTagihanScreen() {
             </View>
 
             {/* Konten Rincian Detail Denda */}
-            {selectedDetailFine && (
+            {selectedDetailFine && selectedDetailDisplay && (
               <View style={styles.modalContent}>
+                {/* Row Kelas */}
+                <View style={styles.detailRow}>
+                  <View style={styles.detailLabelCol}>
+                    <Ionicons
+                      name="school-outline"
+                      size={16}
+                      color={COLOR_TEXT_MUTED}
+                    />
+                    <Text style={styles.detailLabel}>Kelas</Text>
+                  </View>
+                  <Text style={styles.detailValue} numberOfLines={2}>
+                    {selectedDetailDisplay.title}
+                  </Text>
+                </View>
+
                 {/* Row Sesi */}
                 <View style={styles.detailRow}>
                   <View style={styles.detailLabelCol}>
@@ -686,7 +801,7 @@ export default function PraktikanTagihanScreen() {
                     <Text style={styles.detailLabel}>Sesi</Text>
                   </View>
                   <Text style={styles.detailValue} numberOfLines={2}>
-                    {selectedDetailFine.sessionFull}
+                    {selectedDetailDisplay.sessionText}
                   </Text>
                 </View>
 
@@ -701,7 +816,7 @@ export default function PraktikanTagihanScreen() {
                     <Text style={styles.detailLabel}>Batas Toleransi</Text>
                   </View>
                   <Text style={styles.detailValue}>
-                    {selectedDetailFine.tolerance}
+                    {selectedDetailDisplay.toleranceText}
                   </Text>
                 </View>
 
@@ -716,7 +831,7 @@ export default function PraktikanTagihanScreen() {
                     <Text style={styles.detailLabel}>Waktu Check-in</Text>
                   </View>
                   <Text style={[styles.detailValue, { color: "#DC2626" }]}>
-                    {selectedDetailFine.checkInTime}
+                    {selectedDetailDisplay.checkInText}
                   </Text>
                 </View>
 
@@ -731,7 +846,7 @@ export default function PraktikanTagihanScreen() {
                     <Text style={styles.detailLabel}>Alasan</Text>
                   </View>
                   <Text style={styles.detailValue}>
-                    {selectedDetailFine.reason}
+                    {selectedDetailFine.reason || EMPTY_VALUE}
                   </Text>
                 </View>
 
@@ -838,8 +953,12 @@ export default function PraktikanTagihanScreen() {
                       ]}
                     >
                       {isFinePaid(selectedDetailFine.status)
-                        ? `Telah diselesaikan pada ${selectedDetailFine.paymentDate || "Semester Ini"}`
-                        : "Denda telah dibebaskan oleh otoritas laboratorium."}
+                        ? selectedDetailDisplay.settledText
+                          ? `Telah dibayar pada ${selectedDetailDisplay.settledText}`
+                          : "Denda telah dibayar."
+                        : selectedDetailDisplay.settledText
+                          ? `Denda dibebaskan pada ${selectedDetailDisplay.settledText}.`
+                          : "Denda telah dibebaskan oleh otoritas laboratorium."}
                     </Text>
                   </View>
                 )}

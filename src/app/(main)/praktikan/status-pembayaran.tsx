@@ -27,7 +27,9 @@ import { BatikBackground } from '@/components/common/batik-background';
 import { useAuth } from '@/context/auth-context';
 import { chargeFinePayment, openMidtransSnap } from '@/features/payment/payment-api';
 import type { FineDoc, PaymentDoc } from '@/features/payment/types';
+import { EMPTY_VALUE, getMeetingLabel } from '@/features/praktikan/session-display';
 import { firestore } from '@/services/firebase';
+import { formatClassTitle } from '@/utils/class-title';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
@@ -123,7 +125,7 @@ const PREVIEW_FINE: FineDoc = {
   status: 'pending',
   createdAt: '2026-11-24T08:18:00.000Z',
 };
-const PREVIEW_SUMMARY: SummaryInfo = { courseName: 'Basis Data', meetingLabel: 'Pertemuan 3' };
+const PREVIEW_SUMMARY: SummaryInfo = { courseName: 'Basis Data A1', meetingLabel: 'Pertemuan 3' };
 
 export default function StatusPembayaranScreen() {
   const router = useRouter();
@@ -178,8 +180,10 @@ export default function StatusPembayaranScreen() {
     );
   }, [fineId, studentId, previewState]);
 
-  // Info ringkasan: nama mata praktikum & pertemuan dari sesi tagihan
+  // Info ringkasan: judul kelas ("Sistem Operasi A1" = courses.name + labs.name) & pertemuan.
+  // Tidak memakai `session.title` ("Pertemuan N") sebagai cadangan; data kosong → "-".
   const sessionId = fine?.sessionId;
+  const fineLabId = fine?.labId;
   useEffect(() => {
     if (previewState || !sessionId) return;
     let active = true;
@@ -187,19 +191,23 @@ export default function StatusPembayaranScreen() {
       try {
         const sessionSnap = await getDoc(doc(firestore, 'sessions', sessionId));
         const session = sessionSnap.data() as
-          | { title?: string; sessionNumber?: number; courseId?: string }
+          | { sessionNumber?: number; courseId?: string; labId?: string }
           | undefined;
-        let courseName = '-';
-        if (session?.courseId) {
-          const courseSnap = await getDoc(doc(firestore, 'courses', session.courseId));
-          courseName = (courseSnap.data()?.name as string | undefined) ?? '-';
-        }
+        const labId = session?.labId || fineLabId;
+        // Gagal membaca satu dokumen tidak menggagalkan yang lain
+        const labSnap = labId
+          ? await getDoc(doc(firestore, 'labs', labId)).catch(() => null)
+          : null;
+        const labData = labSnap?.data() as { name?: string; courseId?: string } | undefined;
+        const courseId = session?.courseId || labData?.courseId;
+        const courseSnap = courseId
+          ? await getDoc(doc(firestore, 'courses', courseId)).catch(() => null)
+          : null;
+        const courseName = courseSnap?.data()?.name as string | undefined;
         if (!active) return;
         setSummary({
-          courseName: courseName !== '-' ? courseName : session?.title ?? '-',
-          meetingLabel: session?.sessionNumber
-            ? `Pertemuan ${session.sessionNumber}`
-            : session?.title ?? '-',
+          courseName: formatClassTitle(courseName, labData?.name, EMPTY_VALUE),
+          meetingLabel: getMeetingLabel(session?.sessionNumber),
         });
       } catch (err) {
         console.warn('[StatusPembayaran] Gagal memuat info sesi:', err);
@@ -208,7 +216,7 @@ export default function StatusPembayaranScreen() {
     return () => {
       active = false;
     };
-  }, [sessionId, previewState]);
+  }, [sessionId, fineLabId, previewState]);
 
   const latest = useMemo(() => pickLatest(payments), [payments]);
   const viewFine = previewState ? PREVIEW_FINE : fine;

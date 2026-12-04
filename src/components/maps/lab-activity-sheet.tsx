@@ -9,17 +9,14 @@ import {
   ScrollView,
   PanResponder,
   LayoutAnimation,
-  Platform,
-  UIManager,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { UserCoordinates } from '@/hooks/use-location';
 import type { MapRoom } from '@/features/maps/room-map';
 
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
-}
+// LayoutAnimation sudah aktif bawaan di New Architecture (Android & iOS); pemanggilan
+// UIManager.setLayoutAnimationEnabledExperimental tidak lagi diperlukan dan hanya memicu warning.
 
 interface LabActivitySheetProps {
   room: MapRoom;
