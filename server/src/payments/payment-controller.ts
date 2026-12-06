@@ -25,6 +25,7 @@ class PaymentRequestError extends Error {
   }
 }
 
+// Ambil kunci server
 function getMidtransServerKey(): string {
   const key = process.env.MIDTRANS_SERVER_KEY;
   if (!key) {
@@ -33,6 +34,7 @@ function getMidtransServerKey(): string {
   return key;
 }
 
+// Ambil kunci signature
 function getMidtransSignatureSecretKey(): string {
   const key = process.env.MIDTRANS_SIGNATURE_SECRET_KEY;
   if (!key) {
@@ -41,6 +43,7 @@ function getMidtransSignatureSecretKey(): string {
   return key;
 }
 
+// Buat notifikasi pembayaran
 function makePaymentNotification(params: {
   userId: string;
   fineId: string;
@@ -63,7 +66,7 @@ function makePaymentNotification(params: {
   };
 }
 
-/** POST /api/payment/charge — body: { fineId: string } */
+// Proses tagihan pembayaran
 export async function handleChargePayment(req: Request, res: Response) {
   try {
     const studentId = res.locals.authenticatedUserId as string | undefined;
@@ -207,7 +210,7 @@ export async function handleChargePayment(req: Request, res: Response) {
   }
 }
 
-/** POST /api/payment/notification — Midtrans Sandbox webhook */
+// Proses notifikasi Midtrans
 export async function handleMidtransNotification(req: Request, res: Response) {
   try {
     const body = req.body as {
@@ -249,7 +252,6 @@ export async function handleMidtransNotification(req: Request, res: Response) {
       throw new PaymentRequestError('Nominal webhook tidak sesuai dengan transaksi.', 400);
     }
 
-    // The notification signature does not cover transaction_status or fraud_status.
     const verified = await getMidtransTransactionStatus(orderId, getMidtransServerKey());
     if (!matchesPaymentAmount(verified.grossAmount, payment.amount)) {
       throw new PaymentRequestError('Nominal pada Midtrans Status API tidak sesuai.', 409);

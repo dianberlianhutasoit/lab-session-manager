@@ -10,14 +10,12 @@ export type BulkRowDecision = 'accepted' | 'denied';
 
 export interface CourseFormInput {
   name: string;
-  /** Opsional: bila kosong, kode dibuat otomatis dari inisial nama */
   code?: string;
   totalMeetings: number;
   gracePeriodMinutes: number;
   lateFineAmount: number;
 }
 
-/** Form Tambah / Edit Laboratorium (ruangan). */
 export interface RoomFormInput {
   name: string;
   building: string;
@@ -30,7 +28,6 @@ export interface RoomFormInput {
 
 export interface AslabLabFormInput {
   courseId: string;
-  /** Ruangan (rooms) tempat kelas dilaksanakan */
   roomId?: string;
   name: string;
   building: string;
@@ -44,14 +41,11 @@ export interface AslabLabFormInput {
   description?: string;
 }
 
-/** Baris import kelas: nama kelas (mis. A1) + ruangan dari master rooms. */
 export interface BulkLabRow {
   rowId: string;
   rowNumber: number;
   decision: BulkRowDecision;
-  /** Nama kelas, mis. "A1" */
   name: string;
-  /** ID ruangan (rooms); diisi otomatis bila ruangan cocok dengan nama + gedung */
   roomId: string;
   roomName: string;
   building: string;

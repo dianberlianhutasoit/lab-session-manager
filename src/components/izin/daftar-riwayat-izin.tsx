@@ -11,6 +11,7 @@ interface DaftarRiwayatIzinProps {
   permissionsList?: Permission[];
 }
 
+// Format jam WIB
 export function formatTimeWIB(isoDate: string): string {
   try {
     const d = new Date(isoDate);
@@ -40,6 +41,7 @@ export function formatTimeWIB(isoDate: string): string {
   }
 }
 
+// Lencana status izin
 export function StatusBadge({ status }: { status: PermissionStatus }) {
   const isApproved = status === 'APPROVED';
   const isRejected = status === 'REJECTED';
@@ -67,7 +69,9 @@ export function StatusBadge({ status }: { status: PermissionStatus }) {
   );
 }
 
+// Lencana sentimen izin
 export function SentimentBadge({ sentiment }: { sentiment?: SentimentLabel }) {
+  // Ambil warna sentimen
   const getSentimentTheme = () => {
     switch (sentiment) {
       case 'positif':
@@ -92,7 +96,9 @@ export function SentimentBadge({ sentiment }: { sentiment?: SentimentLabel }) {
   );
 }
 
+// Lencana kategori izin
 export function CategoryBadge({ category }: { category: PermissionCategory }) {
+  // Ambil warna kategori
   const getCategoryTheme = () => {
     switch (category) {
       case 'SAKIT':
@@ -119,6 +125,7 @@ export function CategoryBadge({ category }: { category: PermissionCategory }) {
   );
 }
 
+// Daftar riwayat izin
 export function DaftarRiwayatIzin({ permissionsList }: DaftarRiwayatIzinProps) {
   const { permissions, schedules, sessions, currentStudentId } = useSessionContext();
 
@@ -150,7 +157,6 @@ export function DaftarRiwayatIzin({ permissionsList }: DaftarRiwayatIzinProps) {
 
         return (
           <ThemedView key={item.id} type="backgroundElement" style={styles.card}>
-            {/* Header: Course & Status */}
             <View style={styles.cardHeader}>
               <View style={styles.courseCol}>
                 <ThemedText type="smallBold" style={styles.courseCode}>
@@ -163,7 +169,6 @@ export function DaftarRiwayatIzin({ permissionsList }: DaftarRiwayatIzinProps) {
               <StatusBadge status={item.status} />
             </View>
 
-            {/* Schedule Meta */}
             {schedule && (
               <View style={styles.metaRow}>
                 <ThemedText type="small" themeColor="textSecondary">
@@ -172,7 +177,6 @@ export function DaftarRiwayatIzin({ permissionsList }: DaftarRiwayatIzinProps) {
               </View>
             )}
 
-            {/* Reason Text */}
             <View style={styles.reasonBox}>
               <ThemedText type="small" style={styles.reasonLabel}>
                 Alasan Ketidakhadiran:
@@ -182,7 +186,6 @@ export function DaftarRiwayatIzin({ permissionsList }: DaftarRiwayatIzinProps) {
               </ThemedText>
             </View>
 
-            {/* AI Sentiment / Classification Info */}
             <View style={styles.aiBox}>
               <View style={styles.aiHeader}>
                 <ThemedText type="smallBold" style={styles.aiLabel}>
@@ -203,7 +206,6 @@ export function DaftarRiwayatIzin({ permissionsList }: DaftarRiwayatIzinProps) {
               ) : null}
             </View>
 
-            {/* Footer: Timestamp */}
             <View style={styles.cardFooter}>
               <ThemedText type="small" themeColor="textSecondary" style={styles.dateText}>
                 Diajukan pada: {formatTimeWIB(item.createdAt)}

@@ -16,10 +16,7 @@ export interface FineWaiverResult {
   reason: string;
 }
 
-/**
- * Membentuk ID deterministik sesuai kontrak skema Sprint 4:
- * `{sessionId}_{studentId}`.
- */
+// Buat ID gabungan
 export function buildDeterministicId(sessionId: string, studentId: string): string {
   const normalizedSessionId = sessionId.trim();
   const normalizedStudentId = studentId.trim();
@@ -34,25 +31,17 @@ export function buildDeterministicId(sessionId: string, studentId: string): stri
   return `${normalizedSessionId}_${normalizedStudentId}`;
 }
 
-/**
- * ID deterministik dokumen koleksi `attendances`.
- */
+// Buat ID presensi
 export function buildAttendanceId(sessionId: string, studentId: string): string {
   return buildDeterministicId(sessionId, studentId);
 }
 
-/**
- * ID deterministik dokumen koleksi `fines`.
- */
+// Buat ID denda
 export function buildFineId(sessionId: string, studentId: string): string {
   return buildDeterministicId(sessionId, studentId);
 }
 
-/**
- * Membentuk payload tagihan denda (`FineDoc`) secara pure tanpa akses Firestore.
- * - Mengembalikan `null` jika praktikan tepat waktu (`!isLate` atau `lateMinutes <= 0`).
- * - Mengembalikan `null` jika nominal denda pada snapshot bernilai `0`.
- */
+// Buat data denda
 export function createFinePayload(input: CreateFineInput): FineDoc | null {
   const fineAmount = input.configSnapshot.lateFineAmount;
   if (!Number.isFinite(fineAmount) || fineAmount < 0) {
@@ -90,22 +79,12 @@ export function createFinePayload(input: CreateFineInput): FineDoc | null {
   };
 }
 
-/**
- * Menentukan apakah dokumen denda boleh dibebaskan menjadi `waived`.
- * Hanya denda berstatus `unpaid` yang dapat langsung dibebaskan.
- */
+// Cek denda dihapuskan
 export function canWaiveFine(fine: Pick<FineDoc, "status">): boolean {
   return fine.status === "unpaid";
 }
 
-/**
- * Menerapkan aturan pembebasan denda (`waived`) tanpa memodifikasi objek asli
- * dan tanpa mengubah catatan waktu kehadiran.
- * - `unpaid`  -> berubah menjadi `waived` (`allowed: true`)
- * - `paid`    -> ditolak (`allowed: false`, tetap `paid`)
- * - `pending` -> ditolak (`allowed: false`, tetap `pending`)
- * - `waived`  -> tetap `waived` (`allowed: false`)
- */
+// Hapuskan denda
 export function applyFineWaiver(fine: FineDoc): FineWaiverResult {
   if (fine.status === "unpaid") {
     return {

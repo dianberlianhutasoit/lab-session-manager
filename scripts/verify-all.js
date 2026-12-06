@@ -1,23 +1,8 @@
 /* global __dirname */
 
-/**
- * Automated Verification & Business Logic Test Suite
- * Lab Session Manager — Sprint 1, 2, 3
- *
- * Verifies:
- * 1. Geofence & Haversine distance calculation (SRS-03, SRS-04, SRS-07)
- * 2. Room & lab matching logic with dynamic labs and fallback (SRS-07)
- * 3. Attendance validation, session status checks, and duplicate prevention (SRS-04, SRS-05)
- * 4. Session lifecycle transitions & audit logging (SRS-07, SRS-08)
- * 5. On-device AI sentiment & leave category extraction (SRS-12, SRS-13)
- * 6. Push notification payload generation (SRS-15, SRS-16)
- * 7. Firestore security rules completeness check
- */
-
 const fs = require('fs');
 const path = require('path');
 
-// Colors for terminal output
 const green = '\x1b[32m';
 const red = '\x1b[31m';
 const yellow = '\x1b[33m';
@@ -28,6 +13,7 @@ const bold = '\x1b[1m';
 let passedTests = 0;
 let failedTests = 0;
 
+// Catat hasil uji
 function assert(condition, testName, details = '') {
   if (condition) {
     console.log(`  ${green}✔${reset} ${testName}`);
@@ -43,14 +29,13 @@ console.log(`\n${bold}${cyan}===================================================
 console.log(`${bold}${cyan}  LAB SESSION MANAGER — AUTOMATED VERIFICATION SUITE ${reset}`);
 console.log(`${bold}${cyan}====================================================${reset}\n`);
 
-// ----------------------------------------------------
-// 1. Geofence & Haversine Distance (Programmer 1, SRS-03)
-// ----------------------------------------------------
 console.log(`${bold}1. Geofence & Haversine Distance Verification (SRS-03, SRS-04)${reset}`);
 
 const EARTH_RADIUS_METERS = 6_371_000;
 
+// Hitung jarak meter
 function distanceInMeters(lat1, lon1, lat2, lon2) {
+  // Ubah ke radian
   const toRadians = (deg) => (deg * Math.PI) / 180;
   const dLat = toRadians(lat2 - lat1);
   const dLon = toRadians(lon2 - lon1);
@@ -62,30 +47,23 @@ function distanceInMeters(lat1, lon1, lat2, lon2) {
   return Math.round(2 * EARTH_RADIUS_METERS * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine)) * 10) / 10;
 }
 
-// Del Campus Lab 1: 2.38324, 99.14845
 const lab1Lat = 2.38324;
 const lab1Lon = 99.14845;
 const lab1Radius = 30; // 30m
 
-// Test exact same position: distance = 0
 const dZero = distanceInMeters(lab1Lat, lab1Lon, lab1Lat, lab1Lon);
 assert(dZero === 0, 'Distance to identical coordinates is 0 meters');
 
-// Test nearby coordinate inside 30m (~15m offset: ~0.00013 deg lat)
 const nearbyLat = 2.38330;
 const nearbyLon = 99.14848;
 const dNearby = distanceInMeters(lab1Lat, lab1Lon, nearbyLat, nearbyLon);
 assert(dNearby < lab1Radius, `Nearby coordinate within radius (${dNearby}m < ${lab1Radius}m)`);
 
-// Test distant coordinate outside 30m (~100m away)
 const farLat = 2.38420;
 const farLon = 99.14845;
 const dFar = distanceInMeters(lab1Lat, lab1Lon, farLat, farLon);
 assert(dFar > lab1Radius, `Far coordinate exceeds radius (${dFar}m > ${lab1Radius}m)`);
 
-// ----------------------------------------------------
-// 2. Room & Master Lab Matching Logic (SRS-07)
-// ----------------------------------------------------
 console.log(`\n${bold}2. Lab & Room Matching Traceability (SRS-07, SRS-04)${reset}`);
 
 const mockLabs = [
@@ -94,10 +72,12 @@ const mockLabs = [
   { id: 'lab-003', name: 'Lab Jaringan', code: 'LJ-01', building: 'Gedung 7 Lt. 1', latitude: 2.38310, longitude: 99.14825, radius: 35 },
 ];
 
+// Normalkan nama ruangan
 function normalizeRoom(val) {
   return val ? val.trim().toLowerCase() : '';
 }
 
+// Cari kelas ruangan
 function findLabForRoom(labs, room) {
   if (!room || !room.trim()) return undefined;
   const norm = normalizeRoom(room);
@@ -121,16 +101,12 @@ function findLabForRoom(labs, room) {
   });
 }
 
-// Tests:
 assert(findLabForRoom(mockLabs, 'Lab Komputer 1')?.id === 'lab-001', 'Direct exact match returns correct lab ID');
 assert(findLabForRoom(mockLabs, 'lab komputer 1')?.id === 'lab-001', 'Case-insensitive match returns correct lab ID');
 assert(findLabForRoom(mockLabs, 'LK-01')?.id === 'lab-001', 'Match by lab code (LK-01) returns correct lab ID');
 assert(findLabForRoom(mockLabs, 'Ruang Lab Komputer 1 (Lt. 2)')?.id === 'lab-001', 'Fuzzy substring room match returns correct lab ID');
 assert(findLabForRoom(mockLabs, 'Ruang Rapat Gedung 9') === undefined, 'Unregistered room returns undefined');
 
-// ----------------------------------------------------
-// 3. Attendance Validation & Duplicate Prevention (SRS-04, SRS-05)
-// ----------------------------------------------------
 console.log(`\n${bold}3. Attendance Validation & Duplicate Prevention (SRS-04, SRS-05)${reset}`);
 
 const mockSessionOpen = { id: 'sess-001', scheduleId: 'sch-001', status: 'OPEN' };
@@ -138,13 +114,12 @@ const mockSessionClosed = { id: 'sess-002', scheduleId: 'sch-002', status: 'CLOS
 
 let mockAttendanceList = [];
 
+// Simulasi catat presensi
 function recordAttendanceSimulation(session, userId, locationCoords, labs) {
-  // 1. Session status check
   if (session.status !== 'OPEN') {
     throw new Error('Sesi ini sudah ditutup. Presensi tidak dapat dilakukan.');
   }
 
-  // 2. Duplicate prevention (composite key check)
   const alreadyRecorded = mockAttendanceList.some(
     (a) => a.sessionId === session.id && a.userId === userId
   );
@@ -152,7 +127,6 @@ function recordAttendanceSimulation(session, userId, locationCoords, labs) {
     throw new Error('Presensi Anda untuk sesi praktikum ini sudah tercatat sebelumnya.');
   }
 
-  // 3. Geofence validation
   const matchingLab = findLabForRoom(labs, 'Lab Komputer 1');
   if (!matchingLab) {
     throw new Error('Laboratorium tidak ditemukan.');
@@ -169,7 +143,6 @@ function recordAttendanceSimulation(session, userId, locationCoords, labs) {
     throw new Error(`Presensi ditolak: Di luar radius lab (${dist}m > ${matchingLab.radius}m).`);
   }
 
-  // 4. Record attendance
   const record = {
     id: `attendance-${session.id}-${userId}`,
     sessionId: session.id,
@@ -184,7 +157,6 @@ function recordAttendanceSimulation(session, userId, locationCoords, labs) {
   return record;
 }
 
-// Test 3a: Success when OPEN and inside radius
 let record1;
 try {
   record1 = recordAttendanceSimulation(mockSessionOpen, 'user-praktikan-1', { latitude: 2.38324, longitude: 99.14845 }, mockLabs);
@@ -193,7 +165,6 @@ try {
   assert(false, 'Valid attendance should not throw', e.message);
 }
 
-// Test 3b: Prevent double attendance for same user and session
 try {
   recordAttendanceSimulation(mockSessionOpen, 'user-praktikan-1', { latitude: 2.38324, longitude: 99.14845 }, mockLabs);
   assert(false, 'Duplicate attendance should throw');
@@ -201,7 +172,6 @@ try {
   assert(e.message.includes('sudah tercatat'), 'Duplicate attendance correctly rejected');
 }
 
-// Test 3c: Reject attendance when session is CLOSED
 try {
   recordAttendanceSimulation(mockSessionClosed, 'user-praktikan-2', { latitude: 2.38324, longitude: 99.14845 }, mockLabs);
   assert(false, 'Closed session should throw');
@@ -209,7 +179,6 @@ try {
   assert(e.message.includes('ditutup'), 'Closed session attendance correctly rejected');
 }
 
-// Test 3d: Reject attendance when user is far outside radius
 try {
   recordAttendanceSimulation(mockSessionOpen, 'user-praktikan-2', { latitude: 2.39000, longitude: 99.15000 }, mockLabs);
   assert(false, 'Out-of-radius attendance should throw');
@@ -217,14 +186,12 @@ try {
   assert(e.message.includes('luar radius'), 'Out-of-radius attendance correctly rejected');
 }
 
-// ----------------------------------------------------
-// 4. Session Lifecycle & Audit Logs (SRS-07, SRS-08)
-// ----------------------------------------------------
 console.log(`\n${bold}4. Session Lifecycle & Status Audit Logs (SRS-07, SRS-08)${reset}`);
 
 let testSession = { id: 'sess-100', status: 'CLOSED', openedAt: null, closedAt: null };
 let testLogs = [];
 
+// Simulasi ubah status
 function changeSessionStatusSim(session, targetStatus, actorId, actorName) {
   if (session.status === targetStatus) return false;
   const now = new Date().toISOString();
@@ -245,25 +212,21 @@ function changeSessionStatusSim(session, targetStatus, actorId, actorName) {
   return true;
 }
 
-// 4a. Open session
 const opened = changeSessionStatusSim(testSession, 'OPEN', 'asisten-01', 'Kak David');
 assert(opened && testSession.status === 'OPEN' && testSession.openedAt !== null, 'Session opens with timestamp');
 assert(testLogs[0].newStatus === 'OPEN' && testLogs[0].changedByName === 'Kak David', 'Audit log records OPEN transition with actor');
 
-// 4b. Close session
 const closed = changeSessionStatusSim(testSession, 'CLOSED', 'asisten-01', 'Kak David');
 assert(closed && testSession.status === 'CLOSED' && testSession.closedAt !== null, 'Session closes with timestamp');
 assert(testLogs[0].newStatus === 'CLOSED' && testLogs[0].previousStatus === 'OPEN', 'Audit log records CLOSED transition');
 
-// ----------------------------------------------------
-// 5. On-Device AI Classification & Keyword Extraction (SRS-12, SRS-13)
-// ----------------------------------------------------
 console.log(`\n${bold}5. On-Device AI Sentiment & Leave Category Extraction (SRS-12, SRS-13)${reset}`);
 
 const { createSentimentClassifier } = require('../ai/sentiment');
 const modelJson = require('../ai/model-edom.json');
 const classifier = createSentimentClassifier(modelJson);
 
+// Deteksi kategori izin
 function detectLeaveCategory(text) {
   if (!text || typeof text !== 'string') return 'LAINNYA';
   const lower = text.toLowerCase();
@@ -273,28 +236,20 @@ function detectLeaveCategory(text) {
   return 'LAINNYA';
 }
 
-// 5a: SAKIT extraction
 const textSakit = 'Selamat pagi asisten, saya izin tidak hadir karena sedang demam tinggi dan disarankan dokter beristirahat.';
 assert(detectLeaveCategory(textSakit) === 'SAKIT', 'Correctly detects category: SAKIT');
 
-// 5b: DISPENSASI extraction
 const textDispen = 'Mohon izin tidak mengikuti praktikum hari ini karena menjadi delegasi mewakili kampus dalam kompetisi robotika.';
 assert(detectLeaveCategory(textDispen) === 'DISPENSASI', 'Correctly detects category: DISPENSASI');
 
-// 5c: IZIN_AKADEMIK extraction
 const textAkademik = 'Izin tidak bisa hadir praktikum dikarenakan ada jadwal kuliah pengganti dan ujian susulan mata kuliah lain.';
 assert(detectLeaveCategory(textAkademik) === 'IZIN_AKADEMIK', 'Correctly detects category: IZIN_AKADEMIK');
 
-// 5d: Sentiment inference runs without internet or error
 const aiPrediction = classifier(textSakit);
 assert(aiPrediction && typeof aiPrediction.status === 'string', 'Sentiment classifier executes locally and returns status');
 
-// ----------------------------------------------------
-// 6. Push Notification Payload Verification (SRS-15, SRS-16)
-// ----------------------------------------------------
 console.log(`\n${bold}6. Push Notification Payload Traceability (SRS-15, SRS-16)${reset}`);
 
-// Broadcast payload when session is OPEN (SRS-15)
 const mockPushTokens = ['ExponentPushToken[abc123456789]'];
 const openNotification = {
   to: mockPushTokens,
@@ -304,7 +259,6 @@ const openNotification = {
 };
 assert(openNotification.to.length === 1 && openNotification.title.includes('🟢'), 'Session open notification payload valid');
 
-// Personal leave decision notification (SRS-16)
 const leaveNotification = {
   to: 'ExponentPushToken[studentToken123]',
   title: '✅ Izin Praktikum Disetujui',
@@ -313,9 +267,6 @@ const leaveNotification = {
 };
 assert(leaveNotification.title.includes('Disetujui') && leaveNotification.data.screen === '/praktikan/izin', 'Leave decision notification payload valid');
 
-// ----------------------------------------------------
-// 7. Security Rules Completeness Check (firestore.rules)
-// ----------------------------------------------------
 console.log(`\n${bold}7. Firestore Security Rules Integrity (firestore.rules)${reset}`);
 
 const rulesContent = fs.readFileSync(path.join(__dirname, '..', 'firestore.rules'), 'utf-8');
@@ -385,9 +336,6 @@ assert(
   'client cannot create PRESENT attendance records directly'
 );
 
-// ----------------------------------------------------
-// 8. Sprint 4 Dev B: Lateness Calculation & Deterministic Fine Rules
-// ----------------------------------------------------
 console.log(`\n${bold}8. Sprint 4 Dev B: Lateness & Deterministic Fine Rules${reset}`);
 
 const { evaluateCheckInLateness } = require('../src/features/presensi/late-calculation.ts');
@@ -402,23 +350,18 @@ const {
 const sessionStart = '2026-11-25T08:00:00.000Z';
 const graceMinutes = 15;
 
-// 8.1 Check-in sebelum waktu mulai
 const beforeStart = evaluateCheckInLateness(sessionStart, '2026-11-25T07:55:00.000Z', graceMinutes);
 assert(!beforeStart.isLate && beforeStart.lateMinutes === 0, 'Check-in before session start is on time (0 lateMinutes)');
 
-// 8.2 Check-in tepat waktu (dalam batas toleransi)
 const onTime = evaluateCheckInLateness(sessionStart, '2026-11-25T08:10:00.000Z', graceMinutes);
 assert(!onTime.isLate && onTime.lateMinutes === 0, 'Check-in within grace period (08:10) is on time');
 
-// 8.3 Check-in tepat pada batas grace period
 const exactDeadline = evaluateCheckInLateness(sessionStart, '2026-11-25T08:15:00.000Z', graceMinutes);
 assert(!exactDeadline.isLate && exactDeadline.lateMinutes === 0, 'Check-in at exact grace period boundary (08:15) is on time');
 
-// 8.4 Check-in terlambat 30 detik -> ceil = 1 menit
 const late30Sec = evaluateCheckInLateness(sessionStart, '2026-11-25T08:15:30.000Z', graceMinutes);
 assert(late30Sec.isLate && late30Sec.lateMinutes === 1, 'Check-in 30 seconds past grace period rounds up to 1 late minute');
 
-// 8.5 Check-in terlambat beberapa menit (08:16 -> 1m, 08:20 -> 5m)
 const late1Min = evaluateCheckInLateness(sessionStart, '2026-11-25T08:16:00.000Z', graceMinutes);
 const late5Min = evaluateCheckInLateness(sessionStart, '2026-11-25T08:20:00.000Z', graceMinutes);
 assert(
@@ -426,7 +369,6 @@ assert(
   'Check-in late by 1 minute (08:16) and 5 minutes (08:20) computes exact lateMinutes'
 );
 
-// 8.6 Grace period nol
 const zeroGraceOnTime = evaluateCheckInLateness(sessionStart, '2026-11-25T08:00:00.000Z', 0);
 const zeroGraceLate = evaluateCheckInLateness(sessionStart, '2026-11-25T08:00:01.000Z', 0);
 assert(
@@ -434,7 +376,6 @@ assert(
   'Zero grace period marks exact start on time and 1s later as 1 late minute'
 );
 
-// 8.7 Input tanggal tidak valid
 let invalidDateThrew = false;
 try {
   evaluateCheckInLateness('not-a-valid-date', '2026-11-25T08:10:00.000Z', graceMinutes);
@@ -449,7 +390,6 @@ try {
 }
 assert(invalidDateThrew && invalidCheckInThrew, 'Invalid startAt or checkedInAt throws validation error');
 
-// 8.8 Grace period negatif
 let negativeGraceThrew = false;
 try {
   evaluateCheckInLateness(sessionStart, '2026-11-25T08:10:00.000Z', -5);
@@ -458,17 +398,14 @@ try {
 }
 assert(negativeGraceThrew, 'Negative gracePeriodMinutes throws validation error');
 
-// 8.9 ID attendance deterministik
 const attId1 = buildAttendanceId('session-01', 'user-mhs-1');
 const attId2 = buildAttendanceId('session-01', 'user-mhs-1');
 assert(attId1 === 'session-01_user-mhs-1' && attId1 === attId2, 'Attendance ID is deterministic ({sessionId}_{studentId})');
 
-// 8.10 ID fine deterministik
 const fineId1 = buildFineId('session-01', 'user-mhs-1');
 const fineId2 = buildFineId('session-01', 'user-mhs-1');
 assert(fineId1 === 'session-01_user-mhs-1' && fineId1 === fineId2, 'Fine ID is deterministic ({sessionId}_{studentId})');
 
-// 8.11 Denda tidak dibuat untuk praktikan tepat waktu
 const noFineOnTime = createFinePayload({
   sessionId: 'session-01',
   studentId: 'user-mhs-1',
@@ -480,7 +417,6 @@ const noFineOnTime = createFinePayload({
 });
 assert(noFineOnTime === null, 'No fine payload is created when practitioner is on time');
 
-// 8.12 Denda tidak dibuat jika nominal nol
 const noFineZeroAmount = createFinePayload({
   sessionId: 'session-01',
   studentId: 'user-mhs-1',
@@ -492,7 +428,6 @@ const noFineZeroAmount = createFinePayload({
 });
 assert(noFineZeroAmount === null, 'No fine payload is created when lateFineAmount is 0');
 
-// 8.13 Payload denda memiliki nominal, ID, reason, dan status benar
 const unpaidFine = createFinePayload({
   sessionId: 'session-01',
   studentId: 'user-mhs-1',
@@ -511,7 +446,6 @@ assert(
   'Late fine payload contains deterministic ID, snapshot amount, unpaid status, and late minutes reason'
 );
 
-// 8.14 Denda unpaid dapat di-waive tanpa mengubah data kehadiran terlambat
 const attendanceSnapshot = {
   id: attId1,
   sessionId: 'session-01',
@@ -534,7 +468,6 @@ assert(
   'Unpaid fine can be waived while preserving immutable attendance lateness history'
 );
 
-// 8.15 Denda paid tidak dapat di-waive
 const paidFine = { ...unpaidFine, status: 'paid', paidAt: '2026-11-25T10:00:00.000Z' };
 const paidWaiveResult = applyFineWaiver(paidFine);
 assert(
@@ -542,7 +475,6 @@ assert(
   'Paid fine cannot be waived and keeps paid status'
 );
 
-// 8.16 Denda pending tidak dapat di-waive
 const pendingFine = { ...unpaidFine, status: 'pending' };
 const pendingWaiveResult = applyFineWaiver(pendingFine);
 assert(
@@ -550,7 +482,6 @@ assert(
   'Pending fine cannot be waived and keeps pending status'
 );
 
-// 8.17 Denda waived tetap waived
 const alreadyWaivedFine = { ...unpaidFine, status: 'waived' };
 const alreadyWaivedResult = applyFineWaiver(alreadyWaivedFine);
 assert(
@@ -558,15 +489,13 @@ assert(
   'Already waived fine remains waived'
 );
 
-// ----------------------------------------------------
-// 9. Sprint 4 Dev B Stage 3: Snapshot Config & Transaction Helpers
-// ----------------------------------------------------
 console.log(`\n${bold}9. Sprint 4 Dev B Stage 3: Snapshot Config & Transaction Helpers${reset}`);
 
 const { registerHooks } = require('node:module');
 const { pathToFileURL } = require('node:url');
 
 registerHooks({
+  // Arahkan impor modul
   resolve(specifier, context, next) {
     if (specifier.startsWith('@/')) {
       const targetPath = path.join(__dirname, '..', 'src', specifier.slice(2)) + '.ts';
@@ -588,7 +517,6 @@ const {
   prepareLeaveApprovalEffects,
 } = require('../src/features/presensi/services/attendance-fine-helpers.ts');
 
-// 9.1 Copy attendanceConfig dari lab ke configSnapshot saat sesi dibuka
 const customLab = { attendanceConfig: { gracePeriodMinutes: 10, lateFineAmount: 10000 } };
 const copiedSnapshot = resolveSessionConfigSnapshot(customLab, null);
 assert(
@@ -596,7 +524,6 @@ assert(
   'Session configSnapshot copies gracePeriodMinutes and lateFineAmount from lab'
 );
 
-// 9.2 Menolak silent fallback bila lab belum memiliki attendanceConfig
 let missingConfigThrew = false;
 try {
   resolveSessionConfigSnapshot({}, null);
@@ -608,14 +535,12 @@ assert(
   'Session configSnapshot rejects silent fallback when lab config is missing'
 );
 
-// 9.3 Resolusi waktu mulai sesi (startAt) dari jadwal bila startAt sesi kosong
 const resolvedStart = resolveSessionStartAt({}, { date: '2026-11-25', startTime: '08:00' });
 assert(
   resolvedStart === '2026-11-25T01:00:00.000Z',
   'Session startAt resolves schedule date + startTime WIB into valid UTC ISO timestamp'
 );
 
-// 9.4 Check-in tepat waktu menghasilkan PRESENT tanpa denda
 const checkInOnTime = prepareCheckInWithFine({
   sessionId: 'session-01',
   studentId: 'user-mhs-1',
@@ -632,7 +557,6 @@ assert(
   'On-time transactional check-in prepares PRESENT attendance without fine'
 );
 
-// 9.5 Check-in terlambat menghasilkan PRESENT + 1 FineDoc deterministik, dan retry tetap idempoten
 const checkInLate = prepareCheckInWithFine({
   sessionId: 'session-01',
   studentId: 'user-mhs-2',
@@ -671,7 +595,6 @@ assert(
   'Late fine creates a deterministic notification for the billed practitioner'
 );
 
-// 9.6 Approval izin mengubah status menjadi EXCUSED, menjaga riwayat keterlambatan, dan me-waive denda unpaid
 const approvalWithUnpaidFine = prepareLeaveApprovalEffects({
   sessionId: 'session-01',
   studentId: 'user-mhs-2',
@@ -702,9 +625,6 @@ assert(
   'Approved leave without a check-in does not fabricate a check-in timestamp'
 );
 
-// ----------------------------------------------------
-// 10. Sprint 4 Dev B Stage 4: Asprak Dashboard, Roster & Leave Guards
-// ----------------------------------------------------
 console.log(`\n${bold}10. Sprint 4 Dev B Stage 4: Asprak Dashboard, Roster & Leave Guards${reset}`);
 
 const {
@@ -715,7 +635,6 @@ const {
   evaluateLeaveActionState,
 } = require('../src/features/asprak/asprak-dashboard-helpers.ts');
 
-// 10.1 Filter sesi berdasarkan Asprak & validasi otorisasi
 const allMixedSessions = [
   { id: 'sess-a1', assistantId: 'user-asprak-1', asprakId: 'user-asprak-1', status: 'OPEN', openedAt: '2026-11-25T08:00:00Z' },
   { id: 'sess-a2', assistantId: 'user-asprak-1', status: 'CLOSED' },
@@ -730,7 +649,6 @@ assert(
   'Session list strictly filters by assigned Asprak and blocks unauthorized session access'
 );
 
-// 10.2 Tampilan status sesi (SCHEDULED, OPEN, CLOSED)
 assert(
   getEffectiveSessionStatus({ status: 'OPEN', openedAt: '2026-11-25T08:00:00Z' }) === 'OPEN' &&
     getEffectiveSessionStatus({ status: 'SCHEDULED' }) === 'SCHEDULED' &&
@@ -739,7 +657,6 @@ assert(
   'Effective session status accurately differentiates SCHEDULED, OPEN, and CLOSED'
 );
 
-// 10.3 Monitoring attendance & status denda (PRESENT, EXCUSED, ABSENT + unpaid/pending/paid/waived)
 const mockUsersRoster = [
   { id: 'm1', name: 'Andi', email: 'andi@test.com', role: 'praktikan', nim: '2110511001' },
   { id: 'm2', name: 'Budi', email: 'budi@test.com', role: 'praktikan', nim: '2110511002' },
@@ -818,7 +735,6 @@ assert(
   'Historical session roster keeps members at session time after transfer and excludes later/earlier memberships'
 );
 
-// 10.4 Approval & rejection guards untuk fine unpaid, pending, paid, waived + offline/unauthorized/processed
 const pendingReq = { status: 'PENDING' };
 const approvedReq = { status: 'APPROVED' };
 const fineUnpaidEval = evaluateLeaveActionState({
@@ -878,7 +794,6 @@ assert(
   'Leave action evaluator blocks decisions during pending payment and guards processed/offline/unauthorized states'
 );
 
-// 10.5 Pastikan approval izin TIDAK mengubah fine pending/paid, dan REJECTED tidak membebaskan fine unpaid
 const pendingFineGuard = prepareLeaveApprovalEffects({
   sessionId: 'sess-closed',
   studentId: 'm2',
@@ -903,7 +818,6 @@ assert(
   'Leave approval preserves pending and paid fine statuses without waiving them'
 );
 
-// 10.6 Verifikasi pembersihan listener onSnapshot & state loading/error pada UI Asprak
 const exploreSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', '(main)', 'explore.tsx'), 'utf-8');
 const contextSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'context', 'session-context.tsx'), 'utf-8');
 assert(
@@ -917,9 +831,6 @@ assert(
   'Realtime attendance/fine listeners are scoped and cleaned up; schedule UI reflects loading state'
 );
 
-// ----------------------------------------------------
-// 11. Sprint 4 Dev B Stage 5: Full End-to-End Flow & Rules Hardening
-// ----------------------------------------------------
 console.log(`\n${bold}11. Sprint 4 Dev B Stage 5: Full End-to-End Flow & Rules Hardening${reset}`);
 
 const {
@@ -928,7 +839,6 @@ const {
   sprint4SeedLabMembers,
 } = require('../src/features/presensi/seed-sprint4.ts');
 
-// 11.1 End-to-End Dev B simulation menggunakan seed Lab 01 & users
 const e2eLab = sprint4SeedLabs[0];
 const e2eAsprak = sprint4SeedUsers.find((u) => u.role === 'asprak');
 const e2eUsersMapped = sprint4SeedUsers.map((u) => ({
@@ -949,7 +859,6 @@ const e2eSession = {
   openedAt: '2026-11-25T07:55:00.000Z',
 };
 
-// Langkah A: Buka sesi & kunci configSnapshot dari Lab 01 (15 mnt, Rp15.000)
 const e2eSnapshot = requireSessionConfigSnapshot(e2eLab, null);
 assert(
   isAsprakAssignedToSession(e2eSession, e2eAsprak.uid) &&
@@ -959,7 +868,6 @@ assert(
   'E2E Step A: Assigned Asprak opens session and locks lab attendanceConfig snapshot'
 );
 
-// Langkah B: Mahasiswa 1 check-in tepat waktu (08:10), Mahasiswa 2 check-in terlambat (08:25 -> +10 mnt)
 const mhs1CheckIn = prepareCheckInWithFine({
   sessionId: e2eSession.id,
   studentId: 'user-mhs-1',
@@ -997,7 +905,6 @@ assert(
   'E2E Step B: On-time vs late check-in evaluates accurately and creates idempotent deterministic fine'
 );
 
-// Langkah C: Asprak approve izin Mahasiswa 2 -> EXCUSED + denda unpaid di-waive, histori terlambat terjaga
 const mhs2LeaveEval = evaluateLeaveActionState({
   request: { status: 'PENDING' },
   relatedFine: mhs2CheckIn.fineDoc,
@@ -1034,7 +941,6 @@ assert(
   'E2E Step C: Leave approval waives unpaid fine, marks EXCUSED, and updates Asprak roster cleanly'
 );
 
-// 11.2 Verifikasi hardening firestore.rules untuk session_status_logs & fine waiver guard
 assert(
   rulesContent.includes('match /session_status_logs/') &&
     rulesContent.includes("resource.data.status == 'unpaid'") &&
@@ -1043,7 +949,6 @@ assert(
   'firestore.rules matches session_status_logs and prevents waiving paid/pending fines'
 );
 
-// ----------------------------------------------------
 const { normalizeRoomDoc, resolveActiveRoom, resolveImportedRoom, roomMirror } =
   require('../src/utils/attendance-location.ts');
 const roomInput = { name: 'Lab Fisik', building: 'Gedung A', latitude: -7, longitude: 110, radiusMeters: 30,
@@ -1060,8 +965,6 @@ assert(resolveImportedRoom([testRoom], 'room-uji')?.id === testRoom.id &&
   !resolveImportedRoom([testRoom], 'room-hilang', 'lab fisik', 'gedung a'),
   'Bulk resolves an explicit room ID or an unambiguous name and building');
 
-// Summary
-// ----------------------------------------------------
 console.log(`\n${bold}${cyan}====================================================${reset}`);
 console.log(`${bold}Verification Summary: ${green}${passedTests} passed${reset}, ${failedTests > 0 ? `${red}${failedTests} failed` : '0 failed'}`);
 console.log(`${bold}${cyan}====================================================${reset}\n`);

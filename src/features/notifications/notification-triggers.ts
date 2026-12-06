@@ -5,6 +5,7 @@ import type { NotificationDoc, NotificationType } from '@/features/notifications
 
 const NOTIFICATIONS_COLLECTION = 'notifications';
 
+// Buat dokumen notifikasi
 async function createNotificationDoc(params: {
   userId: string;
   title: string;
@@ -26,6 +27,7 @@ async function createNotificationDoc(params: {
   return docRef.id;
 }
 
+// Notifikasi denda baru
 export function notifyFineCreated(params: {
   studentId: string;
   fineId: string;
@@ -46,6 +48,7 @@ export function notifyFineCreated(params: {
   });
 }
 
+// Notifikasi bayar berhasil
 export function notifyPaymentSuccess(params: {
   studentId: string;
   fineId: string;
@@ -65,6 +68,7 @@ export function notifyPaymentSuccess(params: {
   });
 }
 
+// Notifikasi bayar gagal
 export function notifyPaymentFailed(params: {
   studentId: string;
   fineId: string;

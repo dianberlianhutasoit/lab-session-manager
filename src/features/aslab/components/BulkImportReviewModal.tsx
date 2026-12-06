@@ -29,9 +29,9 @@ import type { BulkImportType, BulkLabRow, BulkMemberRow } from '../types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Token warna mengikuti halaman aslab lain (gaya asprak)
 const COLOR_BG = '#FBF9F9';
 const COLOR_MAROON = '#64102A';
 const COLOR_TEXT_DARK = '#1E293B';
@@ -51,13 +51,10 @@ interface BulkImportReviewModalProps {
   users: User[];
   existingLabs?: readonly (Pick<LabDoc, 'id' | 'name' | 'courseId'> & { isActive?: boolean })[];
   targetCourseId?: string;
-  /** Master ruangan aktif & nama praktikum untuk validasi baris kelas */
   labValidationContext?: BulkLabValidationContext;
-  /** Default toleransi & denda dari praktikum target untuk baris baru */
   labDefaults?: { gracePeriodMinutes: number; lateFineAmount: number };
   existingActiveMemberUserIds?: readonly string[];
   courseConflictByUserId?: ReadonlyMap<string, string>;
-  /** Bila diisi, editor hanya menampilkan baris ini (Edit Baris Ini) */
   focusRowId?: string | null;
   onUpdateLabRows: (rows: BulkLabRow[]) => void;
   onUpdateMemberRows: (rows: BulkMemberRow[]) => void;
@@ -67,7 +64,7 @@ interface BulkImportReviewModalProps {
 
 type Decision = 'accepted' | 'denied';
 
-/** Input berlabel kecil untuk mengedit sel baris import. */
+// Kolom isian data
 function FieldInput({
   label,
   flex = 1,
@@ -81,7 +78,7 @@ function FieldInput({
   );
 }
 
-/** Kerangka kartu satu baris: nomor, status, tombol Terima/Tolak, dan daftar error. */
+// Kartu baris impor
 function RowCard({
   rowNumber,
   decision,
@@ -178,6 +175,7 @@ function RowCard({
   );
 }
 
+// Modal tinjau impor
 export function BulkImportReviewModal({
   visible,
   type,
@@ -215,9 +213,11 @@ export function BulkImportReviewModal({
     [labValidationContext?.rooms]
   );
 
+  // Validasi ulang kelas
   const revalidateLabRows = (rows: Omit<BulkLabRow, 'errors'>[]) =>
     validateBulkLabRows(rows, existingLabs, targetCourseId, labValidationContext);
 
+  // Validasi ulang anggota
   const revalidateMemberRows = (rows: Omit<BulkMemberRow, 'errors' | 'matchedUserId' | 'matchedUserName' | 'matchedUserRole'>[]) =>
     validateBulkMemberRows(rows, expectedRole, users, existingActiveMemberUserIds, courseConflictByUserId);
 
@@ -231,6 +231,7 @@ export function BulkImportReviewModal({
     return { total, acceptedCount: accepted.length, acceptedValid, acceptedInvalid, denied };
   }, [isLabMode, labRows, memberRows]);
 
+  // Ubah isian kelas
   const handleLabFieldChange = (
     rowId: string,
     field: keyof Omit<BulkLabRow, 'rowId' | 'rowNumber' | 'decision' | 'errors'>,
@@ -242,7 +243,7 @@ export function BulkImportReviewModal({
     onUpdateLabRows(revalidateLabRows(updated));
   };
 
-  /** Pilih ruangan dari master: nama & gedung ikut dari dokumen rooms. */
+  // Ubah laboratorium kelas
   const handleLabRoomChange = (rowId: string, roomId: string) => {
     const room = labValidationContext?.rooms?.find((item) => item.id === roomId);
     const updated = labRows.map((row) =>
@@ -253,10 +254,12 @@ export function BulkImportReviewModal({
     onUpdateLabRows(revalidateLabRows(updated));
   };
 
+  // Atur keputusan kelas
   const handleLabDecision = (rowId: string, decision: Decision) => {
     onUpdateLabRows(labRows.map((row) => (row.rowId === rowId ? { ...row, decision } : row)));
   };
 
+  // Ubah isian anggota
   const handleMemberFieldChange = (
     rowId: string,
     field: 'userId' | 'email' | 'nim' | 'name',
@@ -268,25 +271,26 @@ export function BulkImportReviewModal({
     onUpdateMemberRows(revalidateMemberRows(updated));
   };
 
+  // Atur keputusan anggota
   const handleMemberDecision = (rowId: string, decision: Decision) => {
     onUpdateMemberRows(
       memberRows.map((row) => (row.rowId === rowId ? { ...row, decision } : row))
     );
   };
 
-  /** Buang baris salah input dari daftar import; sisa baris divalidasi ulang (duplikat ikut diperbarui). */
+  // Hapus baris data
   const handleDeleteRow = (rowId: string) => {
     if (isLabMode) onUpdateLabRows(revalidateLabRows(labRows.filter((row) => row.rowId !== rowId)));
     else onUpdateMemberRows(revalidateMemberRows(memberRows.filter((row) => row.rowId !== rowId)));
     if (focusRowId === rowId) onClose();
   };
 
-  // Mode "Edit Baris Ini": hanya baris terpilih yang ditampilkan
   const visibleLabRows = focusRowId ? labRows.filter((row) => row.rowId === focusRowId) : labRows;
   const visibleMemberRows = focusRowId
     ? memberRows.filter((row) => row.rowId === focusRowId)
     : memberRows;
 
+  // Tambah baris kosong
   const handleAddEmptyRow = () => {
     if (isLabMode) {
       const nextNum = labRows.length + 2;
@@ -317,6 +321,7 @@ export function BulkImportReviewModal({
     }
   };
 
+  // Terima semua valid
   const handleAcceptAllValid = () => {
     setCommitError(null);
     if (isLabMode) {
@@ -333,6 +338,7 @@ export function BulkImportReviewModal({
     }
   };
 
+  // Simpan hasil impor
   const handleCommit = async () => {
     if (summary.acceptedInvalid > 0) {
       setCommitError(
@@ -393,7 +399,6 @@ export function BulkImportReviewModal({
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            {/* Info file & target */}
             <View style={styles.card}>
               <View style={styles.fileRow}>
                 <View style={styles.fileIcon}>
@@ -421,7 +426,6 @@ export function BulkImportReviewModal({
               </View>
             </View>
 
-            {/* Aksi cepat (disembunyikan saat mengedit satu baris) */}
             {focusRowId ? null : (
             <View style={styles.quickRow}>
               <TouchableOpacity
@@ -459,7 +463,6 @@ export function BulkImportReviewModal({
               </View>
             ) : null}
 
-            {/* Daftar baris yang bisa diedit */}
             {isLabMode
               ? visibleLabRows.map((row) => (
                   <RowCard
@@ -557,7 +560,6 @@ export function BulkImportReviewModal({
                 ))}
           </ScrollView>
 
-          {/* Footer simpan */}
           <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, s(12)) }]}>
             <TouchableOpacity
               style={styles.closeBtn}
@@ -568,7 +570,6 @@ export function BulkImportReviewModal({
               <Text style={styles.closeBtnText}>Tutup</Text>
             </TouchableOpacity>
             {focusRowId ? (
-              // Mode satu baris: cukup simpan perubahan baris lalu kembali ke review
               <TouchableOpacity style={styles.confirmBtn} onPress={onClose} activeOpacity={0.85}>
                 <Ionicons name="checkmark" size={20} color="#FFFFFF" />
                 <Text style={styles.confirmBtnText} numberOfLines={1}>
@@ -613,7 +614,6 @@ const styles = StyleSheet.create({
     gap: s(12),
   },
 
-  /* Kartu umum */
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(18),
@@ -627,7 +627,6 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
 
-  /* Info file */
   fileRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -679,7 +678,6 @@ const styles = StyleSheet.create({
     marginTop: s(2),
   },
 
-  /* Aksi cepat */
   quickRow: {
     flexDirection: 'row',
     gap: s(8),
@@ -734,7 +732,6 @@ const styles = StyleSheet.create({
     color: COLOR_TEXT_MUTED,
   },
 
-  /* Kartu baris */
   rowCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(18),
@@ -880,7 +877,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
   },
 
-  /* Footer */
   footer: {
     flexDirection: 'row',
     alignItems: 'center',

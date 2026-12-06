@@ -18,6 +18,7 @@ interface LaboraTopBarProps {
   onProfilePress?: () => void;
 }
 
+// Ikon logo Labora
 export function LaboraLogoIcon({ size = 32 }: { size?: number }) {
   return (
     <View style={[styles.logoCircle, { width: size, height: size, borderRadius: size / 2, overflow: 'hidden' }]}>
@@ -30,6 +31,7 @@ export function LaboraLogoIcon({ size = 32 }: { size?: number }) {
   );
 }
 
+// Bar atas Labora
 export function LaboraTopBar({
   title = 'Beranda',
   subtitle,

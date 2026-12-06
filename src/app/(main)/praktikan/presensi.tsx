@@ -34,8 +34,8 @@ import {
   getMyAttendanceStatus,
 } from "@/features/praktikan/session-display";
 
-// Safe wrapper untuk expo-camera agar aplikasi tidak crash jika native module belum dikompilasi
 let CameraViewComponent: any = null;
+// Hook izin kamera
 let useCameraPermissionsHook: () => [any, () => Promise<{ granted: boolean }>] = () => [
   null,
   async () => ({ granted: false }),
@@ -54,7 +54,6 @@ try {
   isNativeCameraAvailable = false;
 }
 
-/** Format token QR presensi dari server (sama dengan isQrToken di backend). */
 const QR_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 const COLOR_MAROON = "#64102A";
@@ -63,9 +62,9 @@ const COLOR_TEXT_PRIMARY = "#0F172A";
 const COLOR_TEXT_SECONDARY = "#64748B";
 const COLOR_BORDER = "#E2E8F0";
 
+// Format tanggal Indonesia
 function formatDateIndo(dateStr?: string): string {
   if (!dateStr) return EMPTY_VALUE;
-  // "YYYY-MM-DD" (schedule.date, WIB) dibaca sebagai tanggal lokal agar tidak bergeser zona waktu
   const dateObj = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? new Date(`${dateStr}T00:00:00`) : new Date(dateStr);
   if (isNaN(dateObj.getTime())) return dateStr;
   const days = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
@@ -80,11 +79,13 @@ function formatDateIndo(dateStr?: string): string {
   return `${dayName}, ${dayNum} ${monthName} ${year}`;
 }
 
+// Format jam sesi
 function formatTime(timeStr?: string): string {
   if (!timeStr) return "-";
   return timeStr.replace(":", ".");
 }
 
+// Halaman scan presensi
 export default function ScanPresensiScreen() {
   const now = useNow(1000);
   const router = useRouter();
@@ -101,7 +102,6 @@ export default function ScanPresensiScreen() {
   } = useSessionContext();
   const { profile } = useAuth();
 
-  // State hardware & scanner
   const [gpsLoading, setGpsLoading] = useState(true);
   const [permissionStatus, setPermissionStatus] = useState<
     Location.PermissionStatus | "undetermined"
@@ -119,7 +119,6 @@ export default function ScanPresensiScreen() {
   const [cameraFacingBack, setCameraFacingBack] = useState(true);
   const [isScanning, setIsScanning] = useState(false);
 
-  // Animasi Laser Scanner
   const [scanLineAnim] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
@@ -143,8 +142,6 @@ export default function ScanPresensiScreen() {
     return () => loop.stop();
   }, [scanLineAnim]);
 
-  // Sesi dari parameter id; tanpa parameter hanya sesi OPEN yang roster-nya memuat praktikan.
-  // Tidak jatuh ke sesi lain (mis. sesi selesai atau bukan milik praktikan).
   const profileId = profile?.id;
   const session = useMemo(() => {
     if (targetSessionId) {
@@ -159,25 +156,19 @@ export default function ScanPresensiScreen() {
     return schedules.find((sch) => sch.id === session.scheduleId);
   }, [session, schedules]);
 
-  // Nama kelas dari data Firebase, mis. "Sistem Operasi A1" (bukan judul sesi "Pertemuan 1")
   const classTitle = session
     ? formatClassTitle(schedule?.courseName, schedule?.className, "Praktikum")
     : "Tidak ada sesi dibuka";
 
-  // Ruangan & gedung sesi dari data Firebase (rooms/{roomId})
   const room = findSessionRoom(session, rooms);
   const roomName = room?.name || schedule?.roomName;
   const building = room?.building || schedule?.building;
 
   const practitioner = profile;
-  // Semua dokumen attendances (termasuk EXCUSED/ABSENT tanpa check-in): server menolak
-  // check-in bila dokumen presensi sesi ini sudah ada.
   const myPresence = getMyAttendanceStatus(
     findMyAttendance(attendances, session?.id, practitioner?.id)
   );
 
-  // Validasi lokasi & radius: sumber utama snapshot sesi (yang dipakai server saat check-in);
-  // cadangan ruangan sesi (rooms[session.roomId]) bila snapshot belum ada.
   const pinned = session?.snapshot;
   const geofence = useMemo(() => {
     const source = pinned ?? room;
@@ -199,7 +190,6 @@ export default function ScanPresensiScreen() {
 
   const maxRadius = geofence?.radiusMeters ?? null;
 
-  // Inisialisasi pengambilan lokasi real dari GPS
   useEffect(() => {
     let isMounted = true;
     (async () => {
@@ -241,6 +231,7 @@ export default function ScanPresensiScreen() {
     };
   }, []);
 
+  // Ambil lokasi perangkat
   const fetchLocation = useCallback(async () => {
     setGpsLoading(true);
     try {
@@ -267,7 +258,6 @@ export default function ScanPresensiScreen() {
     }
   }, []);
 
-  // Status GPS & Radius
   const isGpsActive =
     permissionStatus === Location.PermissionStatus.GRANTED &&
     gpsServicesEnabled &&
@@ -294,7 +284,7 @@ export default function ScanPresensiScreen() {
       ? "Tercatat Tidak Hadir"
       : "Sudah Presensi";
 
-  // Eksekusi Scan Presensi (Buka Kamera atau Tutup)
+  // Mulai pindai QR
   const handleStartScan = async () => {
     if (!session) {
       Alert.alert(
@@ -357,13 +347,11 @@ export default function ScanPresensiScreen() {
       return;
     }
 
-    // Jika kamera sedang terbuka, tekan tombol ini untuk menutup kamera
     if (isCameraActive) {
       setIsCameraActive(false);
       return;
     }
 
-    // Cek dan minta izin akses kamera perangkat
     if (!cameraPermission?.granted) {
       const permissionResult = await requestCameraPermission();
       if (!permissionResult.granted) {
@@ -375,11 +363,10 @@ export default function ScanPresensiScreen() {
       }
     }
 
-    // Buka kamera perangkat untuk memindai
     setIsCameraActive(true);
   };
 
-  // Callback ketika kamera mendeteksi QR Code secara live
+  // Proses hasil scan
   const handleBarcodeScanned = async ({ data }: { data: string }) => {
     if (isScanning || hasAttended) return;
     setIsScanning(true);
@@ -388,7 +375,6 @@ export default function ScanPresensiScreen() {
       if (!session || !practitioner) return;
       if (!isGpsActive || !currentCoords) throw new Error("Aktifkan GPS dan ambil lokasi perangkat.");
 
-      // Token QR presensi dari server: 43 karakter base64url (32 byte acak)
       const qrToken = (data ?? "").trim();
       if (!QR_TOKEN_PATTERN.test(qrToken)) {
         setIsCameraActive(false);
@@ -431,7 +417,6 @@ export default function ScanPresensiScreen() {
         Alert.alert("Gagal", "QR Code tidak valid atau presensi gagal dicatat.");
       }
     } catch (error) {
-      // Tampilkan alasan dari server, mis. "QR tidak berlaku untuk sesi ini."
       setIsCameraActive(false);
       Alert.alert(
         "Presensi Gagal",
@@ -456,7 +441,6 @@ export default function ScanPresensiScreen() {
       <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* ================= 1. HEADER SEAMLESS BATIK LABORA ================= */}
       <View
         style={[
           styles.headerBackground,
@@ -481,7 +465,6 @@ export default function ScanPresensiScreen() {
             <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
           </TouchableOpacity>
 
-          {/* Center Labora Brand Logo & Title */}
           <View style={styles.headerCenterLogo}>
             <Text style={styles.headerBrandTitle}>Presensi</Text>
           </View>
@@ -490,7 +473,6 @@ export default function ScanPresensiScreen() {
         </View>
       </View>
 
-      {/* ================= 2. BODY KONTEN ================= */}
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
@@ -499,10 +481,8 @@ export default function ScanPresensiScreen() {
         showsVerticalScrollIndicator={false}
       >
 
-        {/* ================= KARTU INFO PRAKTIKUM ================= */}
         <View style={styles.courseCard}>
           <View style={styles.courseHeaderRow}>
-            {/* Ikon sesuai mata praktikum */}
             <View style={styles.courseIconBox}>
               <Ionicons name={pickCourseIconSolid(schedule?.courseName)} size={22} color="#FFFFFF" />
             </View>
@@ -518,7 +498,6 @@ export default function ScanPresensiScreen() {
               </Text>
             </View>
 
-            {/* Status Pill: OPEN / CLOSED */}
             {isOpen ? (
               <View style={styles.badgeOpen}>
                 <Text style={styles.badgeOpenText}>OPEN</Text>
@@ -530,7 +509,6 @@ export default function ScanPresensiScreen() {
             )}
           </View>
 
-          {/* 4 Detail Metadata Praktikum */}
           <View style={styles.metaGrid}>
             <View style={styles.metaItemRow}>
               <Ionicons name="calendar-outline" size={13} color="#64748B" />
@@ -564,10 +542,8 @@ export default function ScanPresensiScreen() {
           </View>
         </View>
 
-        {/* ================= CAMERA / SCANNER VIEWPORT CARD ================= */}
         <View style={styles.cameraViewportCard}>
           {isCameraActive && CameraViewComponent ? (
-            /* Kamera Aktif Perangkat (Live Stream View) */
             <CameraViewComponent
               style={StyleSheet.absoluteFill}
               facing={cameraFacingBack ? "back" : "front"}
@@ -578,15 +554,12 @@ export default function ScanPresensiScreen() {
               onBarcodeScanned={isScanning ? undefined : handleBarcodeScanned}
             />
           ) : (
-            /* Lab Standby Simulation Texture saat kamera belum dibuka */
             <View style={styles.cameraViewportBg}>
               <View style={styles.acrylicStandee}>
-                {/* Standee Header */}
                 <View style={styles.standeeHeader}>
                   <Text style={styles.standeeBrandText}>Labora</Text>
                 </View>
 
-                {/* QR Code Matrix Display */}
                 <View style={styles.qrMatrixContainer}>
                   <View style={styles.qrRow}>
                     <View style={styles.qrEye}><View style={styles.qrEyePupil} /></View>
@@ -605,13 +578,11 @@ export default function ScanPresensiScreen() {
                   </View>
                 </View>
 
-                {/* Standee Footer */}
                 <Text style={styles.standeeFooterText}>Presensi Praktikum</Text>
               </View>
             </View>
           )}
 
-          {/* Viewfinder Frame dengan 4 Corner Brackets & Laser Scanner Overlay - Tepat di Tengah Card */}
           <View style={styles.viewfinderContainer} pointerEvents="none">
             <View style={styles.viewfinderFrame}>
               <View style={[styles.cornerBracket, styles.bracketTopLeft]} />
@@ -619,7 +590,6 @@ export default function ScanPresensiScreen() {
               <View style={[styles.cornerBracket, styles.bracketBottomLeft]} />
               <View style={[styles.cornerBracket, styles.bracketBottomRight]} />
 
-              {/* Animated Horizontal Laser Scanner Line */}
               <Animated.View
                 style={[
                   styles.laserScannerLine,
@@ -633,7 +603,6 @@ export default function ScanPresensiScreen() {
             </View>
           </View>
 
-          {/* Top Floating Instruction Pill */}
           <View style={styles.floatingTopPill}>
             <Ionicons name="qr-code-outline" size={14} color="#FFFFFF" />
             <Text style={styles.floatingTopText}>
@@ -645,10 +614,8 @@ export default function ScanPresensiScreen() {
             </Text>
           </View>
 
-          {/* Senter & putar kamera hanya muncul setelah "Mulai Scan" */}
           {isCameraActive && (
             <>
-              {/* Bottom Left: Flashlight Button */}
               <TouchableOpacity
                 style={[
                   styles.floatingCircleBtn,
@@ -665,7 +632,6 @@ export default function ScanPresensiScreen() {
                 />
               </TouchableOpacity>
 
-              {/* Bottom Right: Flip Camera Button */}
               <TouchableOpacity
                 style={[styles.floatingCircleBtn, styles.btnFlipCamera]}
                 onPress={() => setCameraFacingBack(!cameraFacingBack)}
@@ -677,7 +643,6 @@ export default function ScanPresensiScreen() {
           )}
         </View>
 
-        {/* ================= 1. KARTU VALIDASI LOKASI & RADAR (SESUAI REFERENSI) ================= */}
         <View
           style={[
             styles.radarCard,
@@ -686,7 +651,6 @@ export default function ScanPresensiScreen() {
           ]}
         >
           <View style={styles.radarCardTopRow}>
-            {/* Visual Radar Konsentris dengan Pin Lokasi */}
             <View style={styles.radarGraphicBox}>
               <View
                 style={[
@@ -715,7 +679,6 @@ export default function ScanPresensiScreen() {
               </View>
             </View>
 
-            {/* Header Keterangan Radius & Status Badge */}
             <View style={styles.radarContentCol}>
               <Text style={styles.radarHeaderTitle}>
                 {!isGpsActive
@@ -766,10 +729,8 @@ export default function ScanPresensiScreen() {
             </View>
           </View>
 
-          {/* Garis Pemisah */}
           <View style={styles.radarCardDivider} />
 
-          {/* 2 Metrik Kolom: Jarak dari Lab vs Radius Diizinkan */}
           <View style={styles.radarMetricsRow}>
             <View style={styles.radarMetricCol}>
               <Text style={styles.radarMetricLabel}>Jarak dari Lab</Text>
@@ -792,7 +753,6 @@ export default function ScanPresensiScreen() {
             </View>
           </View>
 
-          {/* Daftar status GPS & Kamera, dipisah garis tipis */}
           <View style={styles.radarCardDivider} />
           <View style={styles.statusListRow}>
             <View style={styles.statusListLabelRow}>
@@ -858,9 +818,7 @@ export default function ScanPresensiScreen() {
           </View>
         </View>
 
-        {/* ================= ACTION BUTTONS ================= */}
         <View style={styles.actionButtonsContainer}>
-          {/* 1. Tombol Mulai Scan / Tutup Kamera */}
           <TouchableOpacity
             style={[
               styles.btnPrimaryScan,
@@ -893,8 +851,6 @@ export default function ScanPresensiScreen() {
 
         </View>
       </ScrollView>
-
-
     </View>
   );
 }
@@ -909,7 +865,6 @@ const styles = StyleSheet.create({
     paddingTop: 14,
   },
 
-  /* ================= 1. HEADER ================= */
   headerBackground: {
     width: "100%",
     backgroundColor: COLOR_MAROON,
@@ -941,7 +896,6 @@ const styles = StyleSheet.create({
     width: 36,
   },
 
-  /* ================= PAGE TITLE ================= */
   pageTitleRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -955,7 +909,6 @@ const styles = StyleSheet.create({
     letterSpacing: 0.2,
   },
 
-  /* ================= KARTU INFO PRAKTIKUM ================= */
   courseCard: {
     backgroundColor: "#FFFFFF",
     borderRadius: 16,
@@ -1039,7 +992,6 @@ const styles = StyleSheet.create({
     fontWeight: "500",
   },
 
-  /* ================= DAFTAR STATUS GPS & KAMERA (di kartu radius) ================= */
   statusListRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1065,7 +1017,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#CBD5E1",
   },
 
-  /* ================= CAMERA / SCANNER VIEWPORT CARD ================= */
   cameraViewportCard: {
     width: "100%",
     height: 310,
@@ -1086,7 +1037,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#1E293B",
   },
 
-  /* Viewfinder Centered Overlay & Frame with 4 Corners */
   viewfinderContainer: {
     position: "absolute",
     top: 0,
@@ -1137,7 +1087,6 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: 8,
   },
 
-  /* Standee Display */
   acrylicStandee: {
     width: 140,
     height: 165,
@@ -1234,7 +1183,6 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
 
-  /* Laser Scanner Line */
   laserScannerLine: {
     position: "absolute",
     left: 10,
@@ -1254,7 +1202,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#FB7185",
   },
 
-  /* Floating Controls */
   floatingTopPill: {
     position: "absolute",
     top: 14,
@@ -1297,7 +1244,6 @@ const styles = StyleSheet.create({
     right: 16,
   },
 
-  /* ================= 1. KARTU VALIDASI LOKASI RADAR ================= */
   radarCard: {
     backgroundColor: "#F0FDF4",
     borderWidth: 1,
@@ -1438,7 +1384,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#CBD5E1",
   },
 
-  /* ================= ACTION BUTTONS ================= */
   actionButtonsContainer: {
     gap: 10,
   },

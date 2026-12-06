@@ -14,7 +14,6 @@ import {
   prepareLeaveApprovalEffects,
 } from "./attendance-fine-helpers";
 
-
 export interface ReviewLeaveAndWaiveFineInput {
   requestId: string;
   decision: Exclude<LeaveStatus, "PENDING">;
@@ -34,13 +33,7 @@ export interface ReviewLeaveAndWaiveFineResult {
   waivedFine: FineDoc | null;
 }
 
-/**
- * Meninjau pengajuan izin praktikan (`APPROVED` / `REJECTED`) di Firestore.
- * Jika disetujui (`APPROVED`), transaksi secara atomik:
- * 1. Mengubah status izin menjadi `APPROVED`.
- * 2. Mencatat/memperbarui `attendances/{sessionId}_{studentId}` menjadi `EXCUSED`.
- * 3. Membebaskan denda (`unpaid` -> `waived`) pada `fines/{sessionId}_{studentId}` bila ada.
- */
+// Tinjau izin praktikan
 export async function firestoreReviewLeaveAndWaiveFineTransaction(
   input: ReviewLeaveAndWaiveFineInput
 ): Promise<ReviewLeaveAndWaiveFineResult> {

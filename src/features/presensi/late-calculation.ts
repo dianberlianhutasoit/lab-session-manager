@@ -9,10 +9,7 @@ export interface LatenessEvaluation {
 
 const MS_PER_MINUTE = 60_000;
 
-/**
- * Mengonversi input timestamp (ISO string, epoch ms, atau Date) menjadi milidetik UTC.
- * Melempar error apabila input tidak valid atau kosong.
- */
+// Ubah waktu milidetik
 export function parseTimestampMs(input: TimestampInput, fieldLabel: string): number {
   if (input instanceof Date) {
     const ms = input.getTime();
@@ -44,10 +41,7 @@ export function parseTimestampMs(input: TimestampInput, fieldLabel: string): num
   throw new Error(`${fieldLabel} tidak valid.`);
 }
 
-/**
- * Menghitung batas waktu toleransi check-in (dalam milidetik UTC):
- * startAt + gracePeriodMinutes.
- */
+// Hitung batas toleransi
 export function computeToleranceDeadlineMs(
   sessionStartAt: TimestampInput,
   gracePeriodMinutes: number
@@ -62,12 +56,7 @@ export function computeToleranceDeadlineMs(
   return startMs + gracePeriodMinutes * MS_PER_MINUTE;
 }
 
-/**
- * Mengevaluasi keterlambatan presensi praktikan berdasarkan timestamp UTC:
- * - Tepat Waktu: checkedInAt <= sessionStartAt + gracePeriodMinutes
- * - Terlambat:   checkedInAt >  sessionStartAt + gracePeriodMinutes
- * - Pembulatan ke atas (Math.ceil) diterapkan untuk selisih positif < 1 menit penuh.
- */
+// Hitung keterlambatan presensi
 export function evaluateCheckInLateness(
   sessionStartAt: TimestampInput,
   checkedInAt: TimestampInput,

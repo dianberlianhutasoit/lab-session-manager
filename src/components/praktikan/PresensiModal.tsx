@@ -7,6 +7,7 @@ interface PresensiModalProps {
   onCancel: () => void;
 }
 
+// Modal hasil presensi
 export default function PresensiModal({
   visible,
   sessionTitle,

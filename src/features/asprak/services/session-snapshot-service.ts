@@ -12,9 +12,7 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 
-/**
- * Listener real-time (`onSnapshot`) untuk daftar hadir Sprint 4 per sesi.
- */
+// Pantau presensi sesi
 export function subscribeToSprint4SessionAttendances(
   sessionId: string,
   onData: (items: AttendanceDoc[]) => void,
@@ -46,9 +44,7 @@ export function subscribeToSprint4SessionAttendances(
   );
 }
 
-/**
- * Listener real-time (`onSnapshot`) untuk daftar tagihan denda (`fines`) per sesi.
- */
+// Pantau denda sesi
 export function subscribeToSprint4SessionFines(
   sessionId: string,
   onData: (items: FineDoc[]) => void,

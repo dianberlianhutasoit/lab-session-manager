@@ -7,6 +7,7 @@ import { ThemedView } from './themed-view';
 
 import { Spacing } from '@/constants/theme';
 
+// Lencana versi web
 export function WebBadge() {
   const scheme = useColorScheme();
 

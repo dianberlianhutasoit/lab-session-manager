@@ -33,9 +33,9 @@ import { formatClassTitle } from '@/utils/class-title';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Token warna mengikuti halaman praktikan (Tagihan)
 const COLOR_BG = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
 const COLOR_TEXT_DARK = '#1E293B';
@@ -77,12 +77,14 @@ interface SummaryInfo {
   meetingLabel: string;
 }
 
+// Format mata uang
 function formatRupiah(amount: number) {
   return `Rp${Math.round(amount)
     .toString()
     .replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
 }
 
+// Format tanggal jam
 function formatDateTime(iso?: string) {
   if (!iso) return '-';
   const d = new Date(iso);
@@ -92,18 +94,13 @@ function formatDateTime(iso?: string) {
   return `${date}, ${time}`;
 }
 
-/** Pembayaran terbaru untuk tagihan ini (berdasarkan waktu dibuat). */
+// Ambil pembayaran terbaru
 function pickLatest(payments: PaymentDoc[]): PaymentDoc | null {
   if (payments.length === 0) return null;
   return [...payments].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
 }
 
-/**
- * Keadaan halaman dari data Firestore:
- * - Berhasil : tagihan `paid` (atau `waived`) / pembayaran terakhir `success`
- * - Menunggu : tagihan `pending` / pembayaran terakhir `pending`
- * - Gagal    : pembayaran terakhir `failed`, atau tagihan kembali `unpaid`
- */
+// Tentukan status tampilan
 function resolveState(fine: FineDoc | null, latest: PaymentDoc | null): ViewState {
   if (fine?.status === 'paid' || fine?.status === 'waived' || latest?.status === 'success') {
     return 'success';
@@ -112,9 +109,6 @@ function resolveState(fine: FineDoc | null, latest: PaymentDoc | null): ViewStat
   return 'failed';
 }
 
-// ================= PRATINJAU (hanya development) =================
-// Buka /praktikan/status-pembayaran?preview=pending|success|failed untuk menguji tampilan
-// tanpa server pembayaran & data Firestore.
 const PREVIEW_FINE: FineDoc = {
   id: 'preview-fine',
   studentId: 'preview',
@@ -127,6 +121,7 @@ const PREVIEW_FINE: FineDoc = {
 };
 const PREVIEW_SUMMARY: SummaryInfo = { courseName: 'Basis Data A1', meetingLabel: 'Pertemuan 3' };
 
+// Halaman status pembayaran
 export default function StatusPembayaranScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -146,7 +141,6 @@ export default function StatusPembayaranScreen() {
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
 
-  // Real-time: dokumen tagihan
   useEffect(() => {
     if (previewState || !fineId) return;
     return onSnapshot(
@@ -162,7 +156,6 @@ export default function StatusPembayaranScreen() {
     );
   }, [fineId, previewState]);
 
-  // Real-time: transaksi untuk tagihan ini (studentId wajib agar sesuai aturan Firestore)
   useEffect(() => {
     if (previewState || !fineId || !studentId) return;
     return onSnapshot(
@@ -180,8 +173,6 @@ export default function StatusPembayaranScreen() {
     );
   }, [fineId, studentId, previewState]);
 
-  // Info ringkasan: judul kelas ("Sistem Operasi A1" = courses.name + labs.name) & pertemuan.
-  // Tidak memakai `session.title` ("Pertemuan N") sebagai cadangan; data kosong → "-".
   const sessionId = fine?.sessionId;
   const fineLabId = fine?.labId;
   useEffect(() => {
@@ -194,7 +185,6 @@ export default function StatusPembayaranScreen() {
           | { sessionNumber?: number; courseId?: string; labId?: string }
           | undefined;
         const labId = session?.labId || fineLabId;
-        // Gagal membaca satu dokumen tidak menggagalkan yang lain
         const labSnap = labId
           ? await getDoc(doc(firestore, 'labs', labId)).catch(() => null)
           : null;
@@ -225,7 +215,7 @@ export default function StatusPembayaranScreen() {
   const meta = STATE_META[state];
   const loading = !previewState && Boolean(fineId) && loadedFineId !== fineId;
 
-  /** Muat ulang data secara manual (cadangan bila pembaruan real-time terlambat). */
+  // Cek status pembayaran
   const handleCheckStatus = useCallback(async () => {
     if (previewState || !fineId || !studentId) return;
     setChecking(true);
@@ -251,7 +241,7 @@ export default function StatusPembayaranScreen() {
     }
   }, [fineId, studentId, previewState]);
 
-  /** Buka kembali halaman Midtrans untuk transaksi yang masih menunggu. */
+  // Lanjutkan pembayaran
   const handleContinue = async () => {
     if (previewState) {
       Alert.alert('Pratinjau', 'Di mode pratinjau, halaman Midtrans tidak dibuka.');
@@ -265,7 +255,7 @@ export default function StatusPembayaranScreen() {
     void handleCheckStatus();
   };
 
-  /** Buat transaksi baru lalu buka halaman Midtrans. */
+  // Ulangi pembayaran
   const handleRetry = async () => {
     if (previewState) {
       Alert.alert('Pratinjau', 'Di mode pratinjau, transaksi baru tidak dibuat.');
@@ -287,17 +277,16 @@ export default function StatusPembayaranScreen() {
     }
   };
 
-  // Kembali ke halaman Tagihan yang sudah ada di tumpukan (tidak membuat salinan baru)
-  // sekaligus memilih tabnya; bila belum ada, halaman ini diganti dengan halaman Tagihan.
+  // Buka halaman tagihan
   const goToTagihan = (tab: 'tagihan' | 'riwayat') =>
     router.dismissTo(`/praktikan/tagihan?tab=${tab}` as Href);
 
+  // Kembali ke sebelumnya
   const goBack = () => {
     if (router.canGoBack()) router.back();
     else goToTagihan('tagihan');
   };
 
-  // Ringkasan tagihan: list per baris, dipisah garis tipis
   const rows: { label: string; value: string }[] = viewFine
     ? [
         { label: 'Mata praktikum', value: viewSummary?.courseName ?? '-' },
@@ -322,7 +311,6 @@ export default function StatusPembayaranScreen() {
       <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* ================= HEADER BATIK ================= */}
       <View style={[styles.headerBackground, { paddingTop: Math.max(insets.top, s(20)) + s(10) }]}>
         <BatikBackground />
         <View style={styles.headerContentRow}>
@@ -364,7 +352,6 @@ export default function StatusPembayaranScreen() {
             </View>
           ) : null}
 
-          {/* Ikon & judul keadaan */}
           <View style={[styles.stateIconOuter, { backgroundColor: meta.soft }]}>
             <View style={[styles.stateIconInner, { borderColor: meta.color }]}>
               <Ionicons name={meta.icon} size={s(34)} color={meta.color} />
@@ -373,7 +360,6 @@ export default function StatusPembayaranScreen() {
           <Text style={styles.stateTitle}>{meta.title}</Text>
           <Text style={styles.stateSubtitle}>{meta.subtitle}</Text>
 
-          {/* Info tambahan per keadaan */}
           {state === 'pending' ? (
             <View style={[styles.infoBox, styles.infoBoxPending]}>
               <Ionicons name="alert-circle-outline" size={18} color={COLOR_MAROON} />
@@ -392,7 +378,6 @@ export default function StatusPembayaranScreen() {
             </View>
           ) : null}
 
-          {/* Ringkasan tagihan */}
           <View style={styles.summaryCard}>
             {rows.map((row, idx) => (
               <View key={row.label} style={[styles.summaryRow, idx > 0 && styles.summaryDivider]}>
@@ -416,7 +401,6 @@ export default function StatusPembayaranScreen() {
             </View>
           ) : null}
 
-          {/* Aksi */}
           <View style={styles.actions}>
             {state === 'pending' ? (
               <>
@@ -483,13 +467,11 @@ export default function StatusPembayaranScreen() {
 }
 
 const styles = StyleSheet.create({
-  // Latar polos tanpa sekat agar header batik menyambung mulus ke konten
   screen: {
     flex: 1,
     backgroundColor: COLOR_BG,
   },
 
-  /* Header (sama dengan halaman Tagihan) */
   headerBackground: {
     width: '100%',
     backgroundColor: COLOR_MAROON,
@@ -539,7 +521,6 @@ const styles = StyleSheet.create({
     color: '#92400E',
   },
 
-  /* Ikon keadaan */
   stateIconOuter: {
     width: s(96),
     height: s(96),
@@ -570,7 +551,6 @@ const styles = StyleSheet.create({
     lineHeight: s(19),
   },
 
-  /* Kotak info */
   infoBox: {
     alignSelf: 'stretch',
     flexDirection: 'row',
@@ -596,7 +576,6 @@ const styles = StyleSheet.create({
     color: COLOR_TEXT_DARK,
   },
 
-  /* Ringkasan */
   summaryCard: {
     alignSelf: 'stretch',
     marginTop: s(16),
@@ -648,7 +627,6 @@ const styles = StyleSheet.create({
     color: '#15803D',
   },
 
-  /* Aksi */
   actions: {
     alignSelf: 'stretch',
     marginTop: s(22),
@@ -687,7 +665,6 @@ const styles = StyleSheet.create({
     color: COLOR_MAROON,
   },
 
-  /* Keadaan khusus */
   centerBox: {
     flex: 1,
     alignItems: 'center',

@@ -22,6 +22,7 @@ interface NotificationVisualConfig {
   badgeText: string;
 }
 
+// Ambil gaya notifikasi
 function getVisualConfig(type: NotificationType): NotificationVisualConfig {
   switch (type) {
     case "fine_created":
@@ -63,6 +64,7 @@ function getVisualConfig(type: NotificationType): NotificationVisualConfig {
   }
 }
 
+// Format waktu notifikasi
 function formatNotificationTime(isoString: string): string {
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) {
@@ -92,6 +94,7 @@ function formatNotificationTime(isoString: string): string {
   });
 }
 
+// Item daftar notifikasi
 export function NotificationItem({
   notification,
   onPress,

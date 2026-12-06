@@ -29,11 +29,7 @@ export interface UseLocationResult {
   requestPermission: () => Promise<boolean>;
 }
 
-/**
- * Hook geolocation reaktif untuk SRS-02 & SRS-09
- * Mendukung permintaan izin lokasi, perolehan posisi awal, dan pembaruan real-time (watchPositionAsync)
- * Dilengkapi pembersihan subscription saat unmount untuk efisiensi baterai.
- */
+// Hook lokasi perangkat
 export function useLocation(
   options: UseLocationOptions = {},
 ): UseLocationResult {
@@ -57,7 +53,7 @@ export function useLocation(
   );
   const isMountedRef = useRef<boolean>(true);
 
-  // Fungsi untuk meminta izin akses lokasi perangkat
+  // Minta izin lokasi
   const requestPermission = useCallback(async (): Promise<boolean> => {
     try {
       setError(null);
@@ -82,7 +78,7 @@ export function useLocation(
     }
   }, []);
 
-  // Periksa apakah layanan GPS / lokasi aktif
+  // Cek layanan lokasi
   const checkServicesAndPermissions =
     useCallback(async (): Promise<boolean> => {
       try {
@@ -116,7 +112,7 @@ export function useLocation(
       }
     }, [requestPermission]);
 
-  // Fungsi untuk mendapatkan posisi saat ini (one-shot refresh)
+  // Perbarui lokasi
   const refreshLocation = useCallback(async () => {
     try {
       setIsLoading(true);
@@ -154,10 +150,10 @@ export function useLocation(
     }
   }, [accuracy, checkServicesAndPermissions]);
 
-  // Inisialisasi watchPositionAsync
   useEffect(() => {
     isMountedRef.current = true;
 
+    // Mulai pantau lokasi
     async function startWatch() {
       setIsLoading(true);
       const ready = await checkServicesAndPermissions();
@@ -167,7 +163,6 @@ export function useLocation(
       }
 
       try {
-        // Ambil posisi awal terlebih dahulu agar UI segera mendapatkan koordinat
         const initialPos = await Location.getCurrentPositionAsync({ accuracy });
         if (isMountedRef.current) {
           setLocation({

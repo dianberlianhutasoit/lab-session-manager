@@ -1,5 +1,6 @@
 import type { CanonicalSession, Schedule, Session } from '@/types';
 
+// Buat ID sesi
 export function sessionDocumentId(labId: string, sessionNumber: number) {
   if (!labId || labId.includes('/') || !Number.isInteger(sessionNumber) || sessionNumber < 1 || sessionNumber > 50) {
     throw new Error('Nomor pertemuan harus 1–50 dan kelas wajib valid.');
@@ -7,6 +8,7 @@ export function sessionDocumentId(labId: string, sessionNumber: number) {
   return `${labId}_p${sessionNumber}`;
 }
 
+// Validasi waktu sesi
 export function validateSessionTimes(startAt: string, endAt: string) {
   const start = new Date(startAt);
   const end = new Date(endAt);
@@ -16,7 +18,7 @@ export function validateSessionTimes(startAt: string, endAt: string) {
   }
 }
 
-/** View adapter only. No legacy keys are written for V2 sessions. */
+// Sesuaikan data sesi
 export function adaptSession(id: string, stored: Partial<CanonicalSession> & Partial<Session>): Session {
   if (!stored.roomId) return { ...stored, id } as Session;
   return {
@@ -26,7 +28,6 @@ export function adaptSession(id: string, stored: Partial<CanonicalSession> & Par
   } as Session;
 }
 
-/** Identitas tampilan sesi dari master data (courses, labs, rooms). */
 export interface SessionViewContext {
   courseCode: string;
   labName: string;
@@ -35,13 +36,11 @@ export interface SessionViewContext {
   building?: string;
 }
 
-/**
- * `title`/`room` dipertahankan untuk konsumen lama (judul sesi & nama kelas);
- * `courseName`, `roomName`, `building` adalah identitas yang ditampilkan ke pengguna.
- */
+// Ubah ke jadwal
 export function sessionScheduleView(session: Session, context: SessionViewContext): Schedule | null {
   const { courseCode, labName, courseName, roomName, building } = context;
   if (!session.roomId || !session.startAt || !session.endAt) return null;
+  // Ubah ke WIB
   const wib = (iso: string) => new Date(Date.parse(iso) + 7 * 3600000).toISOString();
   if (!Number.isFinite(Date.parse(session.startAt)) || !Number.isFinite(Date.parse(session.endAt))) return null;
   const start = wib(session.startAt);

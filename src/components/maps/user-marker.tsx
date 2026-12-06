@@ -7,6 +7,7 @@ interface UserMarkerProps {
   location: UserCoordinates;
 }
 
+// Penanda lokasi pengguna
 export const UserMarker = React.memo(function UserMarker({ location }: UserMarkerProps) {
   const pulseAnim = useRef(new Animated.Value(1)).current;
 

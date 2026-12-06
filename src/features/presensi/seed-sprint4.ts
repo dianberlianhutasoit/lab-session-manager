@@ -7,11 +7,6 @@ import type {
   UserDoc,
 } from "@/types";
 
-/**
- * Seed Data Hari Pertama Sprint 4 (Sesuai Kontrak Bagian 5)
- * Memungkinkan Dev B dan anggota tim menguji skema Sprint 4 secara mandiri
- * tanpa harus menunggu fitur Dev A atau Dev C selesai terlebih dahulu.
- */
 export const sprint4SeedUsers: UserDoc[] = [
   {
     uid: "user-aslab-1",

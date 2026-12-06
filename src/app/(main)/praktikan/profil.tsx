@@ -21,9 +21,9 @@ import { firebaseAuth } from '@/services/firebase';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Color tokens matching modern brand system
 const COLOR_BG = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
 const COLOR_BUTTON = '#791636';
@@ -37,6 +37,7 @@ interface MenuItem {
   onPress: () => void;
 }
 
+// Halaman profil praktikan
 export default function PraktikanProfilScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
@@ -52,6 +53,7 @@ export default function PraktikanProfilScreen() {
   const displayRole =
     profile?.role === 'asprak' ? 'Asisten Praktikum' : 'Praktikan';
 
+  // Proses keluar akun
   const handleConfirmLogout = async () => {
     try {
       setIsLoggingOut(true);
@@ -63,7 +65,7 @@ export default function PraktikanProfilScreen() {
     }
   };
 
-  /** Kirim email reset kata sandi lewat Firebase Auth ke email akun yang sedang masuk. */
+  // Kirim tautan reset
   const handleSendResetLink = async () => {
     const email = profile?.email?.trim();
     if (!email) {
@@ -159,7 +161,6 @@ export default function PraktikanProfilScreen() {
       <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* ================= 1. HEADER BATIK ================= */}
       <View
         style={[
           styles.headerBackground,
@@ -173,7 +174,6 @@ export default function PraktikanProfilScreen() {
         </View>
       </View>
 
-      {/* ================= 2. CONTENT ================= */}
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
@@ -181,7 +181,6 @@ export default function PraktikanProfilScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* ================= PROFILE CARD ================= */}
         <View style={styles.profileCard}>
           <View style={styles.avatarWrap}>
             <View style={styles.avatarCircle}>
@@ -191,7 +190,6 @@ export default function PraktikanProfilScreen() {
                 resizeMode="cover"
               />
             </View>
-            {/* Tombol ubah foto disembunyikan: fitur unggah foto belum tersedia (PF2) */}
           </View>
 
           <View style={styles.userInfoCol}>
@@ -211,7 +209,6 @@ export default function PraktikanProfilScreen() {
           </View>
         </View>
 
-        {/* ================= MENU LIST CARD (INSET GROUPED) ================= */}
         <View style={styles.menuGroupCard}>
           {menuItems.map((item, index) => {
             const isLast = index === menuItems.length - 1;
@@ -238,7 +235,6 @@ export default function PraktikanProfilScreen() {
           })}
         </View>
 
-        {/* ================= LOGOUT BUTTON ================= */}
         <TouchableOpacity
           style={styles.logoutBtn}
           onPress={() => setShowLogoutModal(true)}
@@ -249,7 +245,6 @@ export default function PraktikanProfilScreen() {
         </TouchableOpacity>
       </ScrollView>
 
-      {/* ================= MODAL KONFIRMASI KELUAR ================= */}
       <Modal
         visible={showLogoutModal}
         transparent
@@ -268,7 +263,6 @@ export default function PraktikanProfilScreen() {
             ]}
             onStartShouldSetResponder={() => true}
           >
-            {/* Tombol Tutup X */}
             <TouchableOpacity
               style={styles.modalCloseIconBtn}
               onPress={() => setShowLogoutModal(false)}
@@ -307,7 +301,6 @@ export default function PraktikanProfilScreen() {
         </TouchableOpacity>
       </Modal>
 
-      {/* ================= MODAL TENTANG LABORA ================= */}
       <Modal
         visible={showAboutModal}
         transparent
@@ -359,7 +352,6 @@ const styles = StyleSheet.create({
     gap: s(14),
   },
 
-  /* ================= 1. HEADER ================= */
   headerBackground: {
     width: '100%',
     backgroundColor: COLOR_MAROON,
@@ -381,7 +373,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= PROFILE CARD ================= */
   profileCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(16),
@@ -455,7 +446,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= MENU GROUP CARD ================= */
   menuGroupCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(16),
@@ -493,7 +483,6 @@ const styles = StyleSheet.create({
     marginLeft: s(54),
   },
 
-  /* ================= LOGOUT BUTTON ================= */
   logoutBtn: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(14),
@@ -513,7 +502,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= MODAL BACKDROP & DIALOG ================= */
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.45)',
@@ -592,7 +580,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= ABOUT DIALOG ================= */
   aboutDialogCard: {
     width: '100%',
     maxWidth: s(340),

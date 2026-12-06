@@ -1,9 +1,6 @@
 import { useEffect, useState } from 'react';
 
-/**
- * Waktu saat ini (epoch ms) yang diperbarui berkala, agar perhitungan
- * berbasis waktu (sesi berikutnya, notifikasi terbaru) tetap murni saat render.
- */
+// Hook waktu sekarang
 export function useNow(intervalMs = 60 * 1000): number {
   const [now, setNow] = useState(() => Date.now());
 

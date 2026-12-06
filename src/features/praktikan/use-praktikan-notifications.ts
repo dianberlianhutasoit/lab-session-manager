@@ -1,12 +1,3 @@
-/**
- * Daftar notifikasi halaman /praktikan/notifikasi (keputusan K2 opsi b, docs/audit-v1.md):
- * - Denda & pembayaran: koleksi `notifications` yang ditulis server (fine_created,
- *   payment_success, payment_failed); status dibaca tersimpan di Firestore.
- * - Sesi dibuka & status izin: diturunkan dari data real-time (server belum menulis
- *   notifikasinya); status dibaca tersimpan di perangkat.
- *
- * Dipakai halaman notifikasi dan badge lonceng beranda agar jumlah belum dibaca sama.
- */
 import { useCallback, useMemo } from 'react';
 
 import { useAuth } from '@/context/auth-context';
@@ -23,14 +14,11 @@ export interface PraktikanNotificationItem {
   id: string;
   title: string;
   message: string;
-  /** ISO timestamp untuk urutan & label waktu; kosong bila tidak diketahui. */
   timestamp: string;
-  /** Label waktu cadangan bila timestamp kosong. */
   fallbackTime?: string;
   category: PraktikanNotificationCategory;
   isRead: boolean;
   targetRoute?: string;
-  /** `server` = dokumen koleksi notifications; `derived` = turunan di aplikasi. */
   source: 'server' | 'derived';
 }
 
@@ -41,16 +29,19 @@ const LEAVE_CATEGORY_LABEL: Record<LeaveCategory, string> = {
   LAINNYA: 'Lainnya',
 };
 
+// Label kategori izin
 function leaveCategoryLabel(category: string | undefined) {
   return (category && LEAVE_CATEGORY_LABEL[category as LeaveCategory]) || 'Izin';
 }
 
+// Format mata uang
 function formatRupiah(amount: unknown) {
   return typeof amount === 'number' && Number.isFinite(amount)
     ? `Rp${amount.toLocaleString('id-ID')}`
     : '';
 }
 
+// Hook notifikasi praktikan
 export function usePraktikanNotifications() {
   const { profile } = useAuth();
   const { sessions, schedules, leaveRequests, fines } = useSessionContext();
@@ -60,7 +51,7 @@ export function usePraktikanNotifications() {
   const isAsprak = profile?.role === 'asprak';
   const isPraktikan = profile?.role === 'praktikan';
 
-  /** "Sistem Operasi A1 · Pertemuan 3" dari sessionId; kosong bila sesi tidak dimuat. */
+  // Deskripsi sesi notifikasi
   const describeSession = useCallback(
     (sessionId: unknown) => {
       if (typeof sessionId !== 'string' || !sessionId) return '';
@@ -77,7 +68,6 @@ export function usePraktikanNotifications() {
   const notifications = useMemo<PraktikanNotificationItem[]>(() => {
     const list: PraktikanNotificationItem[] = [];
 
-    // 1. Sesi praktikum yang sedang dibuka (turunan)
     sessions
       .filter((session) => session.status === 'OPEN')
       .forEach((session) => {
@@ -96,7 +86,6 @@ export function usePraktikanNotifications() {
         });
       });
 
-    // 2. Status pengajuan izin (turunan)
     if (isAsprak) {
       leaveRequests.forEach((leave) => {
         const id = `notif-leave-${leave.id}`;
@@ -143,7 +132,6 @@ export function usePraktikanNotifications() {
         });
     }
 
-    // 3. Denda & pembayaran dari koleksi notifications (server), khusus praktikan
     if (isPraktikan) {
       serverNotifications.notifications.forEach((doc: NotificationDoc) => {
         const data = doc.data ?? {};
@@ -180,7 +168,6 @@ export function usePraktikanNotifications() {
       });
     }
 
-    // Terbaru di atas; item tanpa timestamp (mis. sesi berlangsung tanpa openedAt) paling atas
     return list.sort((a, b) => {
       if (!a.timestamp || !b.timestamp) return a.timestamp ? 1 : b.timestamp ? -1 : 0;
       return b.timestamp.localeCompare(a.timestamp);
@@ -204,6 +191,7 @@ export function usePraktikanNotifications() {
 
   const { markAsRead: markServerRead, markAllAsRead: markAllServerRead } = serverNotifications;
 
+  // Tandai sudah dibaca
   const markAsRead = useCallback(
     (item: PraktikanNotificationItem) => {
       if (item.isRead) return;
@@ -213,6 +201,7 @@ export function usePraktikanNotifications() {
     [markRead, markServerRead]
   );
 
+  // Tandai semua dibaca
   const markAllAsRead = useCallback(() => {
     markRead(notifications.filter((item) => item.source === 'derived').map((item) => item.id));
     if (isPraktikan) void markAllServerRead();

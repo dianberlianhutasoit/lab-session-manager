@@ -22,6 +22,7 @@ interface SessionFilterHeaderProps {
   };
 }
 
+// Header filter sesi
 export function SessionFilterHeader({
   assistants,
   selectedAssistantId,
@@ -33,7 +34,6 @@ export function SessionFilterHeader({
 }: SessionFilterHeaderProps) {
   return (
     <View style={styles.container}>
-      {/* Stats Counter Bar (SRS-07 Visual overview) */}
       <View style={styles.statsRow}>
         <ThemedView type="backgroundElement" style={styles.statBox}>
           <ThemedText type="small" themeColor="textSecondary">
@@ -70,7 +70,6 @@ export function SessionFilterHeader({
         </ThemedView>
       </View>
 
-      {/* Assistant Filter Pills (opsional saat tidak terkunci ke 1 Asprak) */}
       {showAssistantFilter ? (
         <View style={styles.filterSection}>
           <ThemedText type="smallBold" themeColor="textSecondary">
@@ -112,7 +111,6 @@ export function SessionFilterHeader({
         </View>
       ) : null}
 
-      {/* Status Filter Tabs */}
       <View style={styles.statusTabRow}>
         {(['ALL', 'SCHEDULED', 'OPEN', 'CLOSED'] as StatusFilter[]).map((st) => {
           const isSelected = statusFilter === st;

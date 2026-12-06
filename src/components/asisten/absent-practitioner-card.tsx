@@ -11,6 +11,7 @@ interface AbsentPractitionerCardProps {
   leaveStatus?: LeaveStatus;
 }
 
+// Kartu praktikan absen
 export function AbsentPractitionerCard({
   user,
   index,

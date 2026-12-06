@@ -1,7 +1,6 @@
 import type { Lab, LabClass, RoomDoc, Schedule, Session } from '@/types';
 import { formatClassTitle } from '@/utils/class-title';
 
-/** Satu titik di peta: ruangan dari `rooms`, bukan kelas. */
 export interface MapRoom {
   id: string;
   name: string;
@@ -11,14 +10,12 @@ export interface MapRoom {
   longitude: number;
   radiusMeters: number;
   capacity?: number;
-  /** Kelas aktif yang memakai ruangan ini, mis. "Sistem Operasi A1". */
   classTitles: string[];
 }
 
 export interface RoomActivityItem {
   session: Session;
   schedule: Schedule;
-  /** "Sistem Operasi A1" */
   classTitle: string;
 }
 
@@ -27,7 +24,7 @@ export interface RoomActivity {
   next: RoomActivityItem | null;
 }
 
-/** Pencarian ruangan: nama, gedung, alamat, atau kelas yang memakai ruangan itu. */
+// Cocokkan pencarian ruangan
 export function matchesRoomQuery(room: MapRoom, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
@@ -35,7 +32,7 @@ export function matchesRoomQuery(room: MapRoom, query: string): boolean {
     .some((value) => value.toLowerCase().includes(needle));
 }
 
-/** Ruangan aktif dengan daftar kelas yang memakainya. */
+// Susun ruangan peta
 export function buildMapRooms(rooms: RoomDoc[], labs: Lab[], classes: LabClass[]): MapRoom[] {
   return rooms
     .filter((room) => room.isActive !== false)
@@ -63,10 +60,7 @@ export function buildMapRooms(rooms: RoomDoc[], labs: Lab[], classes: LabClass[]
     .sort((a, b) => a.name.localeCompare(b.name, 'id'));
 }
 
-/**
- * Sesi berlangsung dan berikutnya di satu ruangan, dikelompokkan lewat `session.roomId`
- * (sesi yang dipindah ruangan ikut ruangan barunya). Hanya OPEN dan SCHEDULED yang belum berakhir.
- */
+// Ambil aktivitas ruangan
 export function getRoomActivity(
   roomId: string,
   sessions: Session[],
@@ -80,7 +74,9 @@ export function getRoomActivity(
     if (!schedule) return [];
     return [{ session, schedule, classTitle: formatClassTitle(schedule.courseName, schedule.className, schedule.title) }];
   });
+  // Ambil waktu mulai
   const startOf = (item: RoomActivityItem) => Date.parse(item.session.startAt ?? '') || 0;
+  // Ambil waktu selesai
   const endOf = (item: RoomActivityItem) => Date.parse(item.session.endAt ?? '');
 
   const ongoing = items

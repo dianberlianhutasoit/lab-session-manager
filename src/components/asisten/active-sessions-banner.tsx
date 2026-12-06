@@ -20,6 +20,7 @@ interface ActiveSessionsControlBannerProps {
   onCloseAllSessions: () => void;
 }
 
+// Format jam WIB
 export function formatTimeWIB(isoString?: string): string {
   if (!isoString) return '-';
   const parsed = new Date(isoString);
@@ -30,6 +31,7 @@ export function formatTimeWIB(isoString?: string): string {
   })} WIB`;
 }
 
+// Banner sesi aktif
 export function ActiveSessionsControlBanner({
   openSessions,
   selectedAssistantId,
@@ -42,6 +44,7 @@ export function ActiveSessionsControlBanner({
     return null;
   }
 
+  // Tutup semua sesi
   const handleConfirmCloseAll = () => {
     const foreignSessions =
       selectedAssistantId !== 'ALL'

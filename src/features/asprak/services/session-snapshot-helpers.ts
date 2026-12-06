@@ -11,6 +11,7 @@ export const DEFAULT_ATTENDANCE_CONFIG: SessionConfigSnapshot = {
   lateFineAmount: 15000,
 };
 
+// Cek konfigurasi valid
 function isValidConfigObject(
   candidate?: Partial<SessionConfigSnapshot> | null
 ): candidate is SessionConfigSnapshot {
@@ -25,10 +26,7 @@ function isValidConfigObject(
   );
 }
 
-/**
- * Mengembalikan snapshot konfigurasi dari Lab atau Session jika tersedia,
- * atau `null` jika konfigurasi belum diatur oleh Aslab (tanpa fallback diam-diam).
- */
+// Ambil konfigurasi opsional
 export function resolveSessionConfigSnapshotOptional(
   lab?: (Partial<Pick<Lab, "attendanceConfig">> & Partial<Pick<LabDoc, "attendanceConfig">>) | null,
   existingSnapshot?: Partial<SessionConfigSnapshot> | null
@@ -50,11 +48,7 @@ export function resolveSessionConfigSnapshotOptional(
   return null;
 }
 
-/**
- * Mewajibkan adanya konfigurasi toleransi keterlambatan & denda dari Lab atau Session.
- * Melempar error eksplisit jika konfigurasi belum diatur oleh Aslab agar tidak ada
- * penerapan denda atau toleransi secara diam-diam.
- */
+// Wajibkan konfigurasi sesi
 export function requireSessionConfigSnapshot(
   lab?: (Partial<Pick<Lab, "attendanceConfig">> & Partial<Pick<LabDoc, "attendanceConfig">>) | null,
   existingSnapshot?: Partial<SessionConfigSnapshot> | null
@@ -68,10 +62,7 @@ export function requireSessionConfigSnapshot(
   return resolved;
 }
 
-/**
- * Backward-compatible helper untuk kasus yang secara eksplisit mengizinkan fallback default.
- * Secara default (`allowDefaultFallback = false`) akan melempar error bila konfigurasi tidak tersedia.
- */
+// Ambil konfigurasi sesi
 export function resolveSessionConfigSnapshot(
   lab?: (Partial<Pick<Lab, "attendanceConfig">> & Partial<Pick<LabDoc, "attendanceConfig">>) | null,
   existingSnapshot?: Partial<SessionConfigSnapshot> | null,
@@ -87,10 +78,7 @@ export function resolveSessionConfigSnapshot(
   return requireSessionConfigSnapshot(lab, existingSnapshot);
 }
 
-/**
- * Menentukan timestamp mulai sesi (`startAt` ISO UTC) dari dokumen sesi,
- * jadwal praktikum, atau waktu buka sesi.
- */
+// Ambil waktu mulai
 export function resolveSessionStartAt(
   session?: Partial<Pick<Session, "startAt" | "openedAt">> | null,
   schedule?: Partial<Pick<Schedule, "date" | "startTime">> | null,

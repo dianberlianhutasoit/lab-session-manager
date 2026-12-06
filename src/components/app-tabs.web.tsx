@@ -16,6 +16,7 @@ import { ThemedView } from './themed-view';
 import { useAuth } from '@/context/auth-context';
 import { isStaffRole } from '@/features/asprak/role-utils';
 
+// Navigasi tab utama
 export default function AppTabs() {
   const { profile } = useAuth();
   const isStaff = isStaffRole(profile?.role);
@@ -37,6 +38,7 @@ type TabButtonProps = Omit<TabTriggerSlotProps, 'ref'> & {
   ref?: Ref<ComponentRef<typeof Pressable>>;
 };
 
+// Tombol tab web
 export function TabButton({ children, isFocused, ...props }: TabButtonProps) {
   return (
     <Pressable {...props} style={({ pressed }) => pressed && styles.pressed}>
@@ -51,6 +53,7 @@ export function TabButton({ children, isFocused, ...props }: TabButtonProps) {
   );
 }
 
+// Daftar tab web
 export function CustomTabList(props: TabListProps) {
   return (
     <View {...props} style={styles.tabListContainer}>

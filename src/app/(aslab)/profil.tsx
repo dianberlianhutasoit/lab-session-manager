@@ -20,9 +20,9 @@ import { BatikBackground } from '@/components/common/batik-background';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Token warna & layout disamakan dengan halaman Profil Asisten Praktikum
 const COLOR_BG = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
 const COLOR_BUTTON = '#791636';
@@ -36,6 +36,7 @@ interface MenuItem {
   onPress: () => void;
 }
 
+// Halaman profil aslab
 export default function AslabProfilScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
@@ -50,6 +51,7 @@ export default function AslabProfilScreen() {
   const displayEmail = profile?.email || '-';
   const displayRole = 'Asisten Laboratorium';
 
+  // Proses keluar akun
   const handleConfirmLogout = async () => {
     try {
       setIsLoggingOut(true);
@@ -133,7 +135,6 @@ export default function AslabProfilScreen() {
     <View style={styles.screen}>
       <StatusBar style="light" />
 
-      {/* ================= 1. HEADER BATIK ================= */}
       <View
         style={[
           styles.headerBackground,
@@ -147,12 +148,10 @@ export default function AslabProfilScreen() {
         </View>
       </View>
 
-      {/* ================= 2. CONTENT ================= */}
       <ScrollView
         contentContainerStyle={[styles.scrollContent, { paddingBottom: s(24) }]}
         showsVerticalScrollIndicator={false}
       >
-        {/* ================= PROFILE CARD ================= */}
         <View style={styles.profileCard}>
           <View style={styles.avatarWrap}>
             <View style={styles.avatarCircle}>
@@ -193,7 +192,6 @@ export default function AslabProfilScreen() {
           </View>
         </View>
 
-        {/* ================= MENU LIST CARD (INSET GROUPED) ================= */}
         <View style={styles.menuGroupCard}>
           {menuItems.map((item, index) => {
             const isLast = index === menuItems.length - 1;
@@ -220,7 +218,6 @@ export default function AslabProfilScreen() {
           })}
         </View>
 
-        {/* ================= LOGOUT BUTTON ================= */}
         <TouchableOpacity
           style={styles.logoutBtn}
           onPress={() => setShowLogoutModal(true)}
@@ -231,7 +228,6 @@ export default function AslabProfilScreen() {
         </TouchableOpacity>
       </ScrollView>
 
-      {/* ================= MODAL KONFIRMASI KELUAR ================= */}
       <Modal
         visible={showLogoutModal}
         transparent
@@ -286,7 +282,6 @@ export default function AslabProfilScreen() {
         </TouchableOpacity>
       </Modal>
 
-      {/* ================= MODAL TENTANG LABORA ================= */}
       <Modal
         visible={showAboutModal}
         transparent
@@ -335,7 +330,6 @@ const styles = StyleSheet.create({
     gap: s(14),
   },
 
-  /* ================= 1. HEADER ================= */
   headerBackground: {
     width: '100%',
     backgroundColor: COLOR_MAROON,
@@ -357,7 +351,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= PROFILE CARD ================= */
   profileCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(16),
@@ -444,7 +437,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= MENU GROUP CARD ================= */
   menuGroupCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(16),
@@ -482,7 +474,6 @@ const styles = StyleSheet.create({
     marginLeft: s(54),
   },
 
-  /* ================= LOGOUT BUTTON ================= */
   logoutBtn: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(14),
@@ -502,7 +493,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= MODAL BACKDROP & DIALOG ================= */
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.45)',
@@ -581,7 +571,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= ABOUT DIALOG ================= */
   aboutDialogCard: {
     width: '100%',
     maxWidth: s(340),

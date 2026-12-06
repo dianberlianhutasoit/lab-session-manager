@@ -10,10 +10,7 @@ interface LabMarkerProps {
   onPress: () => void;
 }
 
-/**
- * Marker satu ruangan. Lingkaran radius presensi digambar di maps.tsx (setelah daftar marker)
- * agar tidak ikut hilang saat marker ini digambar ulang.
- */
+// Penanda lokasi lab
 export const LabMarker = React.memo(function LabMarker({
   room,
   isSelected,
@@ -22,8 +19,6 @@ export const LabMarker = React.memo(function LabMarker({
   return (
     <>
       <Marker
-        // Tampilan marker kustom di-cache peta (terutama Android); key berganti saat dipilih
-        // agar marker digambar ulang dan badge maroon langsung terlihat
         key={isSelected ? `${room.id}-selected` : room.id}
         coordinate={{
           latitude: room.latitude,
@@ -33,7 +28,6 @@ export const LabMarker = React.memo(function LabMarker({
         onPress={onPress}
       >
         <View style={styles.markerContainer}>
-          {/* Label Badge */}
           <View
             style={[
               styles.labelBadge,
@@ -51,7 +45,6 @@ export const LabMarker = React.memo(function LabMarker({
             </Text>
           </View>
 
-          {/* Pin Icon with Teardrop Shape */}
           <View style={styles.pinWrapper}>
             <View
               style={[

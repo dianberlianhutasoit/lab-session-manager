@@ -1,15 +1,5 @@
 /* global __dirname */
 
-/**
- * Automated Verification Suite — Modul Aslab (Sprint 4 Dev A, Req 1 & Req 2)
- * Menguji langsung modul TypeScript produksi:
- * - src/features/aslab/aslab-dashboard-helpers.ts
- * - src/features/aslab/bulk-import-utils.ts
- *
- * Seluruh pengujian berjalan terisolasi menggunakan fixture lokal (tidak menyentuh Firebase utama).
- * Cakupan Acceptance Criteria: ASL-01 s/d ASL-14.
- */
-
 const fs = require('fs');
 const Module = require('module');
 const path = require('path');
@@ -29,6 +19,7 @@ const reset = '\x1b[0m';
 let passed = 0;
 let failed = 0;
 
+// Catat hasil uji
 function assert(condition, name, details = '') {
   if (condition) {
     console.log(`  ${green}✔${reset} ${name}`);
@@ -40,9 +31,6 @@ function assert(condition, name, details = '') {
   }
 }
 
-// ============================================================
-// In-memory TypeScript loader with minimal native stubs
-// ============================================================
 const tsModuleCache = new Map();
 
 const MOCK_MODULES = {
@@ -52,14 +40,18 @@ const MOCK_MODULES = {
     Paths: { cache: '/tmp' },
   },
   'expo-sharing': {
+    // Tiruan cek berbagi
     isAvailableAsync: async () => false,
+    // Tiruan bagikan file
     shareAsync: async () => {},
   },
   'expo-document-picker': {
+    // Tiruan pilih dokumen
     getDocumentAsync: async () => ({ canceled: true, assets: null }),
   },
 };
 
+// Cari file TypeScript
 function resolveTsFile(basePath) {
   const candidates = [
     basePath,
@@ -75,6 +67,7 @@ function resolveTsFile(basePath) {
   return null;
 }
 
+// Muat modul TypeScript
 function loadTsModule(filePath) {
   const absPath = path.resolve(filePath);
   if (tsModuleCache.has(absPath)) {
@@ -96,6 +89,7 @@ function loadTsModule(filePath) {
   mod.paths = Module._nodeModulePaths(path.dirname(absPath));
   tsModuleCache.set(absPath, mod);
 
+  // Muat dependensi modul
   const customRequire = (request) => {
     if (Object.prototype.hasOwnProperty.call(MOCK_MODULES, request)) {
       return MOCK_MODULES[request];
@@ -125,16 +119,10 @@ console.log(`\n${bold}${cyan}===================================================
 console.log(`${bold}${cyan}  LABORA — ASLAB AUTOMATED VERIFICATION (ASL-01..14) ${reset}`);
 console.log(`${bold}${cyan}====================================================${reset}\n`);
 
-// ============================================================
-// 1. ASL-01, ASL-02, ASL-03, ASL-04: Filter Waktu WIB & Boundary
-// ============================================================
 console.log(`${bold}1. Filter Rentang Waktu Asia/Jakarta (WIB) & Boundary (ASL-01..04)${reset}`);
 
-// Referensi waktu: Rabu, 2 Des 2026 pukul 13:30:00 WIB (= 06:30:00 UTC)
 const NOW_WED = new Date('2026-12-02T13:30:00.000+07:00');
-// Referensi hari Minggu: Minggu, 6 Des 2026 pukul 22:00:00 WIB (uji minggu kalender Senin-Minggu)
 const NOW_SUN = new Date('2026-12-06T22:00:00.000+07:00');
-// Referensi tahun kabisat: 15 Feb 2028 WIB
 const NOW_LEAP = new Date('2028-02-15T10:00:00.000+07:00');
 
 const todayBounds = dashboardHelpers.getDashboardDateRangeBounds('today', NOW_WED);
@@ -146,7 +134,6 @@ assert(
   `${todayBounds.startIsoWib} .. ${todayBounds.endIsoWib}`
 );
 
-// Boundary UTC vs WIB: 2026-12-01T17:00:00.000Z === 2026-12-02T00:00:00.000+07:00 (masuk Hari ini)
 assert(
   dashboardHelpers.isTimestampInRange('2026-12-01T17:00:00.000Z', 'today', NOW_WED) === true,
   'ASL-01: 17:00:00Z (00:00:00 WIB) termasuk Hari ini'
@@ -200,7 +187,6 @@ assert(
   leapBounds.endIsoWib
 );
 
-// Session filtering (Sprint 4 startAt + legacy schedule.date/startTime)
 const sampleSessions = [
   { id: 's-today-sprint4', status: 'OPEN', startAt: '2026-12-02T09:00:00.000+07:00' },
   {
@@ -227,7 +213,6 @@ assert(
   'ASL-03: Filter sesi Bulan ini menangkap 2 sesi 2 Des + 1 sesi 20 Des (3 sesi, 30 Nov di luar Des)'
 );
 
-// ASL-04: Data kosong & timestamp invalid
 const emptyMetrics = dashboardHelpers.summarizeAslabDashboardByRange(
   { sessions: [], fines: [], attendances: [] },
   'today',
@@ -244,13 +229,9 @@ assert(
   'ASL-04: Data kosong tidak crash dan seluruh metrik bernilai 0'
 );
 
-// ============================================================
-// 2. ASL-13: Pemisahan Timestamp & Rekap Keuangan Denda
-// ============================================================
 console.log(`\n${bold}2. Rekap Keuangan Denda & Pemisahan Makna Timestamp (ASL-13)${reset}`);
 
 const sampleFines = [
-  // Diterbitkan Nov 28, dibayar HARI INI (2 Des) -> masuk paid Hari ini, TIDAK masuk issued Hari ini
   {
     id: 'f-paid-today-created-nov',
     studentId: 'mhs-1',
@@ -262,7 +243,6 @@ const sampleFines = [
     createdAt: '2026-11-28T09:00:00.000+07:00',
     paidAt: '2026-12-02T10:00:00.000+07:00',
   },
-  // Diterbitkan HARI INI (2 Des), belum bayar -> masuk issued & unpaid Hari ini
   {
     id: 'f-unpaid-today',
     studentId: 'mhs-2',
@@ -273,7 +253,6 @@ const sampleFines = [
     status: 'unpaid',
     createdAt: '2026-12-02T09:30:00.000+07:00',
   },
-  // Diterbitkan HARI INI (2 Des), dibebaskan (waived) -> masuk issued & waived Hari ini
   {
     id: 'f-waived-today',
     studentId: 'mhs-3',
@@ -284,7 +263,6 @@ const sampleFines = [
     status: 'DIBEBASKAN',
     createdAt: '2026-12-02T11:00:00.000+07:00',
   },
-  // Diterbitkan Senin 30 Nov (Minggu ini, bulan lalu), LUNAS tanpa paidAt (fallback createdAt)
   {
     id: 'f-lunas-mon-fallback',
     studentId: 'mhs-4',
@@ -333,9 +311,6 @@ assert(
   `got issued=${financeMonth.issued}, paid=${financeMonth.paid}`
 );
 
-// ============================================================
-// 3. ASL-05, ASL-06, ASL-14: Validasi CRUD Lab & Immutability Snapshot
-// ============================================================
 console.log(`\n${bold}3. Validasi CRUD Konfigurasi Lab & Snapshot Sesi (ASL-05, ASL-06, ASL-14)${reset}`);
 
 const validLabCfg = dashboardHelpers.validateAslabLabConfig({
@@ -368,7 +343,6 @@ assert(
   `errors=${invalidLabCfg.errors.length}`
 );
 
-// ASL-14: Snapshot sesi berjalan tidak terpengaruh edit master lab
 const masterLab = {
   id: 'lab-01',
   attendanceConfig: { gracePeriodMinutes: 15, lateFineAmount: 15000 },
@@ -386,12 +360,8 @@ assert(
   'ASL-14: Perubahan konfigurasi master lab tidak mengubah configSnapshot sesi berjalan'
 );
 
-// ============================================================
-// 4. ASL-07..10: Tiga Jenis Bulk Insert (CSV & XLSX) + Duplikasi
-// ============================================================
 console.log(`\n${bold}4. Bulk Insert Lab, Praktikan & Asprak — CSV/XLSX & Duplikasi (ASL-07..10)${reset}`);
 
-// Uji round-trip XLSX binary untuk Bulk 1 (Kelas): name, roomId, roomName, building, grace, fine
 const labSpec = bulkUtils.getTemplateSpec('labs');
 const roomsFixture = [
   { id: 'room-201', name: 'Ruang 201', building: 'Gedung E', latitude: -6.9175, longitude: 107.6191, radiusMeters: 30, isActive: true, createdAt: '' },
@@ -458,7 +428,6 @@ assert(
   JSON.stringify(parsedLabRows[3].errors)
 );
 
-// Simulasi Edit & Deny pada Review Screen
 const editedLabRows = bulkUtils.validateBulkLabRows(
   parsedLabRows.map((row, idx) => {
     if (idx === 1 || idx === 2) return { ...row, decision: 'denied' };
@@ -479,7 +448,6 @@ assert(
   'ASL-07: Flow Review Accept/Deny/Edit menghasilkan tepat 2 baris lab valid siap simpan'
 );
 
-// Bulk 2 (Praktikan) & Bulk 3 (Asprak) via CSV round-trip
 const usersFixture = [
   { id: 'user-mhs-1', name: 'Nadia Putri', email: 'mhs1@test.com', nim: '2110511001', role: 'praktikan' },
   { id: 'user-mhs-2', name: 'Rafi Pratama', email: 'mhs2@test.com', nim: '2110511002', role: 'praktikan' },
@@ -521,7 +489,6 @@ assert(
   'ASL-10: Bulk 2 menolak role tidak sesuai dan akun tidak ditemukan'
 );
 
-// Satu praktikan hanya boleh di satu kelas per praktikum
 const courseConflicts = bulkUtils.findPraktikanCourseConflicts(
   'lab-a1',
   [
@@ -567,11 +534,9 @@ assert(
   'ASL-09: Bulk 3 Asprak meloloskan asprak valid dan menolak role praktikan'
 );
 
-// ============================================================
-// 5. ASL-11 & ASL-12: Transfer Anggota & Integritas Histori
-// ============================================================
 console.log(`\n${bold}5. Transfer Anggota & Integritas Histori (ASL-11, ASL-12)${reset}`);
 
+// Simulasi pindah anggota
 function runIsolatedTransfer(store, { fromLabId, toLabId, userId, role }) {
   if (!fromLabId || !toLabId) throw new Error('Lab asal dan lab tujuan wajib diisi.');
   if (fromLabId === toLabId) throw new Error('Lab tujuan tidak boleh sama dengan lab asal.');
@@ -675,9 +640,6 @@ assert(
   'ASL-12: Histori presensi dan histori pembayaran tetap utuh setelah transfer anggota'
 );
 
-// ============================================================
-// Summary
-// ============================================================
 console.log(`\n${bold}====================================================${reset}`);
 console.log(
   `  Total: ${passed + failed} | ${green}Passed: ${passed}${reset} | ${failed > 0 ? red : green}Failed: ${failed}${reset}`

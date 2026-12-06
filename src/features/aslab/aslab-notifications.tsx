@@ -16,7 +16,6 @@ export interface AslabNotification {
   message: string;
   timestamp: string;
   isRead: boolean;
-  /** Rute tujuan saat notifikasi ditekan (selalu di dalam grup (aslab)). */
   targetRoute: '/(aslab)' | '/(aslab)/keuangan' | `/(aslab)/kelas/${string}`;
 }
 
@@ -29,17 +28,14 @@ interface AslabNotificationsValue {
 
 const AslabNotificationsContext = createContext<AslabNotificationsValue | undefined>(undefined);
 
+// Cek waktu terbaru
 function isRecent(iso: string | undefined, now: number): boolean {
   if (!iso) return false;
   const t = new Date(iso).getTime();
   return !Number.isNaN(t) && now - t <= RECENT_WINDOW_MS && t <= now + 60 * 1000;
 }
 
-/**
- * Notifikasi Aslab diturunkan dari data real-time lab milik Aslab
- * (sesi, denda, pembayaran). Status "sudah dibaca" disimpan di memori
- * selama aplikasi berjalan, mengikuti pola notifikasi praktikan/asprak.
- */
+// Penyedia notifikasi aslab
 export function AslabNotificationsProvider({ children }: { children: React.ReactNode }) {
   const { sessions, labs, courses, users, fines } = useAslab();
   const [readIds, setReadIds] = useState<Set<string>>(() => new Set());
@@ -51,6 +47,7 @@ export function AslabNotificationsProvider({ children }: { children: React.React
     const userMap = new Map(users.map((u) => [u.id, u]));
     const list: Omit<AslabNotification, 'isRead'>[] = [];
 
+    // Deskripsi sesi notifikasi
     const describeSession = (labId: string, courseId: string, title: string) => {
       const courseName = courseMap.get(courseId)?.name;
       const labName = labMap.get(labId)?.name ?? 'Laboratorium';
@@ -87,7 +84,6 @@ export function AslabNotificationsProvider({ children }: { children: React.React
             title: 'Sesi belum memiliki asprak',
             message: `${label} belum ditugaskan ke asisten praktikum.`,
             timestamp: session.startAt,
-            // Buka Detail Kelas agar asprak bisa langsung ditambahkan lewat Kelola Anggota
             targetRoute: `/(aslab)/kelas/${encodeURIComponent(session.labId)}`,
           });
         }
@@ -131,6 +127,7 @@ export function AslabNotificationsProvider({ children }: { children: React.React
 
   const unreadCount = useMemo(() => notifications.filter((n) => !n.isRead).length, [notifications]);
 
+  // Tandai sudah dibaca
   const markAsRead = useCallback((id: string) => {
     setReadIds((prev) => {
       if (prev.has(id)) return prev;
@@ -140,6 +137,7 @@ export function AslabNotificationsProvider({ children }: { children: React.React
     });
   }, []);
 
+  // Tandai semua dibaca
   const markAllAsRead = useCallback(() => {
     setReadIds((prev) => {
       const next = new Set(prev);
@@ -158,6 +156,7 @@ export function AslabNotificationsProvider({ children }: { children: React.React
   );
 }
 
+// Hook notifikasi aslab
 export function useAslabNotifications(): AslabNotificationsValue {
   const ctx = useContext(AslabNotificationsContext);
   if (!ctx) {

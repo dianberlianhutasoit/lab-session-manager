@@ -7,32 +7,29 @@ import type { SessionWithDetails } from '@/context/session-context';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Token warna sama dengan modal "Keluar dari Labora?" di halaman profil
 const COLOR_BUTTON = '#791636';
 const COLOR_TEXT_DARK = '#1E293B';
 const COLOR_TEXT_MUTED = '#64748B';
 
 export interface SessionStatusConfirmRequest {
   session: SessionWithDetails;
-  /** Diisi bila akun yang bertindak berbeda dari asprak pengampu (asisten pengganti). */
   substituteWarning?: { assignedName: string; actingName: string };
   onConfirm: () => void;
 }
 
-// Satu host modal (dipasang di root layout) menerima permintaan dari fungsi imperatif
-// confirmSessionStatusChange, sehingga semua pemanggil memakai modal yang sama.
 let listener: ((request: SessionStatusConfirmRequest) => void) | null = null;
 
-/** Mengembalikan false bila host belum terpasang (pemanggil memakai Alert bawaan). */
+// Minta konfirmasi status
 export function requestSessionStatusConfirm(request: SessionStatusConfirmRequest): boolean {
   if (!listener) return false;
   listener(request);
   return true;
 }
 
-/** "Basis Data · Kelas A1" dari data tampilan sesi. */
+// Label nama sesi
 function sessionLabel(session: SessionWithDetails): string {
   const schedule = session.schedule;
   const course = schedule?.courseName || schedule?.title || 'Sesi praktikum';
@@ -41,10 +38,7 @@ function sessionLabel(session: SessionWithDetails): string {
   return `${course} · ${className.toLowerCase().startsWith('kelas') ? className : `Kelas ${className}`}`;
 }
 
-/**
- * Kotak konfirmasi sederhana untuk buka/tutup sesi, mengikuti modal keluar akun:
- * judul, satu keterangan singkat, tombol Batal dan Ya.
- */
+// Dialog konfirmasi status
 export function SessionStatusConfirmHost() {
   const insets = useSafeAreaInsets();
   const [request, setRequest] = useState<SessionStatusConfirmRequest | null>(null);
@@ -56,7 +50,9 @@ export function SessionStatusConfirmHost() {
     };
   }, []);
 
+  // Tutup dialog
   const close = () => setRequest(null);
+  // Setujui perubahan status
   const confirm = () => {
     if (!request) return;
     const run = request.onConfirm;

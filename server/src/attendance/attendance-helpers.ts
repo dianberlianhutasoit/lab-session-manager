@@ -3,6 +3,7 @@ export interface Coordinates {
   longitude: number;
 }
 
+// Validasi koordinat lokasi
 export function validateCoordinates(value: unknown): value is Coordinates {
   if (!value || typeof value !== 'object') return false;
   const coordinates = value as Partial<Coordinates>;
@@ -14,7 +15,9 @@ export function validateCoordinates(value: unknown): value is Coordinates {
     coordinates.longitude >= -180 && coordinates.longitude <= 180;
 }
 
+// Hitung jarak meter
 export function distanceInMeters(from: Coordinates, to: Coordinates): number {
+  // Ubah ke radian
   const radians = (degrees: number) => degrees * (Math.PI / 180);
   const latitudeDelta = radians(to.latitude - from.latitude);
   const longitudeDelta = radians(to.longitude - from.longitude);
@@ -24,6 +27,7 @@ export function distanceInMeters(from: Coordinates, to: Coordinates): number {
   return 6_371_000 * 2 * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
 }
 
+// Cek dalam radius
 export function isInsideGeofence(
   user: Coordinates,
   lab: Coordinates,
@@ -33,6 +37,7 @@ export function isInsideGeofence(
   return distanceInMeters(user, lab) <= radiusMeters;
 }
 
+// Hitung keterlambatan presensi
 export function calculateLateness(
   sessionStartAt: string | Date,
   checkedInAt: string | Date,
@@ -52,6 +57,7 @@ export function calculateLateness(
     lateMinutes: lateByMs > 0 ? Math.ceil(lateByMs / 60_000) : 0,
   };
 }
+// Tentukan jendela sesi
 export function sessionWindow(session: { startAt?: unknown; endAt?: unknown }, now: number) {
   const start = typeof session.startAt === 'string' ? Date.parse(session.startAt) : NaN;
   const end = typeof session.endAt === 'string' ? Date.parse(session.endAt) : NaN;

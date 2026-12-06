@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { getAuth } from 'firebase-admin/auth';
 
+// Wajibkan login Firebase
 export async function requireFirebaseUser(
   req: Request,
   res: Response,

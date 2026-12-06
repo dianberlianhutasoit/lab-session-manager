@@ -20,9 +20,9 @@ import type { RoomFormInput } from '@/features/aslab/types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Token warna mengikuti halaman aslab lain (gaya asprak)
 const COLOR_BG = '#FBF9F9';
 const COLOR_MAROON = '#64102A';
 const COLOR_MAROON_SOFT = '#FDF2F4';
@@ -31,11 +31,13 @@ const COLOR_TEXT_MUTED = '#64748B';
 const COLOR_CARD_BORDER = '#F1E9E9';
 const COLOR_DIVIDER = '#EFE7E8';
 
+// Tampilkan pesan info
 function notify(title: string, message: string) {
   if (Platform.OS === 'web') window.alert(`${title}\n\n${message}`);
   else Alert.alert(title, message);
 }
 
+// Halaman detail laboratorium
 export default function AslabLaboratoriumDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { rooms, labs, courses, labMembers, updateRoom, deleteRoom } = useAslab();
@@ -44,7 +46,6 @@ export default function AslabLaboratoriumDetailScreen() {
 
   const room = useMemo(() => rooms.find((r) => r.id === id && r.isActive), [rooms, id]);
 
-  // Kelas aktif yang ditempatkan di laboratorium ini
   const classes = useMemo(() => {
     const courseMap = new Map(courses.map((c) => [c.id, c]));
     return labs
@@ -59,6 +60,7 @@ export default function AslabLaboratoriumDetailScreen() {
       .sort((a, b) => a.lab.name.localeCompare(b.lab.name));
   }, [labs, courses, labMembers, id]);
 
+  // Kembali ke sebelumnya
   const goBack = () => {
     if (router.canGoBack()) router.back();
     else router.replace('/(aslab)/laboratorium' as Href);
@@ -78,7 +80,6 @@ export default function AslabLaboratoriumDetailScreen() {
     );
   }
 
-  // Informasi lab: list per baris tanpa ikon, dipisah garis tipis
   const infoRows: { label: string; value: string }[] = [
     { label: 'Gedung', value: room.building || '-' },
     { label: 'Lantai / Ruang', value: room.address || '-' },
@@ -93,10 +94,12 @@ export default function AslabLaboratoriumDetailScreen() {
     },
   ];
 
+  // Simpan perubahan laboratorium
   const handleUpdate = async (input: RoomFormInput) => {
     await updateRoom(room.id, input);
   };
 
+  // Konfirmasi hapus laboratorium
   const confirmDelete = () => {
     if (classes.length > 0) {
       notify(
@@ -106,6 +109,7 @@ export default function AslabLaboratoriumDetailScreen() {
       return;
     }
     const message = `Laboratorium "${room.name}" akan dihapus dan tidak bisa dipilih lagi saat menambah kelas.`;
+    // Jalankan hapus laboratorium
     const run = async () => {
       try {
         await deleteRoom(room.id);
@@ -137,7 +141,6 @@ export default function AslabLaboratoriumDetailScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* ================= IDENTITAS LAB ================= */}
         <View style={styles.card}>
           <View style={styles.heroRow}>
             <View style={styles.heroIcon}>
@@ -163,7 +166,6 @@ export default function AslabLaboratoriumDetailScreen() {
           </View>
         </View>
 
-        {/* ================= AKSI ================= */}
         <View style={styles.actionRow}>
           <TouchableOpacity
             style={styles.actionBtn}
@@ -183,7 +185,6 @@ export default function AslabLaboratoriumDetailScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* ================= KELAS DI LAB INI ================= */}
         <View style={styles.sectionTitleRow}>
           <Ionicons name="layers-outline" size={18} color={COLOR_MAROON} />
           <Text style={styles.sectionTitle}>Kelas di Lab Ini ({classes.length})</Text>
@@ -234,7 +235,6 @@ export default function AslabLaboratoriumDetailScreen() {
 }
 
 const styles = StyleSheet.create({
-  // Latar polos tanpa sekat agar header batik menyambung mulus ke konten
   screen: {
     flex: 1,
     backgroundColor: COLOR_BG,
@@ -315,7 +315,6 @@ const styles = StyleSheet.create({
     borderTopColor: COLOR_DIVIDER,
   },
 
-  /* Tombol aksi ringkas */
   actionRow: {
     flexDirection: 'row',
     gap: s(10),

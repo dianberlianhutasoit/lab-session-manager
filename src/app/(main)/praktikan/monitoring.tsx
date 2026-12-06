@@ -18,14 +18,12 @@ import { useSessionContext } from "@/context/session-context";
 import { BatikBackground } from "@/components/common/batik-background";
 import { pickCourseIcon } from "@/utils/course-icon";
 
-// Palette warna desain Labora
 const COLOR_MAROON = "#64102A";
 const COLOR_BG = "#FDFBF9";
 const COLOR_TEXT_PRIMARY = "#0F172A";
 const COLOR_TEXT_SECONDARY = "#64748B";
 const COLOR_BORDER = "#E2E8F0";
 
-// Tipe data representasi praktikan untuk monitoring
 interface StudentAttendanceItem {
   id: string;
   name: string;
@@ -35,6 +33,7 @@ interface StudentAttendanceItem {
   fineAmount?: number;
 }
 
+// Format tanggal Indonesia
 function formatDateIndo(dateStr?: string): string {
   if (!dateStr) return "-";
   const dateObj = new Date(dateStr);
@@ -51,15 +50,18 @@ function formatDateIndo(dateStr?: string): string {
   return `${dayName}, ${dayNum} ${monthName} ${year}`;
 }
 
+// Format jam sesi
 function formatTime(timeStr?: string): string {
   if (!timeStr) return "-";
   return timeStr.replace(":", ".");
 }
 
+// Format mata uang
 function formatRupiah(amount: number): string {
   return amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 }
 
+// Halaman monitoring presensi
 export default function AttendanceMonitoringScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
@@ -77,7 +79,6 @@ export default function AttendanceMonitoringScreen() {
   >("SEMUA");
   const [showFilterModal, setShowFilterModal] = useState(false);
 
-  // Temukan sesi dan jadwal terkait (dengan fallback jika sessionId belum siap)
   const session = useMemo(() => {
     if (sessionId) {
       const found = sessions.find((s) => s.id === sessionId);
@@ -91,8 +92,6 @@ export default function AttendanceMonitoringScreen() {
     return schedules.find((sch) => sch.id === session.scheduleId);
   }, [session, schedules]);
 
-  // Daftar praktikan dari getSessionRoster (sama dengan modal detail sesi):
-  // peserta dari rosterSnapshot/anggota kelas, status & isLate dari server, denda dari koleksi fines.
   const studentList = useMemo<StudentAttendanceItem[]>(() => {
     if (!session) return [];
     return getSessionRoster(session.id).map((item) => {
@@ -101,20 +100,17 @@ export default function AttendanceMonitoringScreen() {
         recTime && !isNaN(recTime.getTime())
           ? recTime.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }).replace(":", ".")
           : null;
-      // Denda yang dibebaskan (waived) tidak ditampilkan sebagai tagihan
       const fineAmount = item.fine && item.fine.status !== "waived" ? item.fine.amount : 0;
 
       let status: StudentAttendanceItem["status"] = "BELUM";
       if (item.attendanceStatus === "PRESENT") status = item.isLate ? "TERLAMBAT" : "HADIR";
       else if (item.attendanceStatus === "EXCUSED") status = "IZIN";
-      // Izin yang masih menunggu keputusan juga ditandai Izin; izin ditolak tetap Belum/Tidak hadir
       else if (item.leaveRequest?.status === "PENDING") status = "IZIN";
 
       return { id: item.studentId, name: item.name, nim: item.nim || "-", checkInTime, status, fineAmount };
     });
   }, [session, getSessionRoster]);
 
-  // Statistik Presensi
   const totalCount = studentList.length;
   const hadirCount = studentList.filter((s) => s.status === "HADIR").length;
   const terlambatCount = studentList.filter((s) => s.status === "TERLAMBAT").length;
@@ -124,16 +120,13 @@ export default function AttendanceMonitoringScreen() {
   const totalSudahHadir = hadirCount + terlambatCount;
   const progressPercent = totalCount > 0 ? Math.round((totalSudahHadir / totalCount) * 100) : 0;
 
-  // Filter daftar mahasiswa berdasarkan query pencarian dan tab filter
   const filteredStudents = useMemo(() => {
     return studentList.filter((item) => {
-      // Filter status
       if (selectedFilter === "HADIR" && item.status !== "HADIR") return false;
       if (selectedFilter === "TERLAMBAT" && item.status !== "TERLAMBAT") return false;
       if (selectedFilter === "IZIN" && item.status !== "IZIN") return false;
       if (selectedFilter === "BELUM" && item.status !== "BELUM") return false;
 
-      // Filter query pencarian
       if (searchQuery.trim().length > 0) {
         const query = searchQuery.toLowerCase().trim();
         const matchName = item.name.toLowerCase().includes(query);
@@ -158,7 +151,6 @@ export default function AttendanceMonitoringScreen() {
       <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* HEADER SEAMLESS BATIK */}
       <View
         style={[
           styles.headerBackground,
@@ -189,7 +181,6 @@ export default function AttendanceMonitoringScreen() {
         </View>
       </View>
 
-      {/* BODY KONTEN */}
       <FlatList
         data={filteredStudents}
         keyExtractor={(item, index) => `${item.id}-${index}`}
@@ -197,7 +188,6 @@ export default function AttendanceMonitoringScreen() {
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={
           <View style={styles.headerWrapper}>
-            {/* KARTU INFO PRAKTIKUM (TANPA CARD SESI AKTIF & INFORMASI PER BARIS) */}
             <View style={styles.courseInfoCard}>
               <View style={styles.courseIconContainer}>
                 <Ionicons name={pickCourseIcon(schedule?.courseName)} size={26} color={COLOR_MAROON} />
@@ -208,7 +198,6 @@ export default function AttendanceMonitoringScreen() {
                   {schedule?.courseName || schedule?.title || "Praktikum"} – {schedule?.className || "Kelas"}
                 </Text>
 
-                {/* Sesi/Pertemuan, Tanggal, Jam PER BARIS */}
                 <View style={styles.courseMetaRow}>
                   <Text style={styles.courseMetaText}>
                     {schedule?.sessionNumber ? `Pertemuan ke-${schedule.sessionNumber}` : "Pertemuan"}
@@ -231,37 +220,31 @@ export default function AttendanceMonitoringScreen() {
               </View>
             </View>
 
-            {/* 5 KOTAK RINGKASAN STATISTIK */}
             <View style={styles.statsSummaryContainer}>
-              {/* 1. Total */}
               <View style={styles.statBox}>
                 <Ionicons name="people" size={20} color="#475569" />
                 <Text style={styles.statLabel}>Total</Text>
                 <Text style={styles.statNumberBlack}>{totalCount}</Text>
               </View>
 
-              {/* 2. Hadir */}
               <View style={styles.statBox}>
                 <Ionicons name="checkmark-circle" size={20} color="#16A34A" />
                 <Text style={styles.statLabel}>Hadir</Text>
                 <Text style={styles.statNumberBlack}>{hadirCount}</Text>
               </View>
 
-              {/* 3. Terlambat */}
               <View style={styles.statBox}>
                 <Ionicons name="time" size={20} color="#DC2626" />
                 <Text style={styles.statLabel}>Terlambat</Text>
                 <Text style={styles.statNumberRed}>{terlambatCount}</Text>
               </View>
 
-              {/* 4. Izin */}
               <View style={styles.statBox}>
                 <Ionicons name="document-text" size={20} color="#7E22CE" />
                 <Text style={styles.statLabel}>Izin</Text>
                 <Text style={styles.statNumberBlack}>{izinCount}</Text>
               </View>
 
-              {/* 5. Belum Presensi */}
               <View style={styles.statBox}>
                 <Ionicons name="close-circle" size={20} color="#DC2626" />
                 <Text style={styles.statLabelMultiLine}>Belum Presensi</Text>
@@ -269,7 +252,6 @@ export default function AttendanceMonitoringScreen() {
               </View>
             </View>
 
-            {/* KARTU PROGRES PRESENSI */}
             <View style={styles.progressCard}>
               <View style={styles.progressHeaderRow}>
                 <Text style={styles.progressTitle}>Progres Presensi</Text>
@@ -290,7 +272,6 @@ export default function AttendanceMonitoringScreen() {
               </View>
             </View>
 
-            {/* SEARCH INPUT & FILTER BUTTON */}
             <View style={styles.searchAndFilterRow}>
               <View style={styles.searchBarContainer}>
                 <Ionicons name="search-outline" size={19} color="#94A3B8" />
@@ -312,7 +293,6 @@ export default function AttendanceMonitoringScreen() {
                 ) : null}
               </View>
 
-              {/* Tombol Icon Filter di Kanan Search Bar */}
               <TouchableOpacity
                 style={[
                   styles.filterIconButton,
@@ -332,7 +312,6 @@ export default function AttendanceMonitoringScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* HEADER TABEL MAHASISWA */}
             <View style={styles.tableHeaderRow}>
               <Text style={styles.colHeaderName}>Nama & NIM</Text>
               <Text style={styles.colHeaderCheckIn}>Presensi</Text>
@@ -342,7 +321,6 @@ export default function AttendanceMonitoringScreen() {
         }
         renderItem={({ item }) => (
           <View style={styles.studentRow}>
-            {/* Kolom 1: Avatar, Nama, NIM */}
             <View style={styles.studentInfoCol}>
               <View style={styles.avatarCircle}>
                 <Ionicons name="person-outline" size={17} color="#64748B" />
@@ -355,14 +333,12 @@ export default function AttendanceMonitoringScreen() {
               </View>
             </View>
 
-            {/* Kolom 2: Check-in Time */}
             <View style={styles.checkInCol}>
               <Text style={styles.checkInTimeText}>
                 {item.checkInTime ? item.checkInTime : "–"}
               </Text>
             </View>
 
-            {/* Kolom 3: Status Badge */}
             <View style={styles.statusCol}>
               {item.status === "HADIR" ? (
                 <View style={styles.badgeHadir}>
@@ -405,7 +381,6 @@ export default function AttendanceMonitoringScreen() {
         }
       />
 
-      {/* MODAL FILTER STATUS PRESENSI */}
       <Modal
         visible={showFilterModal}
         transparent
@@ -488,7 +463,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
 
-  /* HEADER BATIK */
   headerBackground: {
     backgroundColor: COLOR_MAROON,
     overflow: "hidden",
@@ -516,7 +490,6 @@ const styles = StyleSheet.create({
     width: 36,
   },
 
-  /* LIST CONTENT */
   listContent: {
     paddingHorizontal: 16,
     paddingBottom: 36,
@@ -525,7 +498,6 @@ const styles = StyleSheet.create({
     paddingTop: 14,
   },
 
-  /* KARTU INFO PRAKTIKUM */
   courseInfoCard: {
     backgroundColor: "#FFFFFF",
     borderRadius: 16,
@@ -567,7 +539,6 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 
-  /* 5 KOTAK RINGKASAN STATISTIK */
   statsSummaryContainer: {
     flexDirection: "row",
     gap: 6,
@@ -615,7 +586,6 @@ const styles = StyleSheet.create({
     color: "#DC2626",
   },
 
-  /* KARTU PROGRES PRESENSI */
   progressCard: {
     backgroundColor: "#FFFFFF",
     borderRadius: 14,
@@ -652,7 +622,6 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
 
-  /* SEARCH INPUT & FILTER BUTTON */
   searchAndFilterRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -702,7 +671,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#EF4444",
   },
 
-  /* MODAL FILTER STATUS PRESENSI */
   modalOverlay: {
     flex: 1,
     backgroundColor: "rgba(15, 23, 42, 0.45)",
@@ -771,7 +739,6 @@ const styles = StyleSheet.create({
     color: COLOR_MAROON,
   },
 
-  /* HEADER TABEL MAHASISWA */
   tableHeaderRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -802,7 +769,6 @@ const styles = StyleSheet.create({
     color: COLOR_TEXT_SECONDARY,
   },
 
-  /* LIST MAHASISWA */
   studentRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -855,7 +821,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
 
-  /* STATUS BADGES */
   badgeHadir: {
     backgroundColor: "#DCFCE7",
     paddingHorizontal: 10,

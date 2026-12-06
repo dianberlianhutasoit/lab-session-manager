@@ -16,6 +16,7 @@ class CheckInError extends Error {
   }
 }
 
+// Proses presensi praktikan
 export async function handleCheckIn(req: Request, res: Response) {
   try {
     const studentId = res.locals.authenticatedUserId as string | undefined;

@@ -35,9 +35,9 @@ import { firestoreSaveCanonicalSession } from '@/features/asprak/services/sessio
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Token warna mengikuti halaman aslab lain (gaya asprak)
 const COLOR_BG = '#FBF9F9';
 const COLOR_MAROON = '#64102A';
 const COLOR_MAROON_SOFT = '#FDF2F4';
@@ -46,7 +46,6 @@ const COLOR_TEXT_MUTED = '#64748B';
 const COLOR_CARD_BORDER = '#F1E9E9';
 const COLOR_DIVIDER = '#EFE7E8';
 
-/** Jumlah baris awal tiap daftar sebelum "Lihat Semua". */
 const PREVIEW_COUNT = 5;
 
 const DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
@@ -59,21 +58,25 @@ interface PersonRow {
   sub: string;
 }
 
+// Format jam
 function formatClock(date: Date): string {
   return `${String(date.getHours()).padStart(2, '0')}.${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
+// Tampilkan pesan info
 function notify(title: string, message: string) {
   if (Platform.OS === 'web') window.alert(`${title}\n\n${message}`);
   else Alert.alert(title, message);
 }
 
+// Ambil status sesi
 function getSessionStatus(sess: SprintSessionDoc) {
   if (sess.status === 'OPEN') return { label: 'Aktif', bg: '#DCFCE7', fg: '#15803D' };
   if (sess.status === 'CLOSED' || sess.closedAt) return { label: 'Selesai', bg: '#F1F5F9', fg: '#64748B' };
   return { label: 'Terjadwal', bg: '#FDE8EC', fg: COLOR_MAROON };
 }
 
+// Halaman detail kelas
 export default function AslabKelasDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { courses, rooms, labs, labMembers, users, sessions, createSession, cancelSession, updateLab } =
@@ -86,11 +89,9 @@ export default function AslabKelasDetailScreen() {
   const [editClassOpen, setEditClassOpen] = useState(false);
   const [memberSheetOpen, setMemberSheetOpen] = useState(false);
   const [memberSheetTop, setMemberSheetTop] = useState(0);
-  // Judul kelas (ikon + "Kelas Praktikum" + nama): panel Kelola Anggota berhenti tepat di bawahnya
   const heroRef = useRef<React.ComponentRef<typeof View>>(null);
   const [showAllPraktikan, setShowAllPraktikan] = useState(false);
   const [showAllSessions, setShowAllSessions] = useState(false);
-  // ID sesi yang sedang dihapus (soft delete), untuk indikator proses dan mencegah klik ganda
   const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   const lab = useMemo(() => labs.find((l) => l.id === id), [labs, id]);
@@ -102,7 +103,6 @@ export default function AslabKelasDetailScreen() {
   const roomsById = useMemo(() => new Map(rooms.map((room) => [room.id, room])), [rooms]);
   const roomOptions = useMemo(() => buildRoomOptions(rooms), [rooms]);
 
-  // Kelas lain pada praktikum yang sama (untuk mencegah nama kelas ganda saat Edit Kelas)
   const siblingClasses = useMemo<ClassOption[]>(() => {
     if (!lab) return [];
     const prefix = course ? `${course.name} - ` : '';
@@ -117,6 +117,7 @@ export default function AslabKelasDetailScreen() {
 
   const members = useMemo(() => {
     const active = labMembers.filter((m) => m.labId === id && m.isActive !== false);
+    // Ubah ke baris
     const toRow = (userId: string, fallbackSub: string): PersonRow => {
       const user = userMap.get(userId);
       return {
@@ -125,6 +126,7 @@ export default function AslabKelasDetailScreen() {
         sub: user?.nim || user?.email || fallbackSub,
       };
     };
+    // Urutkan berdasarkan nama
     const byName = (a: PersonRow, b: PersonRow) => a.name.localeCompare(b.name);
     return {
       asprak: active
@@ -146,6 +148,7 @@ export default function AslabKelasDetailScreen() {
     [sessions, id]
   );
 
+  // Kembali ke sebelumnya
   const goBack = () => {
     if (router.canGoBack()) router.back();
     else router.replace('/(aslab)/labs' as Href);
@@ -168,15 +171,14 @@ export default function AslabKelasDetailScreen() {
   const { building, labName } = getLabPlace(lab, roomsById);
   const roomName = labName || '-';
   const editingSession = classSessions.find(sess => sess.id === editingSessionId);
+  // Ambil tampilan jadwal
   const getScheduleView = (sess: SprintSessionDoc) =>
     sessionScheduleView(adaptSession(sess.id, sess), { courseCode: course?.code ?? '', labName: lab.name });
   const editingSchedule = editingSession ? getScheduleView(editingSession) : null;
 
-  // Label kelas: kontrak V2 menyimpan "A1"; awalan nama praktikum dipotong bila ada (data lama)
   const prefix = course ? `${course.name} - ` : '';
   const classLabel = prefix && lab.name.startsWith(prefix) ? lab.name.slice(prefix.length) : lab.name;
 
-  // Jadwal tetap kelas: dari pertemuan terdekat yang akan datang (atau terakhir)
   const upcoming =
     classSessions.find((sess) => new Date(sess.endAt).getTime() >= now) ??
     classSessions[classSessions.length - 1];
@@ -189,7 +191,6 @@ export default function AslabKelasDetailScreen() {
       ? `${members.praktikan.length} / ${lab.capacity} orang`
       : `${members.praktikan.length} orang`;
 
-  // Informasi kelas: list per baris tanpa ikon, dipisah garis tipis
   const infoRows: { label: string; value: string }[] = [
     { label: 'Gedung', value: building || '-' },
     { label: 'Lab', value: roomName },
@@ -204,15 +205,10 @@ export default function AslabKelasDetailScreen() {
     room: toRoomOption(lab, roomsById),
   };
 
-  /**
-   * Edit Kelas: ubah nama kelas dan/atau pindahkan ke laboratorium lain.
-   * Kontrak V2: hanya sesi SCHEDULED yang ikut pindah; sesi OPEN/CLOSED tetap memakai
-   * lokasi pada snapshot-nya. Backend (move-lab) memvalidasi ulang secara atomik.
-   */
+  // Simpan perubahan kelas
   const handleEditClass = async (values: ClassFormValues) => {
     const room = values.room;
 
-    // Pindah lab: sesi terjadwal kelas ini tidak boleh bentrok dengan sesi di lab tujuan
     if (room.key !== lab.roomId) {
       const ownSessionIds = new Set(classSessions.map((sess) => sess.id));
       for (const sess of classSessions.filter((item) => item.status === 'SCHEDULED')) {
@@ -236,7 +232,6 @@ export default function AslabKelasDetailScreen() {
     await updateLab(lab.id, {
       courseId: lab.courseId,
       roomId: room.key,
-      // Kontrak V2: labs.name hanya nama kelas (mis. "A1")
       name: values.className.trim(),
       building: room.building,
       address: room.name,
@@ -254,9 +249,8 @@ export default function AslabKelasDetailScreen() {
     });
   };
 
-  /** Ukur posisi judul kelas di layar, lalu buka panel tepat di bawahnya. */
+  // Buka daftar anggota
   const openMemberSheet = () => {
-    // Batas minimum: tetap di bawah header bila judul sudah tergulir ke luar layar
     const minTop = insets.top + s(64);
     const maxTop = SCREEN_HEIGHT * 0.45;
     const node = heroRef.current;
@@ -272,19 +266,17 @@ export default function AslabKelasDetailScreen() {
     });
   };
 
+  // Tambah sesi baru
   const handleAddSession = async (values: SessionFormValues) => {
     const asprakId = labMembers.find(
       (m) => m.labId === lab.id && m.role === 'asprak' && m.isActive !== false
     )?.userId;
-    // Kontrak V2: setiap sesi wajib punya asprak yang ditugaskan
     if (!asprakId) {
       throw new Error('Tambahkan asprak ke kelas ini lewat Kelola Anggota sebelum membuat sesi.');
     }
-    // Waktu dimasukkan dalam WIB, disimpan sebagai ISO UTC
     const startAt = new Date(`${values.date}T${values.startTime}:00+07:00`);
     const endAt = new Date(`${values.date}T${values.endTime}:00+07:00`);
 
-    // Cek awal agar pesannya jelas; backend tetap memvalidasi bentrok ruangan secara atomik
     const clash = findSessionClash({
       labId: lab.id,
       roomId: lab.roomId,
@@ -307,6 +299,7 @@ export default function AslabKelasDetailScreen() {
     });
   };
 
+  // Simpan perubahan sesi
   const handleEditSession = async (values: SessionFormValues) => {
     if (!editingSession || editingSession.status !== 'SCHEDULED' || !editingSchedule) {
       throw new Error('Sesi sudah tidak tersedia untuk diedit. Hanya sesi terjadwal yang dapat diubah.');
@@ -331,10 +324,7 @@ export default function AslabKelasDetailScreen() {
     await firestoreSaveCanonicalSession({ ...editingSession, title: undefined, startAt, endAt }, true);
   };
 
-  /**
-   * Hapus sesi (soft delete -> status CANCELLED) setelah konfirmasi. Hanya sesi Terjadwal;
-   * backend menolak bila sudah ada presensi, denda, atau pengajuan izin yang belum ditolak.
-   */
+  // Konfirmasi hapus sesi
   const confirmCancelSession = (sess: SprintSessionDoc) => {
     if (cancellingId) return;
     const start = new Date(sess.startAt);
@@ -344,6 +334,7 @@ export default function AslabKelasDetailScreen() {
       `Pertemuan ${sess.sessionNumber} (${when}) akan dihapus dari jadwal. ` +
       'Asprak dan praktikan tidak lagi melihat sesi ini, dan nomor pertemuannya dapat dijadwalkan ulang. ' +
       'Riwayat sesi tetap tersimpan.';
+    // Jalankan hapus sesi
     const run = async () => {
       setCancellingId(sess.id);
       try {
@@ -386,7 +377,6 @@ export default function AslabKelasDetailScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* ================= IDENTITAS KELAS ================= */}
         <View style={styles.card}>
           <View ref={heroRef} style={styles.heroRow} collapsable={false}>
             <View style={styles.heroIcon}>
@@ -412,7 +402,6 @@ export default function AslabKelasDetailScreen() {
           </View>
         </View>
 
-        {/* ================= AKSI ================= */}
         <View style={styles.actionRow}>
           <TouchableOpacity
             style={styles.actionBtn}
@@ -432,7 +421,6 @@ export default function AslabKelasDetailScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* ================= ASISTEN PRAKTIKUM ================= */}
         <SectionTitle icon="school-outline" title={`Asisten Praktikum (${members.asprak.length})`} />
         <View style={styles.listCard}>
           {members.asprak.length === 0 ? (
@@ -444,7 +432,6 @@ export default function AslabKelasDetailScreen() {
           )}
         </View>
 
-        {/* ================= PRAKTIKAN ================= */}
         <SectionTitle
           icon="people-outline"
           title={`Praktikan (${members.praktikan.length})`}
@@ -467,7 +454,6 @@ export default function AslabKelasDetailScreen() {
           )}
         </View>
 
-        {/* ================= JADWAL PERTEMUAN ================= */}
         <SectionTitle
           icon="calendar-outline"
           title={`Jadwal Pertemuan (${classSessions.length})`}
@@ -587,6 +573,7 @@ export default function AslabKelasDetailScreen() {
   );
 }
 
+// Judul bagian halaman
 function SectionTitle({
   icon,
   title,
@@ -613,7 +600,7 @@ function SectionTitle({
   );
 }
 
-/** Baris anggota dalam list (tanpa card per orang), dipisah garis tipis. */
+// Baris data anggota
 function PersonItem({ row, badge, divider }: { row: PersonRow; badge?: string; divider: boolean }) {
   const initial = row.name.trim().charAt(0).toUpperCase() || '?';
   return (
@@ -639,7 +626,6 @@ function PersonItem({ row, badge, divider }: { row: PersonRow; badge?: string; d
 }
 
 const styles = StyleSheet.create({
-  // Latar polos tanpa sekat agar header batik menyambung mulus ke konten
   screen: {
     flex: 1,
     backgroundColor: COLOR_BG,
@@ -666,7 +652,6 @@ const styles = StyleSheet.create({
     elevation: 1,
   },
 
-  /* Identitas kelas */
   heroRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -722,7 +707,6 @@ const styles = StyleSheet.create({
     borderTopColor: COLOR_DIVIDER,
   },
 
-  /* Tombol aksi ringkas */
   actionRow: {
     flexDirection: 'row',
     gap: s(10),
@@ -748,7 +732,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
 
-  /* Judul bagian */
   sectionRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -771,7 +754,6 @@ const styles = StyleSheet.create({
     color: COLOR_MAROON,
   },
 
-  /* Satu card per daftar, isi berupa list bergaris tipis */
   listCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(16),
@@ -847,7 +829,6 @@ const styles = StyleSheet.create({
     paddingVertical: s(16),
   },
 
-  /* Kelas tidak ditemukan */
   notFound: {
     flex: 1,
     alignItems: 'center',

@@ -31,6 +31,7 @@ export interface StudentPaymentScreenProps {
   onSelectPayment?: (payment: PaymentWithSession) => void;
 }
 
+// Halaman pembayaran denda
 export default function StudentPaymentScreen({
   initialTab = 'BILLS',
   onPayFine,
@@ -51,6 +52,7 @@ export default function StudentPaymentScreen({
   const [activeTab, setActiveTab] = useState<PaymentScreenTab>(initialTab);
   const [payingFineId, setPayingFineId] = useState<string | null>(null);
 
+  // Bayar denda
   const handlePayPress = async (fine: FineWithSession) => {
     if (onPayFine) {
       onPayFine(fine);
@@ -84,7 +86,6 @@ export default function StudentPaymentScreen({
       <Stack.Screen options={{ headerShown: false }} />
 
       <View style={styles.wrapper}>
-        {/* Top Bar Header */}
         <View style={styles.topBar}>
           <TouchableOpacity
             style={styles.backButton}
@@ -102,7 +103,6 @@ export default function StudentPaymentScreen({
           <View style={styles.topBarSpacer} />
         </View>
 
-        {/* Summary Hero Card */}
         <View style={styles.headerSection}>
           <View style={styles.heroCard}>
             <View style={styles.heroTopRow}>
@@ -119,7 +119,6 @@ export default function StudentPaymentScreen({
             <Text style={styles.heroAmount}>{formatRupiah(totalUnpaidAmount)}</Text>
           </View>
 
-          {/* Segmented Tab Switcher */}
           <View style={styles.tabContainer}>
             <TouchableOpacity
               style={[styles.tabButton, activeTab === 'BILLS' && styles.tabButtonActive]}
@@ -150,7 +149,6 @@ export default function StudentPaymentScreen({
           )}
         </View>
 
-        {/* Content List */}
         {loading ? (
           <View style={styles.loadingState}>
             <ActivityIndicator size="large" color={LaboraColors.primary} />

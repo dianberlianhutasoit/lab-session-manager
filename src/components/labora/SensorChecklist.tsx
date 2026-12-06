@@ -19,6 +19,7 @@ interface SensorChecklistProps {
   isMockDetected?: boolean;
 }
 
+// Daftar cek sensor
 export function SensorChecklist({
   gpsAccuracyMeters = 3.2,
   isMockGpsDetected = false,

@@ -68,8 +68,10 @@ import type {
 import { normalizeRoomDoc, resolveActiveRoom, roomMirror } from "@/utils/attendance-location";
 import { getLeaveBlockReason } from "@/utils/leave-eligibility";
 
+// Hitung waktu sesi
 function getSessionScheduleTimes(input: SessionScheduleFormInput) {
   const date = input.date.trim();
+  // Ubah jam WIB
   const parseWib = (time: string) => {
     const localTime = `${date}T${time.trim()}`;
     const value = Date.parse(`${localTime}:00+07:00`);
@@ -86,6 +88,7 @@ function getSessionScheduleTimes(input: SessionScheduleFormInput) {
   return { startAt: new Date(start).toISOString(), endAt: new Date(end).toISOString() };
 }
 
+// Antrekan notifikasi push
 function queueCommittedPush(type: Parameters<typeof queuePushEvent>[0], sourceId: string) {
   void queuePushEvent(type, sourceId).catch((error) => {
     console.warn("[SessionContext] Gagal menjadwalkan push:", error);
@@ -116,15 +119,12 @@ interface SessionContextValue {
   isFirestoreConnected: boolean;
   currentAssistantId: string;
   setCurrentAssistantId: (id: string) => void;
-  // SRS-07: CRUD Kelas Praktikum (classes)
-  // SRS-07: CRUD Jadwal & Sesi Praktikum (schedules & sessions)
   createSessionSchedule: (input: SessionScheduleFormInput) => Promise<SessionWithDetails>;
   updateSessionSchedule: (
     sessionId: string,
     input: SessionScheduleFormInput
   ) => Promise<boolean>;
   deleteSessionSchedule: (sessionId: string) => Promise<boolean>;
-  // SRS-08: Kontrol Status Pembukaan/Penutupan Sesi (OPEN / CLOSED)
   openSession: (sessionId: string, actorAssistantId?: string) => Promise<boolean>;
   closeSession: (sessionId: string, actorAssistantId?: string) => Promise<boolean>;
   toggleSessionStatus: (sessionId: string, actorAssistantId?: string) => Promise<boolean>;
@@ -134,7 +134,6 @@ interface SessionContextValue {
   ) => Promise<number>;
   isSessionUpdating: (sessionId: string) => boolean;
   getSessionStatusLogs: (sessionId: string) => SessionStatusLog[];
-  // SRS-09 & SRS-10: Rekap Presensi Real-Time (onSnapshot) & Keputusan Izin (APPROVED / REJECTED)
   recordAttendance: (
     sessionId: string,
     userId: string,
@@ -149,7 +148,6 @@ interface SessionContextValue {
   ) => Promise<boolean>;
   getSessionLeaveRequests: (sessionId: string) => LeaveRequest[];
   getLeaveSession: (sessionId: string) => Session | undefined;
-  // Helper queries
   getClassById: (classId: string) => LabClass | undefined;
   getScheduleById: (scheduleId: string) => Schedule | undefined;
   getAssistantById: (assistantId: string) => User | undefined;
@@ -158,7 +156,6 @@ interface SessionContextValue {
   getSessionsWithDetails: () => SessionWithDetails[];
   getSessionAttendanceRecords: (sessionId: string) => AttendanceRecord[];
   getPractitioners: () => User[];
-  // SRS-11 s/d SRS-13: Pengajuan Izin & Integrasi AI
   permissions: Permission[];
   currentStudentId: string;
   setCurrentStudentId: (id: string) => void;
@@ -171,7 +168,6 @@ interface SessionContextValue {
     aiAnalysis?: string;
   }) => Promise<Permission>;
   getPermissionsByUser: (userId: string) => Permission[];
-  // SRS-07 & SRS-10 Sprint 3: Lokasi & Aktivitas Laboratorium
   labs: Lab[];
   rooms: RoomDoc[];
   createLab: (input: LabFormInput) => Promise<Lab>;
@@ -182,10 +178,8 @@ interface SessionContextValue {
     ongoing: { session: Session; schedule: Schedule } | null;
     next: { session: Session; schedule: Schedule } | null;
   };
-  // Tagihan & Denda Praktikan
   fines: FineDoc[];
   payFine: (fineId: string, paymentMethod?: string) => Promise<boolean>;
-  // Sprint 4 Dev B: Presensi terlambat, configSnapshot sesi, tagihan denda real-time & read-only master
   attendances: AttendanceDoc[];
   courses: CourseDoc[];
   labMembers: LabMemberDoc[];
@@ -200,6 +194,7 @@ interface SessionContextValue {
 
 const SessionContext = createContext<SessionContextValue | undefined>(undefined);
 
+// Penyedia data sesi
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const { profile } = useAuth();
   const profileId = profile?.id;
@@ -211,8 +206,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [updatingSessionIds, setUpdatingSessionIds] = useState<string[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [attendances, setAttendances] = useState<AttendanceDoc[]>([]);
-  // Adaptasi bentuk untuk layar yang masih memakai userId/recordedAt. Status dan keterlambatan
-  // dibawa dari server agar semua layar memakai isLate yang sama (bukan menghitung ulang).
   const attendance = useMemo<Attendance[]>(() => attendances.flatMap(item => item.checkedInAt ? [{
     id: item.id, sessionId: item.sessionId, userId: item.studentId, recordedAt: item.checkedInAt,
     latitude: item.latitude, longitude: item.longitude, distanceMeters: item.distanceMeters, method: item.method,
@@ -236,7 +229,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     return { id: lab.id, courseCode: course?.code ?? '', title: course?.name ?? lab.name,
       className: lab.name, room: lab.id, assistantId: assigned?.userId ?? '', capacity: lab.capacity };
   }), [labs, courses, labMembers]);
-  // Identitas tampilan sesi: praktikum dari courses, kelas dari labs, ruangan dari rooms (session.roomId)
+  // Konteks tampilan sesi
   const sessionViewContext = useCallback((session: Session): SessionViewContext => {
     const course = courses.find(value => value.id === session.courseId);
     const lab = labRecords.find(value => value.id === session.labId);
@@ -264,7 +257,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [currentStudentId, setCurrentStudentId] = useState<string>('');
 
-  // Sinkronisasi dengan user profile yang login jika ada
   useEffect(() => {
     if (!profile) return;
     Promise.resolve().then(() => {
@@ -276,12 +268,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     });
   }, [profile]);
 
+  // Tandai sinkron realtime
   const markRealtimeSync = useCallback(() => {
     setLastRealtimeSyncAt(new Date().toISOString());
     setRealtimeEventCount((prev) => prev + 1);
   }, []);
 
-  // SRS-09: Sinkronisasi real-time berbasis onSnapshot dengan Firebase Firestore
   useEffect(() => {
     if (!isFirebaseConfigured) {
       return;
@@ -289,13 +281,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
     if (!profile?.id) return;
 
-
     const unsubUsers = profile.role !== "praktikan"
       ? subscribeToCollection<User>(COLLECTIONS.USERS, setUsers)
       : null;
 
     const unsubLabs = subscribeToCollection<Lab>(COLLECTIONS.LABS, (items) => {
-      // Pastikan koordinat lab selalu disinkronkan jika di cloud Firestore masih menyimpan koordinat lama atau field name belum lengkap
       const sanitized = items.map((item) => {
         if (item.roomId) return item;
         const latitude = item.location?.latitude ?? item.latitude;
@@ -318,6 +308,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       }));
     }, () => setRooms([]));
 
+    // Tangani galat listener
     const handleListenerError = (err: Error) => {
       setError(err.message);
     };
@@ -388,7 +379,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     const unsubs = filters.map((filter, index) => subscribeToCollection<Session>(
       COLLECTIONS.SESSIONS, items => {
         if (!active) return;
-        // Sesi yang dibatalkan (soft delete, status CANCELLED) tidak ditampilkan di jadwal mana pun
         result.set(index, items.filter(item => item.roomId)
           .map(item => adaptSession(item.id, item)));
         const all = [...new Map([...result.values()].flat().map(item => [item.id, item])).values()];
@@ -406,6 +396,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     return () => { active = false; unsubs.forEach(unsub => unsub?.()); };
   }, [markRealtimeSync, permittedLabIds, profileId, profileRole]);
 
+  // Ambil sesi izin
   const getLeaveSession = useCallback((id: string) =>
     sessions.find(session => session.id === id) ?? cancelledSessions.find(session => session.id === id),
   [sessions, cancelledSessions]);
@@ -431,6 +422,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     const filters = !profileId ? [] : profileRole === "praktikan"
       ? [{ field: "userId", value: profileId }]
       : scopedSessionIds.split("\n").filter(Boolean).map((value) => ({ field: "sessionId", value }));
+    // Pantau koleksi Firestore
     const watch = <T,>(collection: string, receive: (items: T[]) => void, practitionerField = 'userId') => {
       const results = new Map<string, T[]>();
       return filters.map((filter) => subscribeToCollection<T>(collection, (items) => {
@@ -463,9 +455,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     };
   }, [markRealtimeSync, profileId, profileRole, scopedSessionIds]);
 
-  // SRS-07: Create Kelas Praktikum
-
-  // SRS-07: Create Sesi & Jadwal Praktikum
+  // Buat jadwal sesi
   const createSessionSchedule = useCallback(
     async (input: SessionScheduleFormInput): Promise<SessionWithDetails> => {
       if (profile?.role !== 'aslab') {
@@ -508,7 +498,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [labs, profile, users, markRealtimeSync, sessionViewContext]
   );
 
-  // SRS-07: Update Sesi & Jadwal Praktikum
+  // Ubah jadwal sesi
   const updateSessionSchedule = useCallback(
     async (sessionId: string, input: SessionScheduleFormInput): Promise<boolean> => {
       const existingSession = sessions.find((s) => s.id === sessionId);
@@ -555,7 +545,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [sessions, profile, labs, users, markRealtimeSync],
   );
 
-  // SRS-07: Delete Sesi & Jadwal Praktikum
+  // Hapus jadwal sesi
   const deleteSessionSchedule = useCallback(
     async (sessionId: string): Promise<boolean> => {
       const targetSession = sessions.find((s) => s.id === sessionId);
@@ -569,7 +559,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [sessions]
   );
 
-  // SRS-08: Fungsi inti transisi status sesi dengan audit log, loading state & rollback
+  // Ubah status sesi
   const changeSessionStatus = useCallback(async (
     sessionId: string, targetStatus: SessionStatus, _actorAssistantId?: string,
   ): Promise<boolean> => {
@@ -597,6 +587,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     }
   }, [sessions, profile, markRealtimeSync]);
 
+  // Buka sesi praktikum
   const openSession = useCallback(
     async (sessionId: string, actorAssistantId?: string): Promise<boolean> => {
       return changeSessionStatus(sessionId, 'OPEN', actorAssistantId);
@@ -604,6 +595,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [changeSessionStatus]
   );
 
+  // Tutup sesi praktikum
   const closeSession = useCallback(
     async (sessionId: string, actorAssistantId?: string): Promise<boolean> => {
       return changeSessionStatus(sessionId, 'CLOSED', actorAssistantId);
@@ -611,6 +603,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [changeSessionStatus]
   );
 
+  // Ganti status sesi
   const toggleSessionStatus = useCallback(
     async (sessionId: string, actorAssistantId?: string): Promise<boolean> => {
       const target = sessions.find((s) => s.id === sessionId);
@@ -621,6 +614,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [sessions, changeSessionStatus]
   );
 
+  // Tutup semua sesi
   const closeAllOpenSessions = useCallback(
     async (
       assistantIdFilter?: string,
@@ -638,18 +632,20 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [sessions, profile, changeSessionStatus]
   );
 
+  // Cek sesi diperbarui
   const isSessionUpdating = useCallback(
     (sessionId: string) => updatingSessionIds.includes(sessionId),
     [updatingSessionIds]
   );
 
+  // Ambil riwayat status
   const getSessionStatusLogs = useCallback(
     (sessionId: string): SessionStatusLog[] =>
       statusLogs.filter((log) => log.sessionId === sessionId),
     [statusLogs]
   );
 
-  // SRS-09: Mencatat presensi & memicu event pembaruan real-time
+  // Catat presensi praktikan
   const recordAttendance = useCallback(
     async (
       sessionId: string,
@@ -674,7 +670,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [profile, markRealtimeSync],
   );
 
-  // SRS-10: Meninjau dan memberikan keputusan izin praktikan (APPROVED / REJECTED)
+  // Tinjau pengajuan izin
   const reviewLeaveRequest = useCallback(
     async (
       requestId: string,
@@ -747,32 +743,38 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [leaveRequests, getLeaveSession, users, profile, currentAssistantId, markRealtimeSync]
   );
 
+  // Ambil izin sesi
   const getSessionLeaveRequests = useCallback(
     (sessionId: string): LeaveRequest[] =>
       leaveRequests.filter((l) => l.sessionId === sessionId),
     [leaveRequests]
   );
 
+  // Ambil kelas ID
   const getClassById = useCallback(
     (classId: string) => classes.find((cls) => cls.id === classId),
     [classes]
   );
 
+  // Ambil jadwal ID
   const getScheduleById = useCallback(
     (scheduleId: string) => schedules.find((sch) => sch.id === scheduleId),
     [schedules]
   );
 
+  // Ambil asisten ID
   const getAssistantById = useCallback(
     (assistantId: string) => users.find((u) => u.id === assistantId),
     [users]
   );
 
+  // Hitung jumlah presensi
   const getAttendanceCount = useCallback(
     (sessionId: string) => attendance.filter((a) => a.sessionId === sessionId).length,
     [attendance]
   );
 
+  // Ambil detail kelas
   const getClassesWithDetails = useCallback((): LabClassWithDetails[] => {
     return classes.map((cls) => {
       const sessionCount = sessions.filter((sess) => {
@@ -789,6 +791,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     });
   }, [classes, sessions, schedules, getAssistantById]);
 
+  // Ambil detail sesi
   const getSessionsWithDetails = useCallback((): SessionWithDetails[] => {
     return sessions.map((sess) => ({
       ...sess,
@@ -801,7 +804,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     }));
   }, [sessions, getScheduleById, getAssistantById, getAttendanceCount]);
 
-  // Mengambil seluruh riwayat presensi beserta identitas praktikan pada suatu sesi (terurut waktu terbaru)
+  // Ambil catatan presensi
   const getSessionAttendanceRecords = useCallback(
     (sessionId: string): AttendanceRecord[] => {
       const records = attendance.filter((a) => a.sessionId === sessionId);
@@ -826,11 +829,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [attendance, users]
   );
 
+  // Ambil daftar praktikan
   const getPractitioners = useCallback((): User[] => {
     return users.filter((u) => u.role === 'praktikan');
   }, [users]);
 
-  // Mengajukan izin baru dengan analisis AI sentimen dan persistensi Firestore
+  // Tambah pengajuan izin
   const addPermission = useCallback(
     async (data: {
       attachment?: LeaveAttachmentInput;
@@ -844,7 +848,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const student = profile;
       const session = sessions.find(item => item.id === data.sessionId);
       if (!session?.labId) throw new Error('Kelas sesi tidak tersedia.');
-      // Ditutup, waktu kelas berakhir, lebih dari 7 hari ke depan, atau sudah presensi
       const blockReason = getLeaveBlockReason(session, student.id, attendance);
       if (blockReason) throw new Error(blockReason);
       const newLeaveRequest = await submitLeaveRequest({
@@ -872,7 +875,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [profile, sessions, attendance, markRealtimeSync]
   );
 
-  // SRS-11: Filter riwayat izin milik praktikan tertentu
+  // Ambil izin pengguna
   const getPermissionsByUser = useCallback(
     (userId: string): Permission[] => {
       return permissions.filter((p) => p.userId === userId);
@@ -880,7 +883,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [permissions]
   );
 
-  // SRS-10: Memperbarui status izin (APPROVED/REJECTED) oleh asisten
+  // Tambah kelas baru
   const createLab = useCallback(
     async (input: LabFormInput): Promise<Lab> => {
       if (!input.name || input.name.trim().length === 0) {
@@ -928,6 +931,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [markRealtimeSync]
   );
 
+  // Ubah data kelas
   const updateLab = useCallback(
     async (labId: string, input: Partial<LabFormInput>): Promise<boolean> => {
       if (input.latitude !== undefined) {
@@ -964,6 +968,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [markRealtimeSync]
   );
 
+  // Hapus data kelas
   const deleteLab = useCallback(
     async (labId: string): Promise<boolean> => {
       setLabs((prev) => prev.filter((l) => l.id !== labId));
@@ -978,6 +983,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [markRealtimeSync]
   );
 
+  // Ambil kelas ID
   const getLabById = useCallback(
     (labId: string): Lab | undefined => {
       return labs.find((l) => l.id === labId);
@@ -985,7 +991,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [labs]
   );
 
-  // SRS-10 & SRS-11: Aktivitas Laboratorium Real-time (Sesi Berlangsung & Berikutnya)
+  // Ambil aktivitas lab
   const getLabActivity = useCallback(
     (labNameOrId: string) => {
       if (!labNameOrId) return { ongoing: null, next: null };
@@ -1006,7 +1012,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         })
         .filter((item): item is { schedule: Schedule; session: Session } => item !== null);
 
-      // 1. Sesi Ongoing: Prioritaskan status 'OPEN'
       let ongoing = labItems.find((item) => item.session.status === 'OPEN') || null;
 
       if (!ongoing) {
@@ -1019,7 +1024,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           ) || null;
       }
 
-      // 2. Sesi Berikutnya: Sesi mendatang
       const now = new Date();
       const currentHours = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
       const ongoingId = ongoing?.session.id;
@@ -1044,6 +1048,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [labs, schedules, sessions]
   );
 
+  // Bayar denda
   const payFine = useCallback(
     async (fineId: string, paymentMethod?: string): Promise<boolean> => {
       try {
@@ -1073,28 +1078,33 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     },
     []
   );
+  // Hapus pesan galat
   const clearActionError = useCallback(() => {
     setActionError(null);
   }, []);
 
+  // Ambil praktikum ID
   const getCourseById = useCallback(
     (courseId?: string): CourseDoc | undefined =>
       courseId ? courses.find((c) => c.id === courseId) : undefined,
     [courses]
   );
 
+  // Ambil dokumen presensi
   const getSessionAttendanceDocs = useCallback(
     (sessionId: string): AttendanceDoc[] =>
       attendances.filter((item) => item.sessionId === sessionId),
     [attendances]
   );
 
+  // Ambil denda sesi
   const getSessionFines = useCallback(
     (sessionId: string): FineDoc[] =>
       fines.filter((item) => item.sessionId === sessionId),
     [fines]
   );
 
+  // Ambil denda praktikan
   const getStudentFineForSession = useCallback(
     (sessionId: string, studentId: string): FineDoc | undefined => {
       const fineId = buildFineId(sessionId, studentId);
@@ -1103,6 +1113,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [fines]
   );
 
+  // Ambil peserta sesi
   const getSessionRoster = useCallback(
     (sessionId: string): SessionRosterItem[] => {
       const targetSession = sessions.find((s) => s.id === sessionId);
@@ -1252,6 +1263,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 
+// Hook data sesi
 export function useSessionContext() {
   const context = useContext(SessionContext);
   if (!context) throw new Error('useSessionContext must be used within SessionProvider');

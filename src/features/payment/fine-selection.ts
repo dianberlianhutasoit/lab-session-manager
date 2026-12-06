@@ -3,10 +3,7 @@ export interface SelectableFine {
   amount: number;
 }
 
-/**
- * Mengatur pemilihan tagihan tunggal (satu fine per transaksi Midtrans).
- * Memilih fine baru akan menggantikan pilihan sebelumnya; menekan fine yang sama membatalkan pilihan.
- */
+// Pilih satu denda
 export function toggleSingleFineSelection(
   currentSelectedId: string | null,
   fineId: string,
@@ -15,10 +12,7 @@ export function toggleSingleFineSelection(
   return currentSelectedId === fineId ? null : fineId;
 }
 
-/**
- * Menentukan satu tagihan yang akan dibayar.
- * Jika belum ada yang dipilih dan hanya ada 1 tagihan aktif, tagihan tersebut dipilih otomatis.
- */
+// Ambil denda terbayar
 export function resolveSinglePayableFine<T extends SelectableFine>(
   payableFines: readonly T[],
   selectedFineId: string | null,
@@ -32,9 +26,7 @@ export function resolveSinglePayableFine<T extends SelectableFine>(
   return payableFines.length === 1 ? payableFines[0] : null;
 }
 
-/**
- * Menghitung nominal tampilan pada banner tagihan sesuai pilihan tunggal.
- */
+// Hitung total denda
 export function getDisplayedFineTotal<T extends SelectableFine>(
   payableFines: readonly T[],
   selectedFineId: string | null,

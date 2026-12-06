@@ -13,6 +13,7 @@ export interface StudentCardProps {
   rightAction?: React.ReactNode;
 }
 
+// Kartu data mahasiswa
 export function StudentCard({
   name,
   nim,
@@ -37,20 +38,17 @@ export function StudentCard({
       onPress={onPress}
     >
       <View style={styles.row}>
-        {/* Avatar Circle */}
         <View style={[styles.avatar, { backgroundColor: avatarBg }]}>
           <Text style={[styles.avatarText, { color: avatarTextColor }]}>
             {initial}
           </Text>
         </View>
 
-        {/* Info */}
         <View style={styles.info}>
           <View style={styles.nameRow}>
             <Text style={styles.name} numberOfLines={1}>
               {name}
             </Text>
-            {/* Role Badge */}
             <View
               style={[
                 styles.badge,

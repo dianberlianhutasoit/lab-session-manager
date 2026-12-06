@@ -14,6 +14,7 @@ import {
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
 const COLOR_MAROON = '#64102A';
@@ -21,12 +22,12 @@ const COLOR_MAROON_SOFT = '#FDE8EC';
 const COLOR_TEXT_DARK = '#1E293B';
 const COLOR_TEXT_MUTED = '#64748B';
 
-// Roda digital: tinggi tiap angka & jumlah baris yang terlihat (ganjil agar ada baris tengah)
 const ITEM_HEIGHT = s(44);
 const VISIBLE_ROWS = 5;
 const WHEEL_HEIGHT = ITEM_HEIGHT * VISIBLE_ROWS;
 const WHEEL_PADDING = ITEM_HEIGHT * Math.floor(VISIBLE_ROWS / 2);
 
+// Tambah nol depan
 const pad = (n: number) => String(n).padStart(2, '0');
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const MINUTES = Array.from({ length: 60 }, (_, i) => i);
@@ -34,16 +35,12 @@ const MINUTES = Array.from({ length: 60 }, (_, i) => i);
 interface AslabTimePickerModalProps {
   visible: boolean;
   title?: string;
-  /** Jam terpilih, format HH:MM (boleh kosong) */
   value: string;
   onSelect: (time: string) => void;
   onClose: () => void;
 }
 
-/**
- * Pemilih jam digital: dua roda (jam 00–23 & menit 00–59) yang digeser ke atas/bawah.
- * Angka di pita tengah adalah nilai terpilih. Tampilan kartu & tombol mengikuti kalender "Pilih Tanggal".
- */
+// Modal pilih jam
 export function AslabTimePickerModal({
   visible,
   title = 'Pilih Jam',
@@ -60,6 +57,7 @@ export function AslabTimePickerModal({
   );
 }
 
+// Isi pemilih jam
 function TimePickerContent({
   title,
   value,
@@ -70,6 +68,7 @@ function TimePickerContent({
   const [hour, setHour] = useState<number>(match ? Number(match[1]) : 8);
   const [minute, setMinute] = useState<number>(match ? Number(match[2]) : 0);
 
+  // Simpan jam terpilih
   const handleConfirm = () => {
     onSelect(`${pad(hour)}:${pad(minute)}`);
     onClose();
@@ -95,7 +94,6 @@ function TimePickerContent({
         </View>
 
         <View style={styles.wheelArea}>
-          {/* Pita tengah penanda nilai terpilih */}
           <View pointerEvents="none" style={styles.selectionBand} />
 
           <Wheel values={HOURS} selected={hour} onChange={setHour} />
@@ -122,21 +120,23 @@ interface WheelProps {
   onChange: (value: number) => void;
 }
 
-/** Satu kolom roda yang berhenti tepat di tiap angka (snap). */
+// Roda pilihan angka
 function Wheel({ values, selected, onChange }: WheelProps) {
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const initialIndex = Math.max(0, values.indexOf(selected));
 
+  // Kunci posisi roda
   const settle = (offsetY: number) => {
     const index = Math.min(values.length - 1, Math.max(0, Math.round(offsetY / ITEM_HEIGHT)));
     if (values[index] !== selected) onChange(values[index]);
   };
 
+  // Tangani akhir geser
   const handleScrollEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     settle(event.nativeEvent.contentOffset.y);
   };
 
-  // Ketuk angka untuk langsung menggulir ke angka tersebut
+  // Geser ke indeks
   const scrollToIndex = (index: number) => {
     scrollRef.current?.scrollTo({ y: index * ITEM_HEIGHT, animated: true });
     onChange(values[index]);
@@ -150,14 +150,12 @@ function Wheel({ values, selected, onChange }: WheelProps) {
         snapToInterval={ITEM_HEIGHT}
         decelerationRate="fast"
         contentOffset={{ x: 0, y: initialIndex * ITEM_HEIGHT }}
-        // Cadangan untuk Android: pastikan roda langsung berada di nilai awal
         onLayout={() =>
           scrollRef.current?.scrollTo({ y: initialIndex * ITEM_HEIGHT, animated: false })
         }
         contentContainerStyle={{ paddingVertical: WHEEL_PADDING }}
         onMomentumScrollEnd={handleScrollEnd}
         onScrollEndDrag={(event) => {
-          // Bila jari dilepas tanpa momentum, onMomentumScrollEnd tidak terpanggil
           const velocity = event.nativeEvent.velocity?.y ?? 0;
           if (Math.abs(velocity) < 0.05) handleScrollEnd(event);
         }}
@@ -280,7 +278,6 @@ const styles = StyleSheet.create({
     color: COLOR_MAROON,
   },
 
-  // Tombol bawah mengikuti kalender (rata kanan, kecil, dipisah garis tipis)
   footerRow: {
     flexDirection: 'row',
     justifyContent: 'flex-end',

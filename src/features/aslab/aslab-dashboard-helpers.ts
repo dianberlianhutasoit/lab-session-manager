@@ -21,14 +21,17 @@ export interface DateRangeBounds {
   timeZone: typeof ASLAB_TIMEZONE;
 }
 
+// Format dua digit
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
+// Format tiga digit
 function pad3(n: number): string {
   return String(n).padStart(3, '0');
 }
 
+// Format waktu WIB
 function formatIsoWibFromUtcMs(utcMs: number): string {
   const shifted = new Date(utcMs + WIB_OFFSET_MS);
   const y = shifted.getUTCFullYear();
@@ -41,14 +44,7 @@ function formatIsoWibFromUtcMs(utcMs: number): string {
   return `${y}-${m}-${d}T${hh}:${mm}:${ss}.${ms}+07:00`;
 }
 
-/**
- * Menghitung batas awal dan akhir periode filter secara deterministik
- * pada zona waktu Asia/Jakarta (WIB / UTC+7, tanpa bergantung timezone perangkat).
- *
- * - `today`: 00:00:00.000+07:00 s/d 23:59:59.999+07:00 hari berjalan.
- * - `week`: Minggu kalender Senin 00:00:00.000+07:00 s/d Minggu 23:59:59.999+07:00.
- * - `month`: Tanggal 1 00:00:00.000+07:00 s/d hari terakhir bulan 23:59:59.999+07:00.
- */
+// Batas rentang tanggal
 export function getDashboardDateRangeBounds(
   range: DashboardRange,
   now: Date = new Date()
@@ -66,7 +62,6 @@ export function getDashboardDateRangeBounds(
     startUtcMs = Date.UTC(year, month, day, 0, 0, 0, 0) - WIB_OFFSET_MS;
     endUtcMs = Date.UTC(year, month, day, 23, 59, 59, 999) - WIB_OFFSET_MS;
   } else if (range === 'week') {
-    // getUTCDay(): Minggu = 0, Senin = 1, ..., Sabtu = 6 -> offset dari Senin = (dayOfWeek + 6) % 7
     const mondayOffset = (wibNow.getUTCDay() + 6) % 7;
     const mondayStartUtcMs = Date.UTC(year, month, day, 0, 0, 0, 0) - mondayOffset * DAY_MS - WIB_OFFSET_MS;
     startUtcMs = mondayStartUtcMs;
@@ -85,10 +80,7 @@ export function getDashboardDateRangeBounds(
   };
 }
 
-/**
- * Mengubah string tanggal/timestamp menjadi epoch ms.
- * String tanggal polos `"YYYY-MM-DD"` diinterpretasikan sebagai `00:00:00.000+07:00` (WIB).
- */
+// Ubah waktu milidetik
 export function parseTimestampMs(value?: string | Date | null): number | null {
   if (!value) return null;
   if (value instanceof Date) {
@@ -109,6 +101,7 @@ export function parseTimestampMs(value?: string | Date | null): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 
+// Cek waktu rentang
 export function isTimestampInRange(
   value: string | Date | null | undefined,
   range: DashboardRange,
@@ -128,13 +121,7 @@ export interface FilterableSession {
   schedule?: Pick<Schedule, 'date' | 'startTime'>;
 }
 
-/**
- * Mengambil timestamp referensi sesi sesuai struktur Firestore aktual:
- * 1. `startAt` (Sprint 4 ISO UTC)
- * 2. `schedule.date` (+ `schedule.startTime` opsional, diinterpretasikan sebagai WIB +07:00)
- * 3. `openedAt`
- * 4. `createdAt`
- */
+// Ambil waktu sesi
 export function resolveSessionTimestampMs(session: FilterableSession): number | null {
   const fromStartAt = parseTimestampMs(session.startAt);
   if (fromStartAt !== null) return fromStartAt;
@@ -157,6 +144,7 @@ export function resolveSessionTimestampMs(session: FilterableSession): number | 
   return parseTimestampMs(session.createdAt);
 }
 
+// Saring sesi rentang
 export function filterSessionsByRange<T extends FilterableSession>(
   sessions: readonly T[],
   range: DashboardRange,
@@ -178,6 +166,7 @@ export interface FilterableAttendance {
   recordedAt?: string;
 }
 
+// Saring presensi rentang
 export function filterAttendancesByRange<T extends FilterableAttendance>(
   attendances: readonly T[],
   range: DashboardRange,
@@ -194,11 +183,7 @@ export function filterAttendancesByRange<T extends FilterableAttendance>(
   });
 }
 
-/**
- * Timestamp acuan daftar denda:
- * - Status `paid` (`paid` / `LUNAS`): `paidAt ?? createdAt`
- * - Status selain `paid`: `createdAt`
- */
+// Ambil waktu denda
 export function resolveFineEffectiveTimestamp(fine: FineDoc): string | undefined {
   if (normalizeFineStatus(fine.status) === 'paid') {
     return fine.paidAt || fine.createdAt;
@@ -206,6 +191,7 @@ export function resolveFineEffectiveTimestamp(fine: FineDoc): string | undefined
   return fine.createdAt;
 }
 
+// Saring denda rentang
 export function filterFinesByRange(
   fines: readonly FineDoc[],
   range: DashboardRange,
@@ -237,14 +223,7 @@ export interface RangedFinanceSummary extends FinanceSummary {
   bounds: DateRangeBounds;
 }
 
-/**
- * Merangkum keuangan denda per rentang waktu WIB dengan memisahkan timestamp sesuai makna metrik:
- * - `issued` (total denda diterbitkan): berdasarkan `createdAt` dalam rentang.
- * - `paid` (total pemasukan): status `paid` berdasarkan `paidAt ?? createdAt` dalam rentang.
- * - `unpaid` (outstanding/piutang): status `unpaid`/`pending` berdasarkan `createdAt` dalam rentang.
- * - `waived` (dibebaskan): status `waived` berdasarkan `createdAt` dalam rentang.
- * - `count`: jumlah tagihan yang tampil pada rentang (`filterFinesByRange`).
- */
+// Ringkas denda rentang
 export function summarizeFinesByRange(
   fines: readonly FineDoc[],
   range: DashboardRange,
@@ -317,6 +296,7 @@ export interface AslabDashboardPeriodMetrics<TSession extends FilterableSession 
   finance: RangedFinanceSummary;
 }
 
+// Ringkas dashboard rentang
 export function summarizeAslabDashboardByRange<TSession extends FilterableSession>(
   input: {
     sessions: readonly TSession[];
@@ -363,9 +343,7 @@ export interface LabConfigValidationResult {
   errors: string[];
 }
 
-/**
- * Validasi input konfigurasi laboratorium (CRUD Lab & aturan geofence/keterlambatan/denda).
- */
+// Validasi konfigurasi kelas
 export function validateAslabLabConfig(
   input: Partial<AslabLabFormInput>
 ): LabConfigValidationResult {
@@ -429,12 +407,10 @@ export function validateAslabLabConfig(
   return { valid: errors.length === 0, errors };
 }
 
+// Normalkan teks
 const normalize = (value?: string) => (value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/**
- * Lab dari nama ruang lewat peta alias LAB_ROOM_LOCATIONS
- * (mis. "Lab Komputer 1" → "Laboratorium Basis Data (D.203)" → lab berkode D.203).
- */
+// Cari kelas ruangan
 function findLabByRoomAlias(labs: Lab[], room?: string): Lab | undefined {
   const trimmed = room?.trim();
   if (!trimmed) return undefined;
@@ -453,10 +429,7 @@ function findLabByRoomAlias(labs: Lab[], room?: string): Lab | undefined {
   return findLabForRoom(labs, alias.name.replace(/\s*\([^)]*\)\s*$/, ''));
 }
 
-/**
- * Mencari ID lab dari sebuah sesi:
- * 1. `labId` sesi, 2. nama ruang = nama/kode lab, 3. alias ruang → kode lab.
- */
+// Ambil ID kelas
 export function resolveSessionLabId(
   session: Pick<Session, 'labId'> & { schedule?: Pick<Schedule, 'room'> },
   labs: Lab[]
@@ -466,10 +439,7 @@ export function resolveSessionLabId(
   return findLabForRoom(labs, room)?.id ?? findLabByRoomAlias(labs, room)?.id;
 }
 
-/**
- * Tujuan saat sesi di Beranda ditekan: Detail Kelas bila kelasnya dikenal,
- * selain itu Jadwal Lab (kalender semua laboratorium).
- */
+// Tautan kelas sesi
 export function getSessionLabHref(
   session: Pick<Session, 'labId'> & { schedule?: Pick<Schedule, 'room'> },
   labs: Lab[],
@@ -480,10 +450,12 @@ export function getSessionLabHref(
   return '/(aslab)/laboratorium?tab=jadwal';
 }
 
+// Format mata uang
 export function formatRupiah(amount: number): string {
   return `Rp${amount.toLocaleString('id-ID')}`;
 }
 
+// Format tanggal singkat
 export function formatShortDate(iso?: string): string {
   if (!iso) return '-';
   const d = new Date(iso);
@@ -491,6 +463,7 @@ export function formatShortDate(iso?: string): string {
   return d.toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
+// Format waktu relatif
 export function formatTimeAgo(iso?: string, now: Date = new Date()): string {
   if (!iso) return '';
   const d = new Date(iso);
@@ -507,12 +480,12 @@ export function formatTimeAgo(iso?: string, now: Date = new Date()): string {
   return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
 }
 
-/** Format jam "09:00" → "09.00" seperti tampilan jadwal asprak. */
+// Format jam jadwal
 export function formatScheduleTime(time?: string): string {
   return time ? time.replace(':', '.') : '';
 }
 
-/** Menambahkan prefiks "Kelas" hanya bila belum ada (hindari "Kelas Kelas A"). */
+// Format nama kelas
 export function formatClassName(raw?: string): string {
   const name = raw?.trim();
   if (!name) return 'Kelas -';
@@ -521,7 +494,7 @@ export function formatClassName(raw?: string): string {
 
 export type NormalizedFineStatus = 'paid' | 'waived' | 'unpaid';
 
-/** Menyatukan status denda Sprint 4 (lowercase) dan legacy (UPPERCASE). */
+// Normalkan status denda
 export function normalizeFineStatus(status: FineDoc['status']): NormalizedFineStatus {
   if (status === 'paid' || status === 'LUNAS') return 'paid';
   if (status === 'waived' || status === 'DIBEBASKAN') return 'waived';
@@ -542,6 +515,7 @@ export interface FinanceSummary {
   count: number;
 }
 
+// Ringkas data denda
 export function summarizeFines(fines: FineDoc[]): FinanceSummary {
   const summary: FinanceSummary = { issued: 0, paid: 0, unpaid: 0, waived: 0, count: fines.length };
   for (const fine of fines) {
@@ -561,11 +535,7 @@ export interface SessionAttendanceMetrics {
   percent: number;
 }
 
-/**
- * Metrik kehadiran kartu sesi aktif — logika sama dengan beranda asprak:
- * hanya presensi PRESENT yang dihitung hadir, terlambat memakai `isLate`
- * yang dihitung server dari toleransi snapshot sesi.
- */
+// Hitung statistik presensi
 export function computeSessionAttendanceMetrics(
   sessionId: string,
   attendance: Attendance[],

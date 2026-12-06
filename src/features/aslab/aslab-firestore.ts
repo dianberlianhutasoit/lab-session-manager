@@ -56,6 +56,7 @@ export const ASLAB_COLLECTIONS = {
   FINES: 'fines',
 } as const;
 
+// Simpan data laboratorium
 export async function saveRoomInFirestore(room: RoomDoc) {
   const checked = normalizeRoomDoc(room.id, { ...room });
   if (!checked) throw new Error('Isi nama, gedung, koordinat, dan radius ruangan yang valid.');
@@ -65,6 +66,7 @@ export async function saveRoomInFirestore(room: RoomDoc) {
   else await webSetDoc(webDoc(requireWebFirestore(), ASLAB_COLLECTIONS.ROOMS, room.id), data, { merge: true });
 }
 
+// Terapkan data laboratorium
 async function applyRoom(input: AslabLabFormInput): Promise<AslabLabFormInput> {
   if (!input.roomId) throw new Error('Pilih ruangan aktif dari master ruangan.');
   const db = getFirestoreInstance();
@@ -86,6 +88,7 @@ async function applyRoom(input: AslabLabFormInput): Promise<AslabLabFormInput> {
   return { ...input, name, ...roomMirror(room), address: room.name };
 }
 
+// Buang nilai kosong
 function stripUndefined<T extends object>(obj: T): Record<string, unknown> {
   const cleaned: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(obj)) {
@@ -96,6 +99,7 @@ function stripUndefined<T extends object>(obj: T): Record<string, unknown> {
   return cleaned;
 }
 
+// Ambil instance Firestore
 function getFirestoreInstance(): typeof firestore | null {
   if (Platform.OS === 'web') {
     return null;
@@ -103,6 +107,7 @@ function getFirestoreInstance(): typeof firestore | null {
   return firestore;
 }
 
+// Wajibkan Firestore web
 function requireWebFirestore() {
   if (!webFirestore) {
     throw new Error('Firebase Firestore belum dikonfigurasi untuk versi web.');
@@ -110,10 +115,7 @@ function requireWebFirestore() {
   return webFirestore;
 }
 
-/**
- * Normalizes both Sprint 4 LabDoc and legacy Sprint 3 flat Lab documents
- * so existing maps/sessions and new Aslab screens stay 100% interoperable.
- */
+// Normalkan data kelas
 export function normalizeLabDoc(id: string, raw: Record<string, unknown>): LabDoc {
   const loc = (raw.location as Record<string, unknown> | undefined) ?? {};
   const cfg = (raw.attendanceConfig as Record<string, unknown> | undefined) ?? {};
@@ -181,7 +183,7 @@ export function normalizeLabDoc(id: string, raw: Record<string, unknown>): LabDo
   };
 }
 
-
+// Normalkan data anggota
 export function normalizeLabMemberDoc(
   id: string,
   raw: Record<string, unknown>
@@ -198,10 +200,7 @@ export function normalizeLabMemberDoc(
   };
 }
 
-/**
- * Mengubah dokumen users menjadi User. Hanya role baku (aslab, asprak, praktikan) yang diterima;
- * dokumen dengan role lain mengembalikan null agar tidak salah masuk daftar (mis. dianggap praktikan).
- */
+// Normalkan data pengguna
 export function normalizeUserDoc(id: string, raw: Record<string, unknown>): User | null {
   const rawRole = raw.role;
   if (rawRole !== 'aslab' && rawRole !== 'asprak' && rawRole !== 'praktikan') {
@@ -220,6 +219,7 @@ export function normalizeUserDoc(id: string, raw: Record<string, unknown>): User
   };
 }
 
+// Pantau koleksi Firestore
 export function subscribeAslabCollection<T>(
   collectionName: string,
   mapper: (id: string, data: Record<string, unknown>) => T,
@@ -261,12 +261,7 @@ export function subscribeAslabCollection<T>(
   );
 }
 
-// ============================================================
-// WRITE OPERATIONS — Strictly Dev A Owned Collections Only:
-// `courses`, `labs`, `labMembers`
-// ============================================================
-
-/** Kode otomatis dari inisial nama mata kuliah, mis. "Basis Data" -> "BD". */
+// Buat kode praktikum
 export function generateCourseCode(name: string): string {
   const initials = name
     .trim()
@@ -278,6 +273,7 @@ export function generateCourseCode(name: string): string {
   return initials || 'MK';
 }
 
+// Susun konfigurasi praktikum
 function buildCourseConfigFields(input: CourseFormInput) {
   return {
     totalMeetings: Math.round(input.totalMeetings),
@@ -288,6 +284,7 @@ function buildCourseConfigFields(input: CourseFormInput) {
   };
 }
 
+// Simpan praktikum baru
 export async function createCourseInFirestore(input: CourseFormInput): Promise<CourseDoc> {
   const db = getFirestoreInstance();
   const normalizedCode = (input.code?.trim() || generateCourseCode(input.name)).toUpperCase();
@@ -313,6 +310,7 @@ export async function createCourseInFirestore(input: CourseFormInput): Promise<C
   return payload;
 }
 
+// Perbarui data praktikum
 export async function updateCourseInFirestore(
   courseId: string,
   input: CourseFormInput
@@ -320,7 +318,6 @@ export async function updateCourseInFirestore(
   const db = getFirestoreInstance();
 
   const payload = stripUndefined({
-    // Kode lama dipertahankan bila input.code kosong
     code: input.code?.trim() ? input.code.trim().toUpperCase() : undefined,
     name: input.name.trim(),
     ...buildCourseConfigFields(input),
@@ -335,6 +332,7 @@ export async function updateCourseInFirestore(
   }
 }
 
+// Hapus data praktikum
 export async function deleteCourseInFirestore(courseId: string): Promise<void> {
   const db = getFirestoreInstance();
   const payload = { isActive: false, updatedAt: new Date().toISOString() };
@@ -347,6 +345,7 @@ export async function deleteCourseInFirestore(courseId: string): Promise<void> {
   }
 }
 
+// Susun dokumen kelas
 function buildLabDocument(id: string, aslabId: string, input: AslabLabFormInput, createdAt?: string): LabDoc {
   const now = new Date().toISOString();
   const building = input.building.trim() || 'Gedung Laboratorium';
@@ -369,7 +368,6 @@ function buildLabDocument(id: string, aslabId: string, input: AslabLabFormInput,
       gracePeriodMinutes: input.gracePeriodMinutes,
       lateFineAmount: input.lateFineAmount,
     },
-    // Flat mirror fields for existing maps.tsx & session screens
     building,
     latitude: input.latitude,
     longitude: input.longitude,
@@ -382,6 +380,7 @@ function buildLabDocument(id: string, aslabId: string, input: AslabLabFormInput,
   };
 }
 
+// Serialisasi data kelas
 function serializeLabMaster(lab: LabDoc) {
   const { courseId, roomId, name, aslabId, attendanceConfig, capacity, description, isActive, createdAt, updatedAt } = lab;
   return stripUndefined({ courseId, roomId, name, aslabId, attendanceConfig, capacity, description, isActive, createdAt, updatedAt });
@@ -398,7 +397,7 @@ export interface AslabSessionInput {
   endAt: string;
 }
 
-/** Membuat satu jadwal pertemuan (status SCHEDULED) untuk sebuah kelas. */
+// Simpan sesi baru
 export async function createSessionInFirestore(input: AslabSessionInput): Promise<SprintSessionDoc> {
   if (!input.roomId || !input.asprakId) throw new Error('Kelas memerlukan ruangan aktif dan Asprak yang ditugaskan.');
   const now = new Date().toISOString();
@@ -408,6 +407,7 @@ export async function createSessionInFirestore(input: AslabSessionInput): Promis
   return { id, ...record };
 }
 
+// Simpan kelas baru
 export async function createLabInFirestore(
   aslabId: string,
   input: AslabLabFormInput
@@ -432,6 +432,7 @@ export async function createLabInFirestore(
   return labDoc;
 }
 
+// Perbarui data kelas
 export async function updateLabInFirestore(
   labId: string,
   aslabId: string,
@@ -453,10 +454,7 @@ export async function updateLabInFirestore(
   return labDoc;
 }
 
-// ============================================================
-// LABORATORIUM (rooms) — ruangan fisik tempat kelas dilaksanakan
-// ============================================================
-
+// Susun dokumen laboratorium
 function buildRoomDocument(id: string, input: RoomFormInput, base?: RoomDoc): RoomDoc {
   const now = new Date().toISOString();
   return {
@@ -474,7 +472,7 @@ function buildRoomDocument(id: string, input: RoomFormInput, base?: RoomDoc): Ro
   };
 }
 
-/** Satu jalur tulis ruangan: saveRoomInFirestore (validasi skema V2). */
+// Simpan laboratorium baru
 export async function createRoomInFirestore(input: RoomFormInput): Promise<RoomDoc> {
   const slug = input.name
     .trim()
@@ -487,18 +485,19 @@ export async function createRoomInFirestore(input: RoomFormInput): Promise<RoomD
   return room;
 }
 
-/** Kelas tidak ikut ditulis: lokasi kelas dibaca dari rooms (roomMirror). */
+// Perbarui data laboratorium
 export async function updateRoomInFirestore(existing: RoomDoc, input: RoomFormInput): Promise<RoomDoc> {
   const room = buildRoomDocument(existing.id, input, existing);
   await saveRoomInFirestore(room);
   return room;
 }
 
-/** Soft delete (isActive: false): dokumen tetap ada untuk riwayat sesi. */
+// Hapus data laboratorium
 export async function deleteRoomInFirestore(room: RoomDoc): Promise<void> {
   await saveRoomInFirestore({ ...room, isActive: false });
 }
 
+// Hapus data kelas
 export async function deleteLabInFirestore(labId: string): Promise<void> {
   const db = getFirestoreInstance();
   const payload = { isActive: false, updatedAt: new Date().toISOString() };
@@ -511,9 +510,7 @@ export async function deleteLabInFirestore(labId: string): Promise<void> {
   }
 }
 
-/**
- * Bulk 1: Pembuatan banyak Lab sekaligus berdasarkan 1 Mata Kuliah
- */
+// Simpan kelas massal
 export async function bulkCreateLabsInFirestore(
   aslabId: string,
   courseId: string,
@@ -536,8 +533,6 @@ export async function bulkCreateLabsInFirestore(
       return buildLabDocument(id, aslabId, { ...item, courseId });
     });
 
-    // Rules labs membaca dokumen ruangan per tulisan (batas 20 akses dokumen per batch):
-    // satu batch memuat maksimal 10 ruangan berbeda dan 100 kelas
     const chunks: LabDoc[][] = [];
     let current: LabDoc[] = [];
     let currentRooms = new Set<string>();
@@ -574,10 +569,7 @@ export async function bulkCreateLabsInFirestore(
   return created;
 }
 
-/**
- * Bulk 2 & Bulk 3: Alokasi banyak Praktikan atau Asprak ke Lab tertentu
- * ID deterministik: `${labId}_${userId}`
- */
+// Simpan anggota massal
 export async function bulkAssignLabMembersInFirestore(
   labId: string,
   role: LabMemberDoc['role'],
@@ -597,8 +589,6 @@ export async function bulkAssignLabMembersInFirestore(
   }));
 
   if (assigned.length > 0 && (db || Platform.OS === 'web')) {
-    // Rules labMembers membaca users/{userId} per anggota (batas 20 akses dokumen per batch),
-    // jadi tulisan dipecah per 15 anggota
     const MEMBER_CHUNK_SIZE = 15;
     for (let start = 0; start < assigned.length; start += MEMBER_CHUNK_SIZE) {
       const chunk = assigned.slice(start, start + MEMBER_CHUNK_SIZE);
@@ -620,6 +610,7 @@ export async function bulkAssignLabMembersInFirestore(
   return assigned;
 }
 
+// Simpan satu anggota
 export async function assignSingleLabMemberInFirestore(
   labId: string,
   userId: string,
@@ -629,6 +620,7 @@ export async function assignSingleLabMemberInFirestore(
   return created;
 }
 
+// Hapus anggota kelas
 export async function removeLabMemberInFirestore(labId: string, userId: string): Promise<void> {
   const db = getFirestoreInstance();
   const memberRefId = `${labId}_${userId}`;
@@ -642,9 +634,7 @@ export async function removeLabMemberInFirestore(labId: string, userId: string):
   }
 }
 
-/**
- * Pemindahan Anggota Lab secara atomik tanpa memindahkan jadwal/sesi praktikum.
- */
+// Pindahkan anggota kelas
 export async function transferLabMemberInFirestore(
   payload: TransferMemberPayload
 ): Promise<LabMemberDoc> {
@@ -704,10 +694,7 @@ export async function transferLabMemberInFirestore(
   return nextMember;
 }
 
-/**
- * Mengubah role user antara 'praktikan' dan 'asprak' serta menonaktifkan
- * keanggotaan lab aktif yang masih memakai role lama.
- */
+// Perbarui role pengguna
 export async function updateUserRoleInFirestore(
   userId: string,
   nextRole: LabMemberDoc['role']
@@ -762,6 +749,3 @@ export async function updateUserRoleInFirestore(
   }
 }
 
-// ============================================================
-// SPRINT 4 DAY-1 SEED DATA (Kickoff Dataset — Section 5)
-// ============================================================

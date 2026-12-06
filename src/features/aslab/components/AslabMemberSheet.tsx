@@ -22,9 +22,9 @@ import type { LabDoc, LabMemberDoc } from '@/types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Token warna mengikuti halaman aslab lain (gaya asprak)
 const COLOR_BG = '#FBF9F9';
 const COLOR_MAROON = '#64102A';
 const COLOR_MAROON_SOFT = '#FDF2F4';
@@ -48,6 +48,7 @@ interface CandidateRow {
   isMember: boolean;
 }
 
+// Tampilkan pesan info
 function notify(title: string, message: string) {
   if (Platform.OS === 'web') window.alert(`${title}\n\n${message}`);
   else Alert.alert(title, message);
@@ -56,20 +57,13 @@ function notify(title: string, message: string) {
 interface AslabMemberSheetProps {
   visible: boolean;
   lab: LabDoc;
-  /** Jarak tepi atas panel dari atas layar (panel berhenti tepat di bawah judul kelas). */
   topOffset: number;
   onClose: () => void;
 }
 
-/**
- * Panel "Kelola Anggota" yang muncul dari bawah: tab Praktikan/Asisten,
- * cari nama/NIM, pilih banyak pengguna, lalu tambahkan sekaligus.
- * Anggota aktif dapat dikeluarkan (soft delete) lewat tombol Keluarkan.
- */
+// Lembar anggota kelas
 export function AslabMemberSheet({ visible, lab, topOffset, onClose }: AslabMemberSheetProps) {
   return (
-    // statusBarTranslucent: koordinat modal = koordinat layar, sehingga topOffset hasil
-    // measureInWindow di halaman cocok dengan posisi panel (terutama di Android).
     <Modal
       visible={visible}
       transparent
@@ -82,6 +76,7 @@ export function AslabMemberSheet({ visible, lab, topOffset, onClose }: AslabMemb
   );
 }
 
+// Isi lembar anggota
 function SheetContent({ lab, topOffset, onClose }: Omit<AslabMemberSheetProps, 'visible'>) {
   const insets = useSafeAreaInsets();
   const { labMembers, users, sessions, bulkAssignMembers, removeMember } = useAslab();
@@ -102,24 +97,22 @@ function SheetContent({ lab, topOffset, onClose }: Omit<AslabMemberSheetProps, '
     [labMembers, lab.id, activeTab]
   );
 
-  // Kandidat sesuai tab. Role harus sama persis dengan role anggota (aturan Firestore).
   const candidates = useMemo<CandidateRow[]>(() => {
     const q = query.trim().toLowerCase();
     return users
       .filter((u) => u.role === activeTab)
       .filter((u) => {
         if (!q) return true;
-        // Pencarian hanya berdasarkan nama atau NIM
         return u.name.toLowerCase().includes(q) || (u.nim ?? '').toLowerCase().includes(q);
       })
       .map((u) => ({ id: u.id, name: u.name, nim: u.nim, isMember: activeMemberIds.has(u.id) }))
-      // Yang belum menjadi anggota tampil lebih dulu
       .sort((a, b) => Number(a.isMember) - Number(b.isMember) || a.name.localeCompare(b.name));
   }, [users, activeTab, query, activeMemberIds]);
 
   const roleLabel = activeTab === 'praktikan' ? 'Praktikan' : 'Asisten';
   const selectableCount = candidates.filter((c) => !c.isMember).length;
 
+  // Ganti tab role
   const switchTab = (tab: MemberRole) => {
     if (tab === activeTab) return;
     setActiveTab(tab);
@@ -127,6 +120,7 @@ function SheetContent({ lab, topOffset, onClose }: Omit<AslabMemberSheetProps, '
     setQuery('');
   };
 
+  // Pilih calon anggota
   const toggle = (userId: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -136,6 +130,7 @@ function SheetContent({ lab, topOffset, onClose }: Omit<AslabMemberSheetProps, '
     });
   };
 
+  // Simpan anggota terpilih
   const handleSubmit = async () => {
     if (selectedIds.size === 0) return;
     setBusy(true);
@@ -154,7 +149,7 @@ function SheetContent({ lab, topOffset, onClose }: Omit<AslabMemberSheetProps, '
     }
   };
 
-  /** Keluarkan anggota (soft delete) setelah konfirmasi; riwayat presensi dan denda tetap ada. */
+  // Konfirmasi keluarkan anggota
   const confirmRemove = (item: CandidateRow) => {
     const scheduledDuty =
       activeTab === 'asprak'
@@ -170,6 +165,7 @@ function SheetContent({ lab, topOffset, onClose }: Omit<AslabMemberSheetProps, '
         ? `\n\nPerhatian: ${item.name} masih menjadi asprak di ${scheduledDuty} sesi terjadwal. Sesi tersebut tidak dapat dibuka sampai asprak sesinya diganti.`
         : '';
     const message = `${item.name} akan dikeluarkan dari ${lab.name}. Riwayat presensi dan denda tetap tersimpan, dan anggota dapat ditambahkan kembali.${warning}`;
+    // Jalankan keluarkan anggota
     const run = async () => {
       setRemovingId(item.id);
       try {
@@ -192,7 +188,6 @@ function SheetContent({ lab, topOffset, onClose }: Omit<AslabMemberSheetProps, '
 
   return (
     <View style={styles.root}>
-      {/* Area di atas panel (judul kelas tetap terlihat): ketuk untuk menutup */}
       <Pressable style={{ height: topOffset }} onPress={onClose} accessibilityLabel="Tutup panel" />
 
       <KeyboardAvoidingView
@@ -209,7 +204,6 @@ function SheetContent({ lab, topOffset, onClose }: Omit<AslabMemberSheetProps, '
         </View>
 
         <View style={styles.topSection}>
-          {/* Pilihan halaman: Praktikan / Asisten */}
           <View style={styles.tabRow}>
             {TABS.map((tab) => {
               const active = tab.key === activeTab;
@@ -478,7 +472,6 @@ const styles = StyleSheet.create({
     paddingTop: s(8),
     paddingBottom: s(16),
   },
-  // Satu kesatuan list (bukan card per orang), dipisah garis tipis
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -547,7 +540,6 @@ const styles = StyleSheet.create({
     color: COLOR_TEXT_MUTED,
     marginTop: s(1),
   },
-  // Anggota aktif: tombol keluarkan (merah lembut) menggantikan label "Sudah anggota"
   removeBtn: {
     flexDirection: 'row',
     alignItems: 'center',

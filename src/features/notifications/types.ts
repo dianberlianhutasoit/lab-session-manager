@@ -1,8 +1,5 @@
 export type NotificationType = 'fine_created' | 'payment_success' | 'payment_failed';
 
-/**
- * Kontrak Skema Firestore: notifications/{notificationId} (Owned by Dev C)
- */
 export interface NotificationDoc {
   id: string;
   userId: string;

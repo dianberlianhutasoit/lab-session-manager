@@ -9,6 +9,7 @@ const fields = ['name', 'building', 'address', 'latitude', 'longitude', 'radiusM
 const labels = ['Nama ruangan', 'Gedung', 'Alamat (opsional)', 'Latitude', 'Longitude', 'Radius (m)'];
 const empty = { name: '', building: '', address: '', latitude: '', longitude: '', radiusMeters: '' };
 
+// Modal master laboratorium
 export function RoomMasterModal({ onClose }: { onClose: () => void }) {
   const { rooms } = useSessionContext();
   const [selected, setSelected] = useState<RoomDoc | null>(null);
@@ -16,6 +17,7 @@ export function RoomMasterModal({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  // Pilih laboratorium
   const select = (room: RoomDoc | null) => {
     setSelected(room);
     setError('');
@@ -24,6 +26,7 @@ export function RoomMasterModal({ onClose }: { onClose: () => void }) {
       latitude: String(room.latitude), longitude: String(room.longitude), radiusMeters: String(room.radiusMeters),
     } : empty);
   };
+  // Simpan status laboratorium
   const save = async (isActive: boolean) => {
     setBusy(true);
     setError('');

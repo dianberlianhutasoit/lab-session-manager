@@ -1,5 +1,6 @@
 import { firebaseAuth } from '@/services/firebase';
 
+// Antrekan notifikasi push
 export async function queuePushEvent(
   type: 'schedule_updated' | 'session_opened' | 'leave_decision',
   sourceId: string,

@@ -1,16 +1,7 @@
-/**
- * Status "sudah dibaca" untuk notifikasi turunan (sesi dibuka, status izin) yang
- * tidak punya dokumen di koleksi `notifications` (keputusan K2 opsi b, docs/audit-v1.md).
- *
- * Disimpan di perangkat per pengguna (file JSON di direktori dokumen aplikasi; localStorage di web)
- * agar tidak hilang saat aplikasi ditutup. Memakai store tingkat modul supaya badge lonceng
- * di beranda dan halaman notifikasi selalu sinkron.
- */
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 import { File, Paths } from 'expo-file-system';
 
-/** Batas jumlah id yang disimpan agar file tidak tumbuh tanpa batas. */
 const MAX_STORED_IDS = 500;
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
@@ -18,14 +9,17 @@ let currentUserId: string | null = null;
 let readIds: ReadonlySet<string> = EMPTY_SET;
 const listeners = new Set<() => void>();
 
+// Beri tahu pendengar
 function emit() {
   listeners.forEach((listener) => listener());
 }
 
+// Kunci penyimpanan lokal
 function storageKey(userId: string) {
   return `labora-notif-read-${userId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 }
 
+// Muat notifikasi dibaca
 function loadIds(userId: string): string[] {
   try {
     if (Platform.OS === 'web') {
@@ -42,6 +36,7 @@ function loadIds(userId: string): string[] {
   }
 }
 
+// Simpan notifikasi dibaca
 function persistIds(userId: string, ids: ReadonlySet<string>) {
   const payload = JSON.stringify([...ids].slice(-MAX_STORED_IDS));
   try {
@@ -58,6 +53,7 @@ function persistIds(userId: string, ids: ReadonlySet<string>) {
   }
 }
 
+// Pastikan data dimuat
 function ensureLoaded(userId: string | null | undefined) {
   const next = userId ?? null;
   if (next === currentUserId) return;
@@ -66,6 +62,7 @@ function ensureLoaded(userId: string | null | undefined) {
   emit();
 }
 
+// Daftarkan pendengar
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => {
@@ -73,11 +70,12 @@ function subscribe(listener: () => void) {
   };
 }
 
+// Ambil data terkini
 function getSnapshot() {
   return readIds;
 }
 
-/** Id notifikasi turunan yang sudah dibaca oleh `userId`, plus fungsi untuk menandainya. */
+// Hook status dibaca
 export function useDerivedNotificationReads(userId: string | null | undefined) {
   useEffect(() => {
     ensureLoaded(userId);
@@ -86,6 +84,7 @@ export function useDerivedNotificationReads(userId: string | null | undefined) {
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const ids = userId && currentUserId === userId ? snapshot : EMPTY_SET;
 
+  // Tandai sudah dibaca
   const markRead = useCallback(
     (notificationIds: readonly string[]) => {
       if (!userId) return;

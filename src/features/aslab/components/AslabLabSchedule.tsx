@@ -23,6 +23,7 @@ import type { LabDoc, SprintSessionDoc } from '@/types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
 const COLOR_MAROON = '#64102A';
@@ -34,9 +35,9 @@ const COLOR_CARD_BORDER = '#F1E9E9';
 const COLOR_DIVIDER = '#EFE7E8';
 
 const WEEK_HEADERS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
-/** Kelompok untuk sesi dari kelas yang belum ditempatkan di laboratorium mana pun. */
 const NO_ROOM = '__tanpa_lab__';
 
+// Ambil tanggal sepekan
 function getWeekDates(refDate: Date) {
   const dayOfWeek = refDate.getDay() === 0 ? 7 : refDate.getDay();
   const monday = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate() - (dayOfWeek - 1));
@@ -46,12 +47,14 @@ function getWeekDates(refDate: Date) {
   });
 }
 
+// Format jam
 function formatClock(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '--.--';
   return `${String(d.getHours()).padStart(2, '0')}.${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+// Ambil status sesi
 function getStatus(sess: SprintSessionDoc) {
   if (sess.status === 'OPEN') return { label: 'Aktif', bg: '#DCFCE7', fg: '#15803D' };
   if (sess.status === 'CLOSED' || sess.closedAt) return { label: 'Selesai', bg: '#F1F5F9', fg: '#64748B' };
@@ -67,10 +70,7 @@ interface ScheduleItem {
   end: number;
 }
 
-/**
- * Jadwal pemakaian laboratorium (baca saja): semua sesi dari kelas-kelas di setiap lab,
- * per tanggal. Sesi dikelola dari halaman Detail Kelas.
- */
+// Jadwal pemakaian laboratorium
 export function AslabLabSchedule() {
   const { sessions, labs, rooms, users } = useAslab();
   const now = useNow();
@@ -89,7 +89,6 @@ export function AslabLabSchedule() {
   const roomNameById = useMemo(() => new Map(rooms.map((r) => [r.id, r.name])), [rooms]);
   const userNameById = useMemo(() => new Map(users.map((u) => [u.id, u.name])), [users]);
 
-  // Sesi dari kelas aktif, lengkap dengan lab (ruangan) yang diwarisi dari kelasnya
   const items = useMemo<ScheduleItem[]>(() => {
     const labById = new Map(labs.map((lab) => [lab.id, lab]));
     const result: ScheduleItem[] = [];
@@ -116,7 +115,6 @@ export function AslabLabSchedule() {
     [items, roomFilter]
   );
 
-  // Sesi pada tanggal terpilih, dikelompokkan per laboratorium
   const groups = useMemo(() => {
     const dayItems = items
       .filter((it) => it.dateStr === selectedDate && (roomFilter === 'all' || it.roomKey === roomFilter))
@@ -132,7 +130,6 @@ export function AslabLabSchedule() {
         roomKey,
         name: roomKey === NO_ROOM ? 'Belum ditempatkan di laboratorium' : roomNameById.get(roomKey) ?? 'Laboratorium',
         items: list,
-        // Sesi yang jamnya bertabrakan dengan sesi lain di lab yang sama
         clashIds: roomKey === NO_ROOM ? new Set<string>() : findClashes(list),
       }))
       .sort((a, b) =>
@@ -149,6 +146,7 @@ export function AslabLabSchedule() {
   ];
   const roomFilterLabel = roomOptions.find((o) => o.key === roomFilter)?.label ?? 'Semua Laboratorium';
 
+  // Geser pekan jadwal
   const shiftWeek = (days: number) => {
     const next = new Date(weekRef);
     next.setDate(next.getDate() + days);
@@ -159,7 +157,6 @@ export function AslabLabSchedule() {
 
   return (
     <View style={styles.container}>
-      {/* ================= KALENDER MINGGU ================= */}
       <View style={styles.calendarCard}>
         <View style={styles.monthNavRow}>
           <View style={styles.monthNavCenterCluster}>
@@ -207,7 +204,6 @@ export function AslabLabSchedule() {
         </View>
       </View>
 
-      {/* ================= FILTER LAB ================= */}
       <View style={styles.filterRow}>
         <TouchableOpacity
           style={[styles.filterPill, roomFilter !== 'all' && styles.filterPillActive]}
@@ -229,7 +225,6 @@ export function AslabLabSchedule() {
         </TouchableOpacity>
       </View>
 
-      {/* ================= DAFTAR SESI PER LAB ================= */}
       <ScrollView contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
         <Text style={styles.dayTitle}>
           {formatDateIndo(selectedDate)} · {totalOnDay} sesi
@@ -310,7 +305,6 @@ export function AslabLabSchedule() {
         </Text>
       </ScrollView>
 
-      {/* ================= MODAL FILTER LAB ================= */}
       <Modal visible={filterOpen} transparent animationType="fade" onRequestClose={() => setFilterOpen(false)}>
         <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setFilterOpen(false)}>
           <View style={styles.modalContentCard} onStartShouldSetResponder={() => true}>
@@ -356,7 +350,7 @@ export function AslabLabSchedule() {
   );
 }
 
-/** ID sesi yang jamnya bertabrakan dengan sesi lain (daftar sudah urut berdasarkan jam mulai). */
+// Cari jadwal bentrok
 function findClashes(list: ScheduleItem[]): Set<string> {
   const clashes = new Set<string>();
   for (let i = 0; i < list.length; i++) {
