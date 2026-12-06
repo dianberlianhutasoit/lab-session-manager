@@ -1,10 +1,10 @@
 {
   "expo": {
-    "name": "Lab Session Manager",
+    "name": "Labora",
     "slug": "lab-session-manager",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/app-icon-foreground.png",
     "scheme": "lab-session-manager",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -18,10 +18,8 @@
         "CAMERA"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "backgroundColor": "#FFFFFF",
+        "foregroundImage": "./assets/images/app-icon-foreground.png"
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.dianberlianhutasoit.labsessionmanager",
@@ -72,8 +70,8 @@
       [
         "expo-notifications",
         {
-          "icon": "./assets/images/icon.png",
-          "color": "#208AEF"
+          "icon": "./assets/images/app-icon-foreground.png",
+          "color": "#781538"
         }
       ],
       [
