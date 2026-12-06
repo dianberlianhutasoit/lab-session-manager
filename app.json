@@ -1,10 +1,10 @@
 {
   "expo": {
-    "name": "Lab Session Manager",
+    "name": "Labora",
     "slug": "lab-session-manager",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/LogoOnly_LABORA.png",
     "scheme": "lab-session-manager",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -72,7 +72,7 @@
       [
         "expo-notifications",
         {
-          "icon": "./assets/images/icon.png",
+          "icon": "./assets/images/LogoOnly_LABORA.png",
           "color": "#208AEF"
         }
       ],
