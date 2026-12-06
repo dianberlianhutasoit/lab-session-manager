@@ -32,6 +32,7 @@ interface SessionFormModalProps {
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
+// Modal formulir sesi
 export function SessionFormModal(props: SessionFormModalProps) {
   const { visible, initialSession, preselectedClass, onClose } = props;
   const formKey = `${visible ? 'open' : 'closed'}-${initialSession?.id ?? preselectedClass?.id ?? 'new'}`;
@@ -46,6 +47,7 @@ export function SessionFormModal(props: SessionFormModalProps) {
   );
 }
 
+// Isi formulir sesi
 function SessionFormContent({
   initialSession,
   preselectedClass,
@@ -102,6 +104,7 @@ function SessionFormContent({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Pilih kelas sesi
   const handleSelectClass = (cls: LabClass) => {
     setSelectedClassId(cls.id);
     setCourseCode(cls.courseCode);
@@ -112,6 +115,7 @@ function SessionFormContent({
     setSubstituteAsprakId(null);
   };
 
+  // Simpan data sesi
   const handleSave = async () => {
     const trimmedCode = courseCode.trim().toUpperCase();
     const trimmedTitle = title.trim();
@@ -193,7 +197,6 @@ function SessionFormContent({
           </View>
         ) : null}
 
-        {/* Quick Select from Classes */}
         {classes.length > 0 ? (
           <View style={styles.fieldGroup}>
             <ThemedText type="smallBold">Pilih Kelas Praktikum</ThemedText>

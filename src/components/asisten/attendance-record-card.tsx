@@ -9,6 +9,7 @@ interface AttendanceRecordCardProps {
   index: number;
 }
 
+// Format jam presensi
 export function formatAttendanceTime(dateString: string): string {
   try {
     const d = new Date(dateString);
@@ -40,6 +41,7 @@ export function formatAttendanceTime(dateString: string): string {
   }
 }
 
+// Kartu catatan presensi
 export function AttendanceRecordCard({
   record,
   index,
@@ -48,21 +50,18 @@ export function AttendanceRecordCard({
 
   return (
     <ThemedView type="backgroundElement" style={styles.card}>
-      {/* Index Number */}
       <View style={styles.numberBadge}>
         <ThemedText type="smallBold" style={styles.numberText}>
           #{index + 1}
         </ThemedText>
       </View>
 
-      {/* Avatar Circle */}
       <View style={styles.avatar}>
         <ThemedText type="smallBold" style={styles.avatarText}>
           {initial}
         </ThemedText>
       </View>
 
-      {/* Student Details */}
       <View style={styles.infoCol}>
         <ThemedText type="smallBold" style={styles.nameText}>
           {record.userName}
@@ -98,7 +97,6 @@ export function AttendanceRecordCard({
         ) : null}
       </View>
 
-      {/* Status Badge */}
       <View style={styles.statusBadge}>
         <ThemedText type="smallBold" style={styles.statusText}>
           Hadir

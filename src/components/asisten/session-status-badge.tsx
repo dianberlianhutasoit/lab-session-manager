@@ -9,6 +9,7 @@ interface SessionStatusBadgeProps {
   isUpdating?: boolean;
 }
 
+// Lencana status sesi
 export function SessionStatusBadge({
   status,
   size = 'medium',

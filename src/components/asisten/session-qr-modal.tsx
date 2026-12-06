@@ -21,11 +21,10 @@ import type { SessionQr } from '@/types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
-// QR selalu muat di layar sempit, tapi tidak terlalu besar di tablet
 const QR_SIZE = Math.min(s(220), SCREEN_WIDTH - 120);
 
-// Token warna mengikuti halaman lain (gaya maroon Labora)
 const COLOR_MAROON = '#64102A';
 const COLOR_BUTTON = '#791636';
 const COLOR_MAROON_SOFT = '#FDF2F4';
@@ -47,23 +46,17 @@ interface LoadedQr {
   error: string | null;
 }
 
+// Format waktu terbit
 function formatIssuedAt(iso: string) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '-';
   return date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
 }
 
-/**
- * QR presensi sesi. Token dibuat dan disimpan server (session_qr/{sessionId}):
- * - buka modal  -> GET token aktif (tidak membatalkan QR yang sedang dipindai)
- * - Generate QR -> regenerate: selalu token baru, QR lama langsung batal
- * - sesi ditutup -> server menghapus token, QR mati
- */
+// Modal kode QR
 export function SessionQRModal({ visible, session, onClose }: SessionQRModalProps) {
-  // Hasil terakhir dari server, ditandai ID sesinya agar tidak tertukar antar sesi
   const [loaded, setLoaded] = useState<LoadedQr | null>(null);
   const [generating, setGenerating] = useState(false);
-  // Konfirmasi generate ulang ditampilkan di dalam modal (tanpa Alert di atas modal)
   const [confirmingRegenerate, setConfirmingRegenerate] = useState(false);
 
   const sessionId = session?.id;
@@ -71,7 +64,6 @@ export function SessionQRModal({ visible, session, onClose }: SessionQRModalProp
   const isOpen = session?.status === 'OPEN' && isSessionWithinSchedule(session, now);
   const active = visible && Boolean(sessionId) && isOpen;
 
-  // Buka modal: ambil QR aktif dari server (tidak membuat token baru)
   useEffect(() => {
     if (!active || !sessionId) return;
     let cancelled = false;
@@ -94,6 +86,7 @@ export function SessionQRModal({ visible, session, onClose }: SessionQRModalProp
   const error = current?.error ?? null;
   const loading = generating || (active && !current);
 
+  // Buat kode QR
   const generate = useCallback(async () => {
     if (!sessionId) return;
     setConfirmingRegenerate(false);
@@ -111,12 +104,13 @@ export function SessionQRModal({ visible, session, onClose }: SessionQRModalProp
     }
   }, [sessionId]);
 
+  // Buat ulang QR
   const handleGeneratePress = () => {
     if (qr) setConfirmingRegenerate(true);
     else void generate();
   };
 
-  // Lupakan QR saat modal ditutup agar pembukaan berikutnya memuat ulang dari server
+  // Tutup modal QR
   const handleClose = () => {
     setLoaded(null);
     setConfirmingRegenerate(false);
@@ -125,7 +119,6 @@ export function SessionQRModal({ visible, session, onClose }: SessionQRModalProp
 
   if (!session) return null;
 
-  // Isi area QR sesuai keadaan
   const placeholder: { icon: IconName; title: string; sub: string } | null = !isOpen
     ? {
         icon: 'lock-closed-outline',
@@ -142,7 +135,6 @@ export function SessionQRModal({ visible, session, onClose }: SessionQRModalProp
         <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} accessibilityLabel="Tutup" />
         <View style={styles.dialog}>
           <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false} bounces={false}>
-            {/* Header */}
             <View style={styles.header}>
               <View style={styles.headerText}>
                 <Text style={styles.title}>QR Presensi</Text>
@@ -158,7 +150,6 @@ export function SessionQRModal({ visible, session, onClose }: SessionQRModalProp
               </TouchableOpacity>
             </View>
 
-            {/* Area QR */}
             <View style={styles.qrFrame}>
               {placeholder ? (
                 <View style={styles.qrPlaceholder}>
@@ -192,7 +183,6 @@ export function SessionQRModal({ visible, session, onClose }: SessionQRModalProp
             ) : null}
           </ScrollView>
 
-          {/* Aksi */}
           <View style={styles.footer}>
             {confirmingRegenerate ? (
               <>
@@ -286,7 +276,6 @@ const styles = StyleSheet.create({
     padding: s(4),
   },
 
-  /* Area QR */
   qrFrame: {
     alignSelf: 'center',
     padding: s(14),
@@ -355,7 +344,6 @@ const styles = StyleSheet.create({
     color: '#B91C1C',
   },
 
-  /* Aksi (gaya tombol sama dengan modal konfirmasi) */
   footer: {
     paddingHorizontal: s(18),
     paddingTop: s(10),

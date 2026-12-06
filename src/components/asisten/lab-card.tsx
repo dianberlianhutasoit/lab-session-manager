@@ -13,9 +13,11 @@ interface LabCardProps {
   onViewOnMap?: (lab: Lab) => void;
 }
 
+// Kartu data lab
 export function LabCard({ lab, onEdit, onDelete, onViewOnMap }: LabCardProps) {
   const theme = useTheme();
 
+  // Tampilkan pesan peringatan
   const showAlert = (title: string, message: string) => {
     if (Platform.OS === 'web') {
       window.alert(`${title}\n\n${message}`);
@@ -24,6 +26,7 @@ export function LabCard({ lab, onEdit, onDelete, onViewOnMap }: LabCardProps) {
     }
   };
 
+  // Hapus data lab
   const handleDeletePress = async () => {
     const confirmMessage = `Apakah Anda yakin ingin menghapus laboratorium "${lab.name}"?`;
 

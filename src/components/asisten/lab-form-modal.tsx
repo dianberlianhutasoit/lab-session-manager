@@ -23,6 +23,7 @@ interface LabFormModalProps {
   onSubmit: (data: LabFormInput) => void | Promise<void>;
 }
 
+// Modal formulir lab
 export function LabFormModal(props: LabFormModalProps) {
   const { visible, initialData, onClose } = props;
   const formKey = `${visible ? 'open' : 'closed'}-${initialData?.id ?? 'new'}`;
@@ -37,6 +38,7 @@ export function LabFormModal(props: LabFormModalProps) {
   );
 }
 
+// Isi formulir lab
 function LabFormContent({ initialData, onClose, onSubmit }: LabFormModalProps) {
   const theme = useTheme();
   const isEditing = !!initialData;
@@ -62,6 +64,7 @@ function LabFormContent({ initialData, onClose, onSubmit }: LabFormModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isFetchingLocation, setIsFetchingLocation] = useState(false);
 
+  // Pakai lokasi sekarang
   const handleUseCurrentLocation = async () => {
     try {
       setIsFetchingLocation(true);
@@ -83,6 +86,7 @@ function LabFormContent({ initialData, onClose, onSubmit }: LabFormModalProps) {
     }
   };
 
+  // Simpan data lab
   const handleSave = async () => {
     const trimmedName = name.trim();
     const trimmedBuilding = building.trim();
@@ -213,7 +217,6 @@ function LabFormContent({ initialData, onClose, onSubmit }: LabFormModalProps) {
           </View>
         </View>
 
-        {/* Tombol Ambil Lokasi Perangkat */}
         <Pressable
           style={({ pressed }) => [
             styles.useLocationBtn,
