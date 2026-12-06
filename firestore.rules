@@ -596,6 +596,11 @@ service cloud.firestore {
         isAssignedAsprakToSession(resource.data.sessionId) ||
         isAslabOwnerOfSession(resource.data.sessionId)
       );
+      // Transaksi persetujuan izin membaca dokumen yang belum ada (resource == null).
+      // ID berformat {sessionId}_{studentId}; sessionId sendiri memuat '_' ({labId}_p{N}),
+      // jadi sesi diambil dengan membuang segmen terakhir (UID praktikan).
+      allow get: if isAuthenticated() && resource == null &&
+        isAssignedAsprakToSession(attendanceId.replace('_[^_]+$', ''));
 
       // Presensi PRESENT hanya dibuat backend setelah verifikasi GPS dan waktu server.
       allow create: if isValidAttendance(request.resource.data, attendanceId) && (
@@ -642,6 +647,9 @@ service cloud.firestore {
         isAssignedAsprakToSession(resource.data.sessionId) ||
         isAslabOwnerOfLab(resource.data.labId)
       );
+      // Transaksi persetujuan izin membaca denda yang belum ada (resource == null).
+      allow get: if isAuthenticated() && resource == null &&
+        isAssignedAsprakToSession(fineId.replace('_[^_]+$', ''));
       allow create: if false;
       allow update: if isAssignedAsprakToSession(resource.data.sessionId) &&
         isValidFine(request.resource.data, fineId) &&
