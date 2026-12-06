@@ -1,4 +1,4 @@
-// Pure JavaScript inference. No network calls or native dependencies.
+// Buat pengklasifikasi sentimen
 function createSentimentClassifier(model) {
   if (model.schema_version !== 1 || ![
     'ascii_lowercase_words_unigram_bigram_sublinear_tf_l2_v1',
@@ -6,6 +6,7 @@ function createSentimentClassifier(model) {
   ].includes(model.preprocessing)) {
     throw new Error('Unsupported sentiment model format');
   }
+  // Cek properti sendiri
   const owns = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
   return function classify(text) {
     if (typeof text !== 'string') throw new TypeError('text must be a string');

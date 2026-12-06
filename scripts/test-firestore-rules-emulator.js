@@ -9,6 +9,7 @@ const createdDocuments = [];
 let passed = 0;
 let failed = 0;
 
+// Ubah nilai Firestore
 function toValue(value) {
   if (typeof value === 'string') return { stringValue: value };
   if (typeof value === 'boolean') return { booleanValue: value };
@@ -26,10 +27,12 @@ function toValue(value) {
   };
 }
 
+// Ubah field Firestore
 function toFields(data) {
   return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, toValue(value)]));
 }
 
+// Kirim permintaan HTTP
 async function request(url, options = {}) {
   const response = await fetch(url, options);
   const text = await response.text();
@@ -38,10 +41,12 @@ async function request(url, options = {}) {
   return { status: response.status, body };
 }
 
+// Buat URL dokumen
 function documentUrl(collection, id) {
   return `${FIRESTORE}/${collection}/${encodeURIComponent(id)}`;
 }
 
+// Simpan dokumen uji
 async function putDocument(collection, id, data) {
   const result = await request(documentUrl(collection, id), {
     method: 'PATCH',
@@ -52,6 +57,7 @@ async function putDocument(collection, id, data) {
   createdDocuments.push([collection, id]);
 }
 
+// Daftarkan akun uji
 async function signUp(label) {
   const email = `rules-${label}-${randomUUID()}@labora.test`;
   const result = await request(`${AUTH}:signUp?key=demo-api-key`, {
@@ -65,6 +71,7 @@ async function signUp(label) {
   return user;
 }
 
+// Uji hasil akses
 async function expectAccess(name, status, operation) {
   try {
     const result = await operation();
@@ -77,6 +84,7 @@ async function expectAccess(name, status, operation) {
   }
 }
 
+// Buat permintaan terotorisasi
 function authorized(user, method = 'GET', body) {
   return {
     method,
@@ -88,10 +96,12 @@ function authorized(user, method = 'GET', body) {
   };
 }
 
+// Buat URL kueri
 function queryUrl(collection, field, value) {
   return `${FIRESTORE}:runQuery`;
 }
 
+// Jalankan kueri dokumen
 async function queryDocuments(user, collection, filters) {
   const structuredQuery = { from: [{ collectionId: collection }] };
   if (filters.length === 1) {
@@ -106,6 +116,7 @@ async function queryDocuments(user, collection, filters) {
   return request(queryUrl(collection), authorized(user, 'POST', { structuredQuery }));
 }
 
+// Bersihkan data emulator
 async function cleanup() {
   for (const [collection, id] of createdDocuments.reverse()) {
     await request(documentUrl(collection, id), { method: 'DELETE', headers: { Authorization: 'Bearer owner' } });
@@ -115,6 +126,7 @@ async function cleanup() {
   }
 }
 
+// Jalankan uji rules
 async function main() {
   for (const port of [8080, 9099]) {
     const response = await request(`http://127.0.0.1:${port}/`);
@@ -238,6 +250,7 @@ async function main() {
 
   const legacyLab = `rules-lab-legacy-${aslabA.uid}`;
   await putDocument('labs', legacyLab, { name: 'Lab Legacy', radius: 30 });
+  // Ubah data kelas
   const patchLab = (lab, actor, field, fields) =>
     request(documentUrl('labs', lab) + '?updateMask.fieldPaths=' + field,
       authorized(actor, 'PATCH', { fields: toFields(fields) }));
@@ -258,6 +271,7 @@ async function main() {
   await putDocument('users', legacyAssistant.uid, {
     id: legacyAssistant.uid, name: 'Legacy Assistant', email: legacyAssistant.email, role: 'asisten',
   });
+  // Tambah anggota kelas
   const addMember = (actor, userId, role) => {
     const id = `${legacyLab}_${userId}`;
     return request(documentUrl('labMembers', id), authorized(actor, 'PATCH', {
@@ -276,6 +290,7 @@ async function main() {
     () => addMember(aslabA, legacyAssistant.uid, 'asprak'));
   await expectAccess('Profil legacy tidak memiliki akses staf', 403,
     () => request(documentUrl('users', praktikanA.uid), authorized(legacyAssistant)));
+  // Ubah role pengguna
   const updateRole = (actor, user, role) =>
     request(documentUrl('users', user.uid) + '?updateMask.fieldPaths=role',
       authorized(actor, 'PATCH', { fields: toFields({ role }) }));
@@ -290,6 +305,7 @@ async function main() {
     () => addMember(aslabA, legacyAssistant.uid, 'asprak'));
 
   const now = new Date().toISOString();
+  // Susun operasi tulis
   const write = (collection, id, values, mask) => ({
     update: {
       name: `projects/${PROJECT_ID}/databases/(default)/documents/${collection}/${id}`,
@@ -297,6 +313,7 @@ async function main() {
     },
     ...(mask ? { updateMask: { fieldPaths: mask } } : { currentDocument: { exists: false } }),
   });
+  // Kirim batch tulis
   const commitSession = (user, writes) =>
     request(`${FIRESTORE}:commit`, authorized(user, 'POST', { writes }));
   const roomId = `rules-room-${aslabA.uid}`;
@@ -305,6 +322,7 @@ async function main() {
   const geofence = { latitude: -7, longitude: 110, radiusMeters: 30 };
   const room = { name: 'Lab Fisik', building: 'Gedung A', ...geofence, isActive: true, createdAt: now };
   const linked = { name: 'A1', courseId: linkedCourse, roomId, attendanceConfig, aslabId: aslabA.uid, isActive: true, createdAt: now };
+  // Kirim satu tulis
   const writeSingle = (user, collection, id, data, mask) =>
     commitSession(user, [write(collection, id, data, mask)]);
   createdDocuments.push(['rooms', roomId], ['labs', linkedLab]);
@@ -334,6 +352,7 @@ async function main() {
     () => request(documentUrl('rooms', roomId), authorized(praktikanA)));
   await expectAccess('Ruangan tidak dapat dihapus fisik', 403,
     () => request(documentUrl('rooms', roomId), authorized(aslabA, 'DELETE')));
+  // Atur status laboratorium
   const setRoomActive = isActive => writeSingle(aslabB, 'rooms', roomId, { isActive }, ['isActive']);
   await expectAccess('Aslab dapat menonaktifkan ruangan', 200, () => setRoomActive(false));
   await expectAccess('Lab tidak dapat menunjuk ruangan nonaktif', 403,
@@ -345,6 +364,7 @@ async function main() {
     () => writeSingle(aslabA, 'labs', linkedLab, linked));
   const movedMember = `${linkedLab}_${praktikanA.uid}`;
   const oldMember = `${labA}_${praktikanA.uid}`;
+  // Pindahkan anggota kelas
   const transfer = role => commitSession(aslabA, [
     write('labMembers', oldMember, { isActive: false, removedAt: now }, ['isActive', 'removedAt']),
     write('labMembers', movedMember, { labId: linkedLab, userId: praktikanA.uid, role,
@@ -384,10 +404,12 @@ async function main() {
   await putDocument('labs', linkedLab, { ...linked, roomId: movedRoom });
   const canonicalOpen = { status: 'OPEN', openedAt: now, openedBy: asprakA.uid, roomId: movedRoom,
     snapshot: { ...geofence, radiusMeters: 60, ...attendanceConfig } };
+  // Susun riwayat status
   const logFor = (previousStatus, newStatus) => ({
     sessionId: canonicalId, previousStatus, newStatus, changedAt: now,
     changedBy: asprakA.uid, isSubstitute: false,
   });
+  // Jalankan langkah status
   const step = (actor, data, suffix, log) => commitSession(actor, [
     write('sessions', canonicalId, data, Object.keys(data)),
     write('session_status_logs', canonicalId + suffix, log),
@@ -519,6 +541,7 @@ async function main() {
   await expectAccess('approval izin tanpa presensi ditolak', 403, () => request(`${FIRESTORE}:commit`, authorized(asprakA, 'POST', { writes: leaveApprovalCommit.writes.slice(0, 1) })));
   await expectAccess('approval izin tanpa pembebasan denda unpaid ditolak', 403, () => request(`${FIRESTORE}:commit`, authorized(asprakA, 'POST', { writes: leaveApprovalCommit.writes.slice(0, 2) })));
   const finePath = documentUrl('fines', fineA) + '?updateMask.fieldPaths=status';
+  // Ubah status denda
   const emulatorFineStatus = status => request(finePath, {
     method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
     body: JSON.stringify({ fields: toFields({ status }) }),
