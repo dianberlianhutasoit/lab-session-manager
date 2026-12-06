@@ -7,10 +7,12 @@ import { sessionWindow } from './attendance-helpers.js';
 export const SESSION_QR = 'session_qr';
 export const sessionQrRouter = Router();
 
+// Cek token QR
 export function isQrToken(value: unknown): value is string {
   return typeof value === 'string' && value.length === 43 && /^[A-Za-z0-9_-]+$/.test(value);
 }
 
+// Cocokkan token QR
 export function matchesQrToken(provided: unknown, stored: unknown): boolean {
   return isQrToken(provided) && isQrToken(stored) &&
     timingSafeEqual(Buffer.from(provided, 'ascii'), Buffer.from(stored, 'ascii'));

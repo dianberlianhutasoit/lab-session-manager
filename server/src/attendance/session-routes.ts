@@ -6,12 +6,16 @@ import { SESSION_QR, sessionQrRouter } from './session-qr.js';
 
 export const sessionRouter = Router();
 sessionRouter.use('/qr', sessionQrRouter);
+// Cek ID valid
 const validId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 128 && !value.includes('/');
+// Cek bilangan nonnegatif
 const nonnegativeInt = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+// Cek format waktu
 const canonicalTime = (value: unknown): value is string =>
   typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+// Cek tanggal valid
 const validDate = (value: unknown): value is string =>
   typeof value === 'string' && Number.isFinite(Date.parse(value));
 
@@ -19,12 +23,13 @@ class SessionError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-/** Status soft delete sesi: dokumen tetap ada untuk histori, tetapi tidak tampil dan tidak memakai ruangan. */
 const CANCELLED = 'CANCELLED';
 
+// Cek jadwal bertumpuk
 const overlap = (first: DocumentData, second: DocumentData) =>
   first.startAt < second.endAt && first.endAt > second.startAt;
 
+// Pastikan ruangan kosong
 async function requireFreeRoom(tx: Transaction, roomId: string, candidates: { id: string; data: DocumentData }[]) {
   const db = getFirestore();
   const room = await tx.get(db.collection('rooms').doc(roomId));
@@ -33,7 +38,6 @@ async function requireFreeRoom(tx: Transaction, roomId: string, candidates: { id
   }
   const reserved = await tx.get(db.collection('sessions').where('roomId', '==', roomId));
   const moving = new Set(candidates.map(item => item.id));
-  // Sesi yang dibatalkan (soft delete) tidak lagi memakai ruangan
   const active = reserved.docs.filter(doc => doc.data().status !== CANCELLED);
   for (const [index, candidate] of candidates.entries()) {
     if (active.some(doc => !moving.has(doc.id) && overlap(doc.data(), candidate.data)) ||
@@ -44,7 +48,7 @@ async function requireFreeRoom(tx: Transaction, roomId: string, candidates: { id
   return room;
 }
 
-/** Memastikan asprak anggota aktif kelas; mengembalikan namanya (users.name) untuk salinan tampilan di sesi. */
+// Pastikan asprak kelas
 async function requireAsprakMember(tx: Transaction, labId: string, uid: string): Promise<string | null> {
   const db = getFirestore();
   const [profile, member] = await tx.getAll(db.collection('users').doc(uid),
@@ -58,6 +62,7 @@ async function requireAsprakMember(tx: Transaction, labId: string, uid: string):
   return typeof name === 'string' && name.trim() ? name.trim().slice(0, 200) : null;
 }
 
+// Simpan jadwal sesi
 async function changeSchedule(actor: string, input: DocumentData) {
   const { labId, courseId, roomId, asprakId, substituteAsprakId, sessionNumber, startAt, endAt, title, edit } = input;
   if (![labId, courseId, roomId, asprakId].every(validId) || !nonnegativeInt(sessionNumber) ||
@@ -75,7 +80,6 @@ async function changeSchedule(actor: string, input: DocumentData) {
     if (lab.data()?.isActive !== true || lab.data()?.courseId !== courseId || lab.data()?.roomId !== roomId ||
         course.data()?.isActive !== true || !nonnegativeInt(course.data()?.totalMeetings) ||
         sessionNumber > course.data()!.totalMeetings) throw new SessionError('Relasi kelas, ruangan, atau praktikum tidak valid.', 409);
-    // Nomor pertemuan dari sesi yang dibatalkan boleh dijadwalkan ulang (dokumen ditimpa)
     const reusable = previous.exists && previous.data()?.status === CANCELLED;
     if (edit ? previous.data()?.status !== 'SCHEDULED' : previous.exists && !reusable) {
       throw new SessionError('Jadwal sudah ada atau sudah berjalan.', 409);
@@ -92,7 +96,6 @@ async function changeSchedule(actor: string, input: DocumentData) {
     const nowMs = Date.now();
     if (Date.parse(startAt) <= nowMs) throw new SessionError('Jadwal harus dimulai setelah waktu sekarang.', 409);
     const now = new Date(nowMs).toISOString();
-    // asprakName/substituteAsprakName: salinan nama untuk tampilan praktikan (praktikan tidak boleh membaca users)
     const schedule = { labId, courseId, roomId, asprakId, substituteAsprakId: substituteAsprakId ?? null,
       asprakName, substituteAsprakName,
       sessionNumber, startAt, endAt, ...(title === undefined ? {} : { title }), status: 'SCHEDULED',
@@ -100,12 +103,12 @@ async function changeSchedule(actor: string, input: DocumentData) {
     if (edit) tx.update(ref, schedule);
     else if (reusable) tx.set(ref, { ...schedule, createdAt: now }); // buang field pembatalan lama
     else tx.create(ref, { ...schedule, createdAt: now });
-    // All writers for this room update the same document, serializing competing reservations.
     tx.update(room.ref, { scheduleRevision: FieldValue.increment(1) });
   });
   return { id };
 }
 
+// Tutup sesi praktikum
 async function closeSession(
   tx: Transaction, ref: DocumentReference, data: DocumentData,
   actor: { id: string; name: string; isSubstitute: boolean }, now: string,
@@ -131,6 +134,7 @@ async function closeSession(
   return { session: { ...data, ...patch }, log };
 }
 
+// Akhiri sesi kedaluwarsa
 export async function expireSessions(db = getFirestore(), now = Date.now(), stopped = () => false) {
   const stamp = new Date(now).toISOString();
   const query = db.collection('sessions').where('status', 'in', ['OPEN', 'SCHEDULED'])
@@ -163,9 +167,11 @@ export async function expireSessions(db = getFirestore(), now = Date.now(), stop
   }
 }
 
+// Jalankan worker sesi
 export function startSessionWorker() {
   let stopped = false;
   let running = false;
+  // Proses satu putaran
   const tick = async () => {
     if (running || stopped) return;
     running = true;
@@ -186,6 +192,7 @@ export function startSessionWorker() {
   };
 }
 
+// Pindah ruangan kelas
 async function moveLab(actor: string, input: DocumentData) {
   const { labId, roomId, courseId } = input;
   if (!validId(labId) || !validId(roomId) || (courseId !== undefined && !validId(courseId))) {
@@ -214,6 +221,7 @@ async function moveLab(actor: string, input: DocumentData) {
   });
 }
 
+// Ubah status sesi
 async function transition(actor: string, input: DocumentData) {
   const { sessionId, status } = input;
   if (!validId(sessionId) || !['OPEN', 'CLOSED'].includes(status)) throw new SessionError('Transisi sesi tidak valid.', 400);
@@ -277,10 +285,7 @@ async function transition(actor: string, input: DocumentData) {
   });
 }
 
-/**
- * Soft delete sesi: hanya Aslab, hanya sesi SCHEDULED, dan hanya jika belum ada dependensi
- * (presensi, denda, atau pengajuan izin yang belum ditolak). Dokumen tetap ada berstatus CANCELLED.
- */
+// Batalkan sesi
 async function cancelSession(actor: string, input: DocumentData) {
   const { sessionId } = input;
   if (!validId(sessionId)) throw new SessionError('Sesi tidak valid.', 400);

@@ -66,7 +66,9 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
   throw new Error('PORT harus berupa bilangan bulat antara 0 dan 65535.');
 }
 const host = process.env.HOST?.trim() || '0.0.0.0';
+// Hentikan worker push
 let stopPushWorker = () => {};
+// Hentikan worker sesi
 let stopSessionWorker = () => {};
 export const server = app.listen(port, host, () => {
   const address = server.address();
