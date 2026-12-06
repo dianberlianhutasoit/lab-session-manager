@@ -20,6 +20,7 @@ export interface PillButtonProps extends TouchableOpacityProps {
   icon?: React.ReactNode;
 }
 
+// Tombol bentuk pil
 export function PillButton({
   title,
   variant = 'primary',
@@ -102,7 +103,6 @@ const styles = StyleSheet.create({
   },
   primaryContainer: {
     backgroundColor: MemphisColors.primary,
-    // Soft warm shadow as in design.md
     shadowColor: MemphisColors.primaryPressed,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.25,

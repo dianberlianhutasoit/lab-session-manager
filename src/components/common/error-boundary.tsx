@@ -20,10 +20,6 @@ interface ErrorBoundaryState {
   error: Error | null;
 }
 
-/**
- * SRS-15: ErrorBoundary React untuk menangkap uncaught runtime errors
- * dan mencegah terjadinya White Screen of Death (layar putih kosong).
- */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
@@ -33,6 +29,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     };
   }
 
+  // Tangkap galat render
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return {
       hasError: true,
@@ -40,11 +37,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     };
   }
 
+  // Catat detail galat
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    // Log error untuk kebutuhan debugging atau analitik
     console.error('ErrorBoundary caught an error:', error, errorInfo);
   }
 
+  // Reset status galat
   handleReset = () => {
     this.setState({ hasError: false, error: null });
     if (this.props.onReset) {
@@ -52,6 +50,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     }
   };
 
+  // Tampilkan isi komponen
   render() {
     if (this.state.hasError) {
       return (

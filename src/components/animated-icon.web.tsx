@@ -5,6 +5,7 @@ import Animated, { Keyframe, Easing } from 'react-native-reanimated';
 import classes from './animated-icon.module.css';
 const DURATION = 300;
 
+// Animasi layar pembuka
 export function AnimatedSplashOverlay() {
   return null;
 }
@@ -54,6 +55,7 @@ const glowKeyframe = new Keyframe({
   },
 });
 
+// Ikon logo animasi
 export function AnimatedIcon() {
   return (
     <View style={styles.iconContainer}>

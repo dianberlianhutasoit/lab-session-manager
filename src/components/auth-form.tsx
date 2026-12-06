@@ -22,17 +22,17 @@ import { LaboraColors } from '@/constants/theme';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
-// Responsive scaler based on Figma iPhone width (402px)
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Colors exactly as specified in Figma
 const COLOR_BG = '#F8F5F2';
 const COLOR_MAROON = '#64102A';
 const COLOR_BUTTON = '#791636';
 const COLOR_INPUT_BORDER = '#918C92';
 const COLOR_PLACEHOLDER = '#8E7F7F';
 
+// Formulir masuk daftar
 export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
   const router = useRouter();
   const {
@@ -87,6 +87,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
 
   const profilePending = status === 'needsProfile' || status === 'profileError';
 
+  // Kirim formulir akun
   const submit = async () => {
     if (isRegister && name.trim().length < 2) {
       setError('Masukkan nama lengkap Anda.');
@@ -126,6 +127,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
     }
   };
 
+  // Proses lupa sandi
   const handleForgotPassword = () => {
     Alert.alert(
       'Lupa Kata Sandi',
@@ -136,7 +138,6 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
 
   return (
     <View style={styles.screen}>
-      {/* 1. Lingkaran Abstrak Ujung Kanan (Top-Right Asset) */}
       <Image
         source={require('@/assets/images/lingkaran_ujung_kanan.png')}
         style={styles.lingkaranUjungKanan}
@@ -144,7 +145,6 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
         pointerEvents="none"
       />
 
-      {/* 2. Lingkaran Abstrak Kiri Tengah (Mid-Left Asset) */}
       <Image
         source={require('@/assets/images/lingkaran_kiri_tengah.png')}
         style={[
@@ -169,9 +169,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
           scrollEnabled={keyboardVisible}
           bounces={false}
         >
-          {/* ================= HEADER SECTION: Stays in place (does NOT move) ================= */}
           {isRegister ? (
-            /* Register Mode Header: Logo centered, no mascot, 2x larger */
             <TouchableOpacity
               activeOpacity={1}
               onPress={Keyboard.dismiss}
@@ -186,7 +184,6 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
               </View>
             </TouchableOpacity>
           ) : (
-            /* Login Mode Header: Exact layout from commit ccf325f */
             <TouchableOpacity
               activeOpacity={1}
               onPress={Keyboard.dismiss}
@@ -210,7 +207,6 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
             </TouchableOpacity>
           )}
 
-          {/* ================= CARD SECTION: Only the Card and its contents slide up ================= */}
           <Animated.View
             style={[
               styles.loginCard,
@@ -218,7 +214,6 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
               { transform: [{ translateY }] },
             ]}
           >
-            {/* Title */}
             <Text style={[styles.greetingTitle, isRegister && styles.greetingTitleRegister]}>
               {isRegister
                 ? 'Registrasi Akun'
@@ -227,7 +222,6 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
                 : 'Hai, Laborans!'}
             </Text>
 
-            {/* Subtitle */}
             <Text style={[styles.greetingSubtitle, isRegister && styles.greetingSubtitleRegister]}>
               {isRegister
                 ? 'Silakan lengkapi data Anda di bawah ini untuk mendaftar'
@@ -236,7 +230,6 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
                 : 'Silakan masuk atau buat akun baru untuk mengakses laboratorium Anda'}
             </Text>
 
-            {/* Error Message */}
             {error ? (
               <View style={styles.errorBox}>
                 <Ionicons name="alert-circle" size={16} color={LaboraColors.danger} style={{ marginRight: 6 }} />
@@ -244,7 +237,6 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
               </View>
             ) : null}
 
-            {/* Field: Nama Lengkap (Register / Profile Pending) */}
             {(isRegister || profilePending) && (
               <View style={[styles.inputContainer, isRegister && styles.inputContainerRegister]}>
                 <Ionicons name="person" size={20} color={COLOR_MAROON} style={styles.inputIcon} />
@@ -259,7 +251,6 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
               </View>
             )}
 
-            {/* Field: NIM (Register / Profile Pending) */}
             {(isRegister || profilePending) && (
               <View style={[styles.inputContainer, isRegister && styles.inputContainerRegister]}>
                 <Ionicons name="id-card" size={20} color={COLOR_MAROON} style={styles.inputIcon} />
@@ -275,9 +266,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
               </View>
             )}
 
-            {/* Field: Email / Username */}
             {isRegister ? (
-              /* Email for Register */
               <View style={[styles.inputContainer, styles.inputContainerRegister]}>
                 <Ionicons name="mail" size={20} color={COLOR_MAROON} style={styles.inputIcon} />
                 <TextInput
@@ -291,7 +280,6 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
                 />
               </View>
             ) : !profilePending ? (
-              /* Username/Email for Login */
               <View style={styles.inputContainer}>
                 <Ionicons name="person" size={20} color={COLOR_MAROON} style={styles.inputIcon} />
                 <TextInput
@@ -306,7 +294,6 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
               </View>
             ) : null}
 
-            {/* Field: Kata Sandi */}
             {!profilePending && (
               <View style={[styles.inputContainer, isRegister && styles.inputContainerRegister]}>
                 <Ionicons name="lock-closed" size={20} color={COLOR_MAROON} style={styles.inputIcon} />
@@ -333,7 +320,6 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
               </View>
             )}
 
-            {/* Field: Konfirmasi Kata Sandi (Register) */}
             {isRegister && (
               <View style={[styles.inputContainer, styles.inputContainerRegister]}>
                 <Ionicons name="lock-closed" size={20} color={COLOR_MAROON} style={styles.inputIcon} />
@@ -360,7 +346,6 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
               </View>
             )}
 
-            {/* Lupa Kata Sandi? (Login only) */}
             {!isRegister && !profilePending && (
               <TouchableOpacity
                 onPress={handleForgotPassword}
@@ -371,7 +356,6 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
               </TouchableOpacity>
             )}
 
-            {/* Tombol DAFTAR / MASUK (Pill Button) */}
             <TouchableOpacity
               style={[
                 styles.loginButton,
@@ -391,7 +375,6 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
               )}
             </TouchableOpacity>
 
-            {/* Switch Mode Footer */}
             <View style={styles.switchAuthRow}>
               {isRegister ? (
                 <View style={styles.switchPromptContainer}>
@@ -429,7 +412,6 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      {/* 3. Lingkaran Abstrak Ujung Kiri (Bottom-Left Asset) */}
       <Image
         source={require('@/assets/images/lingkaran_ujung_kiri.png')}
         style={styles.lingkaranUjungKiri}
@@ -461,7 +443,6 @@ const styles = StyleSheet.create({
     paddingBottom: 0,
   },
 
-  /* ================= FIGMA ABSTRACT IMAGE ASSETS ================= */
   lingkaranUjungKanan: {
     position: 'absolute',
     top: 0,
@@ -490,7 +471,6 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
 
-  /* ================= HEADER: LOGIN MODE (Exact from commit ccf325f) ================= */
   headerArea: {
     height: s(345),
     width: '100%',
@@ -524,7 +504,6 @@ const styles = StyleSheet.create({
     marginBottom: s(-15),
   },
 
-  /* ================= HEADER: REGISTER MODE (Logo centered, 2x larger, no mascot) ================= */
   headerAreaRegister: {
     height: s(255),
     width: '100%',
@@ -559,7 +538,6 @@ const styles = StyleSheet.create({
     marginTop: s(1),
   },
 
-  /* ================= CARD SECTION: WHITE CARD ================= */
   loginCard: {
     backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 30,

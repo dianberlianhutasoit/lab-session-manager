@@ -16,6 +16,7 @@ interface GeofenceRadarProps {
   onRecenter?: () => void;
 }
 
+// Radar jarak lokasi
 export function GeofenceRadar({
   distanceMeters = 14.2,
   maxRadiusMeters = 30,
@@ -33,7 +34,6 @@ export function GeofenceRadar({
   const center = radarSize / 2;
   const safeRadius = 90; // visual representation of max radius
 
-  // Calculate relative position of user marker based on distance
   const ratio = Math.min(distanceMeters / effectiveMaxRadius, 1.4);
   const userOffset = safeRadius * ratio * 0.75;
   const userX = center + userOffset * 0.707;
@@ -41,7 +41,6 @@ export function GeofenceRadar({
 
   return (
     <View style={styles.card}>
-      {/* Header Info */}
       <View style={styles.headerRow}>
         <View style={styles.headerLeft}>
           <Feather name="compass" size={16} color={LaboraColors.primary} />
@@ -52,14 +51,11 @@ export function GeofenceRadar({
         </View>
       </View>
 
-      {/* Radar Map Container */}
       <View style={styles.radarWrapper}>
         <Svg width={radarSize} height={radarSize} style={styles.radarSvg}>
-          {/* Subtle Grid Lines */}
           <Line x1={20} y1={center} x2={radarSize - 20} y2={center} stroke="#F0E6EA" strokeDasharray="3 3" />
           <Line x1={center} y1={20} x2={center} y2={radarSize - 20} stroke="#F0E6EA" strokeDasharray="3 3" />
 
-          {/* Outer Boundary Ring (Dashed) */}
           <Circle
             cx={center}
             cy={center}
@@ -70,7 +66,6 @@ export function GeofenceRadar({
             fill="none"
           />
 
-          {/* Max Geofence Range Zone */}
           <Circle
             cx={center}
             cy={center}
@@ -82,7 +77,6 @@ export function GeofenceRadar({
             strokeDasharray="2 2"
           />
 
-          {/* Inner Sweetspot Ring */}
           <Circle
             cx={center}
             cy={center}
@@ -93,11 +87,9 @@ export function GeofenceRadar({
             strokeWidth="1.2"
           />
 
-          {/* Center Anchor Point (Lab Location) */}
           <Circle cx={center} cy={center} r={12} fill={LaboraColors.primary} />
           <Circle cx={center} cy={center} r={4} fill="#FFFFFF" />
 
-          {/* Line Connecting Lab to User */}
           <Line
             x1={center}
             y1={center}
@@ -108,7 +100,6 @@ export function GeofenceRadar({
             strokeDasharray="3 3"
           />
 
-          {/* User Marker Dot */}
           <Circle
             cx={userX}
             cy={userY}
@@ -119,7 +110,6 @@ export function GeofenceRadar({
           />
         </Svg>
 
-        {/* Floating Distance Badge on Top-Left */}
         <View style={styles.distanceBadge}>
           <Feather name="check-circle" size={14} color="#10B981" />
           <View style={{ marginLeft: 6 }}>
@@ -130,13 +120,11 @@ export function GeofenceRadar({
           </View>
         </View>
 
-        {/* Center Tag Label */}
         <View style={[styles.centerTag, { top: center + 14 }]}>
           <Text style={styles.centerTagText}>{labName}</Text>
           <Text style={styles.centerTagSub}>Radius {effectiveMaxRadius} Meter</Text>
         </View>
 
-        {/* User Tag Label */}
         <View style={[styles.userTag, { top: userY - 26, left: userX - 28 }]}>
           <View style={styles.userDotSmall} />
           <Text style={styles.userTagText}>
@@ -144,7 +132,6 @@ export function GeofenceRadar({
           </Text>
         </View>
 
-        {/* Floating Controls */}
         <View style={styles.controlsColumn}>
           <TouchableOpacity style={styles.controlBtn} onPress={effectiveTargetPress} activeOpacity={0.7}>
             <MaterialIcons name="my-location" size={16} color={LaboraColors.primary} />
@@ -155,7 +142,6 @@ export function GeofenceRadar({
         </View>
       </View>
 
-      {/* Success Status Banner */}
       <View
         style={[
           styles.statusBanner,

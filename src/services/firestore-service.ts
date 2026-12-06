@@ -28,9 +28,7 @@ export const COLLECTIONS = {
   NOTIFICATIONS: "notifications",
 } as const;
 
-/**
- * Menghapus properti bernilai undefined agar aman dikirim ke Firestore
- */
+// Buang nilai kosong
 export function stripUndefined<T extends Record<string, any>>(
   obj: T,
 ): Record<string, any> {
@@ -43,9 +41,7 @@ export function stripUndefined<T extends Record<string, any>>(
   return cleaned;
 }
 
-/**
- * Berlangganan perubahan koleksi secara real-time dari Firestore (onSnapshot)
- */
+// Pantau koleksi Firestore
 export function subscribeToCollection<T>(
   collectionName: string,
   onData: (items: T[]) => void,
@@ -74,12 +70,7 @@ export function subscribeToCollection<T>(
   );
 }
 
-/**
- * SRS-09: Real-time listener presensi spesifik sesi menggunakan query + onSnapshot
- */
-/**
- * SRS-10: Simpan keputusan peninjauan izin praktikan (APPROVED / REJECTED) di Firestore
- */
+// Simpan kelas baru
 export async function firestoreCreateLab(lab: Lab): Promise<void> {
   if (!db) return;
   const now = new Date().toISOString();
@@ -93,9 +84,7 @@ export async function firestoreCreateLab(lab: Lab): Promise<void> {
   );
 }
 
-/**
- * SRS-07 Sprint 3: Perbarui data laboratorium di Firestore (collection: labs)
- */
+// Perbarui data kelas
 export async function firestoreUpdateLab(
   labId: string,
   updates: Partial<Lab>,
@@ -111,17 +100,13 @@ export async function firestoreUpdateLab(
   );
 }
 
-/**
- * SRS-07 Sprint 3: Hapus laboratorium dari Firestore (collection: labs)
- */
+// Hapus data kelas
 export async function firestoreDeleteLab(labId: string): Promise<void> {
   if (!db) return;
   await deleteDoc(doc(db, COLLECTIONS.LABS, labId));
 }
 
-/**
- * Update status pembayaran denda di Firestore (collection: fines)
- */
+// Bayar denda
 export async function firestorePayFine(
   fineId: string,
   paymentMethod: string = "QRIS Laboratorium",

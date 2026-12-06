@@ -10,6 +10,7 @@ import {
   registerForPushNotificationsAsync,
 } from '@/services/notification-service';
 
+// Banner izin notifikasi
 export function NotificationPermissionBanner() {
   const { status, profile } = useAuth();
   const [hasPermission, setHasPermission] = useState<boolean>(true);
@@ -18,8 +19,8 @@ export function NotificationPermissionBanner() {
 
   useEffect(() => {
     let isMounted = true;
+    // Cek izin notifikasi
     const verifyPermission = async () => {
-      // Hanya cek jika di perangkat native dan user sudah login
       if (Platform.OS === 'web' || status !== 'authenticated') {
         return;
       }
@@ -39,6 +40,7 @@ export function NotificationPermissionBanner() {
     return null;
   }
 
+  // Aktifkan notifikasi
   const handleEnableNotification = async () => {
     setIsRequesting(true);
     try {

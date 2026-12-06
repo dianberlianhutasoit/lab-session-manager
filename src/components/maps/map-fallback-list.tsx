@@ -23,7 +23,7 @@ interface MapFallbackListProps {
   isMapAvailable?: boolean;
 }
 
-/** Daftar ruangan (pengganti peta di web atau saat peta tidak tersedia). */
+// Daftar pengganti peta
 export function MapFallbackList({
   rooms,
   selectedRoomId,
@@ -42,7 +42,6 @@ export function MapFallbackList({
 
   return (
     <View style={styles.container}>
-      {/* Search Bar */}
       <View style={[styles.searchBox, { backgroundColor: theme.backgroundElement, borderColor: '#CBD5E1' }]}>
         <ThemedText style={styles.searchIcon}>🔍</ThemedText>
         <TextInput
@@ -59,7 +58,6 @@ export function MapFallbackList({
         ) : null}
       </View>
 
-      {/* Info Banner jika fallback aktif */}
       <View style={[styles.infoBanner, { backgroundColor: theme.backgroundElement }]}>
         <ThemedText type="small" themeColor="textSecondary">
           📋 Daftar Ruangan Laboratorium
@@ -73,7 +71,6 @@ export function MapFallbackList({
         ) : null}
       </View>
 
-      {/* Daftar Laboratorium */}
       <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
         {filteredRooms.length === 0 ? (
           <ThemedView style={[styles.emptyBox, { borderColor: '#E2E8F0' }]}>
@@ -126,7 +123,6 @@ export function MapFallbackList({
                   </View>
                 </View>
 
-                {/* Alamat / koordinat */}
                 <View style={styles.footerRow}>
                   <ThemedText type="small" themeColor="textSecondary" style={styles.coordsText} numberOfLines={1}>
                     {room.address ? `📍 ${room.address}` : `🌐 ${room.latitude.toFixed(4)}, ${room.longitude.toFixed(4)}`}

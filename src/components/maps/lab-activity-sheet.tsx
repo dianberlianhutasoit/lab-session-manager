@@ -15,36 +15,33 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { UserCoordinates } from '@/hooks/use-location';
 import type { MapRoom } from '@/features/maps/room-map';
 
-// LayoutAnimation sudah aktif bawaan di New Architecture (Android & iOS); pemanggilan
-// UIManager.setLayoutAnimationEnabledExperimental tidak lagi diperlukan dan hanya memicu warning.
-
 interface LabActivitySheetProps {
   room: MapRoom;
-  /** Lokasi perangkat, dipakai sebagai titik awal rute Google Maps */
   userLocation: UserCoordinates | null;
 }
 
-/** Panel detail satu ruangan: nama, gedung, alamat, radius, kapasitas (dari rooms/{roomId}). */
+// Lembar aktivitas lab
 export function LabActivitySheet({ room, userLocation }: LabActivitySheetProps) {
   const insets = useSafeAreaInsets();
   const [isExpanded, setIsExpanded] = useState(false);
 
-  // Toggle expand / collapse
+  // Buka tutup lembar
   const toggleExpanded = (expand?: boolean) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setIsExpanded((prev) => (typeof expand === 'boolean' ? expand : !prev));
   };
 
-  // PanResponder untuk gesture swipe up dan swipe down
   const panResponder = useMemo(
     () =>
       PanResponder.create({
+        // Deteksi gestur geser
         onMoveShouldSetPanResponder: (_, gestureState) => {
           return (
             Math.abs(gestureState.dy) > 12 &&
             Math.abs(gestureState.dx) < Math.abs(gestureState.dy)
           );
         },
+        // Tangani akhir gestur
         onPanResponderRelease: (_, gestureState) => {
           if (gestureState.dy < -25) {
             toggleExpanded(true);
@@ -56,7 +53,7 @@ export function LabActivitySheet({ room, userLocation }: LabActivitySheetProps) 
     []
   );
 
-  // Buka rute navigasi di Google Maps eksternal
+  // Buka rute Maps
   const handleOpenGoogleMapsRoute = () => {
     const originParam = userLocation
       ? `&origin=${userLocation.latitude},${userLocation.longitude}`
@@ -81,7 +78,6 @@ export function LabActivitySheet({ room, userLocation }: LabActivitySheetProps) 
       ]}
       {...panResponder.panHandlers}
     >
-      {/* Drag handle & Swipe indicator */}
       <TouchableOpacity
         style={styles.dragHandleTouchArea}
         onPress={() => toggleExpanded()}
@@ -95,7 +91,6 @@ export function LabActivitySheet({ room, userLocation }: LabActivitySheetProps) 
         </View>
       </TouchableOpacity>
 
-      {/* Header: nama ruangan & gedung */}
       <View style={styles.headerRow}>
         <View style={styles.iconContainer}>
           <Ionicons name="business-outline" size={22} color="#FFFFFF" />
@@ -114,7 +109,6 @@ export function LabActivitySheet({ room, userLocation }: LabActivitySheetProps) 
 
       <View style={styles.divider} />
 
-      {/* ================= DETAIL RUANGAN (SAAT DI-SWIPE UP) ================= */}
       {isExpanded ? (
         <ScrollView
           style={styles.expandedScrollView}
@@ -163,7 +157,6 @@ export function LabActivitySheet({ room, userLocation }: LabActivitySheetProps) 
         </ScrollView>
       ) : null}
 
-      {/* ================= TOMBOL NAVIGASI ================= */}
       <View style={styles.actionsRow}>
         <TouchableOpacity
           style={styles.navigasiButton}

@@ -16,10 +16,12 @@ import type { NotificationDoc } from '@/features/notifications/types';
 
 const NOTIFICATIONS_COLLECTION = 'notifications';
 
+// Urutkan waktu terbaru
 function sortByCreatedAtDesc(items: NotificationDoc[]): NotificationDoc[] {
   return [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+// Hook data notifikasi
 export function useNotifications() {
   const { profile } = useAuth();
   const userId = profile?.id;
@@ -66,6 +68,7 @@ export function useNotifications() {
   );
   const loading = Boolean(userId) && loadedUserId !== userId;
 
+  // Muat ulang data
   const refresh = useCallback(async () => {
     if (!userId) return;
     setRefreshing(true);
@@ -89,6 +92,7 @@ export function useNotifications() {
     }
   }, [userId]);
 
+  // Tandai sudah dibaca
   const markAsRead = useCallback(async (notificationId: string) => {
     setNotifications((prev) =>
       prev.map((item) =>
@@ -104,6 +108,7 @@ export function useNotifications() {
     }
   }, []);
 
+  // Tandai semua dibaca
   const markAllAsRead = useCallback(async () => {
     const unreadItems = notifications.filter((item) => !item.isRead);
     if (unreadItems.length === 0) return;

@@ -34,6 +34,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 const firebaseAuth = app ? getAuth(app) : null;
 
+// Wajibkan Firebase aktif
 function requireFirebase(): { auth: NonNullable<typeof firebaseAuth>; firestore: Firestore } {
   if (!firebaseAuth || !db) {
     throw new Error('Firebase belum dikonfigurasi untuk autentikasi web.');
@@ -41,10 +42,12 @@ function requireFirebase(): { auth: NonNullable<typeof firebaseAuth>; firestore:
   return { auth: firebaseAuth, firestore: db };
 }
 
+// Cek role valid
 function isRole(value: unknown): value is Role {
   return isValidAppRole(value);
 }
 
+// Penyedia data autentikasi
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>(firebaseAuth ? 'loading' : 'signedOut');
   const [profile, setProfile] = useState<User | null>(null);
@@ -95,6 +98,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
   }, [authUser]);
 
+  // Daftarkan akun baru
   const register = useCallback(async (name: string, email: string, password: string, nim?: string) => {
     setError(null);
     const { auth, firestore } = requireFirebase();
@@ -113,12 +117,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Masuk ke akun
   const login = useCallback(async (email: string, password: string) => {
     setError(null);
     const { auth } = requireFirebase();
     await signInWithEmailAndPassword(auth, email.trim(), password);
   }, []);
 
+  // Lengkapi profil praktikan
   const completePractitionerProfile = useCallback(async (name: string, nim?: string) => {
     if (!authUser) throw new Error('Sesi login sudah berakhir. Masuk kembali untuk melanjutkan.');
     const { firestore } = requireFirebase();
@@ -138,6 +144,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
   }, [authUser]);
 
+  // Keluar dari akun
   const logout = useCallback(async () => {
     setError(null);
     const { auth } = requireFirebase();
@@ -157,12 +164,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
+// Hook data autentikasi
 export function useAuth() {
   const value = useContext(AuthContext);
   if (!value) throw new Error('useAuth must be used within AuthProvider');
   return value;
 }
 
+// Ubah pesan galat
 export function toAuthMessage(error: unknown): string {
   const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : '';
   const messages: Record<string, string> = {

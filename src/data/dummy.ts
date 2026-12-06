@@ -274,9 +274,6 @@ export const attendance: Attendance[] = [
   },
 ];
 
-/**
- * SRS-10: Data awal pengajuan izin praktikan untuk pengujian Panel Peninjauan Izin
- */
 export const leaveRequests: LeaveRequest[] = [
   {
     id: "leave-001",
@@ -423,10 +420,6 @@ export const permissions: Permission[] = [
   },
 ];
 
-/**
- * SRS-07 & SRS-08: Data Master Laboratorium Informatika
- * Catatan: Koordinat awal merepresentasikan laboratorium Fasilkom/IT Del sebagai data acuan demo
- */
 export const labs: Lab[] = [
   {
     id: "lab-001",

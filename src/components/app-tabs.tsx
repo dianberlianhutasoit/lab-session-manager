@@ -16,6 +16,7 @@ const COLOR_MAROON = '#64102A';
 const COLOR_BUTTON = '#791636';
 const COLOR_MUTED = '#8E7F7F';
 
+// Tab bar Labora
 function CustomLaboraTabBar() {
   const router = useRouter();
   const pathname = usePathname();
@@ -25,8 +26,6 @@ function CustomLaboraTabBar() {
 
   const isPraktikan = profile?.role === 'praktikan';
 
-  // Sembunyikan navbar pada sub-halaman tertentu (detail sesi [id], detail izin, notifikasi)
-  // Tetap tampilkan navbar di Beranda, Jadwal, Izin, Profil, dan Scan Presensi (sesuai mockup)
   const isSubPage =
     pathname.startsWith('/praktikan/') &&
     pathname !== '/praktikan' &&
@@ -48,8 +47,8 @@ function CustomLaboraTabBar() {
   const isIzin = isPraktikan ? pathname === '/praktikan/izin' : pathname === '/izin';
   const isProfil = pathname === '/praktikan/profil';
 
+  // Buka pindai QR
   const handleQRScan = () => {
-    // Sesi OPEN yang roster-nya memuat praktikan ini (sama dengan syarat check-in di server)
     const openSession = findMyOpenSession(sessions, profile?.id);
     if (openSession) {
       router.push(`/praktikan/presensi?sessionId=${openSession.id}` as Href);
@@ -58,11 +57,11 @@ function CustomLaboraTabBar() {
     }
   };
 
+  // Buka halaman profil
   const handleProfilPress = () => {
     router.push('/praktikan/profil' as Href);
   };
 
-  // Tab bar untuk Praktikan (5 tab dengan tombol QR melayang)
   if (isPraktikan) {
     return (
       <View
@@ -71,7 +70,6 @@ function CustomLaboraTabBar() {
           { paddingBottom: Math.max(safeAreaInsets.bottom, 8) },
         ]}
       >
-        {/* 1. Beranda */}
         <TouchableOpacity
           style={styles.tabItem}
           onPress={() => router.push('/praktikan' as Href)}
@@ -87,7 +85,6 @@ function CustomLaboraTabBar() {
           </Text>
         </TouchableOpacity>
 
-        {/* 2. Jadwal */}
         <TouchableOpacity
           style={styles.tabItem}
           onPress={() => router.push('/praktikan/jadwal' as Href)}
@@ -103,7 +100,6 @@ function CustomLaboraTabBar() {
           </Text>
         </TouchableOpacity>
 
-        {/* 3. Tombol Melayang Tengah (QR Scanner) */}
         <View style={styles.floatingButtonWrapper}>
           <TouchableOpacity
             style={styles.floatingCenterButton}
@@ -114,7 +110,6 @@ function CustomLaboraTabBar() {
           </TouchableOpacity>
         </View>
 
-        {/* 4. Maps */}
         <TouchableOpacity
           style={styles.tabItem}
           onPress={() => router.push('/maps' as Href)}
@@ -130,7 +125,6 @@ function CustomLaboraTabBar() {
           </Text>
         </TouchableOpacity>
 
-        {/* 5. Profil */}
         <TouchableOpacity
           style={styles.tabItem}
           onPress={handleProfilPress}
@@ -149,7 +143,6 @@ function CustomLaboraTabBar() {
     );
   }
 
-  // Tab bar untuk Asisten Praktikum: 4 tab biasa tanpa bulatan melayang (QR diganti Izin)
   return (
     <View
       style={[
@@ -157,7 +150,6 @@ function CustomLaboraTabBar() {
         { paddingBottom: Math.max(safeAreaInsets.bottom, 8) },
       ]}
     >
-      {/* 1. Beranda */}
       <TouchableOpacity
         style={styles.tabItem}
         onPress={() => router.push('/' as Href)}
@@ -173,7 +165,6 @@ function CustomLaboraTabBar() {
         </Text>
       </TouchableOpacity>
 
-      {/* 2. Jadwal */}
       <TouchableOpacity
         style={styles.tabItem}
         onPress={() => router.push('/explore' as Href)}
@@ -189,7 +180,6 @@ function CustomLaboraTabBar() {
         </Text>
       </TouchableOpacity>
 
-      {/* 3. Maps (berada di antara Jadwal dan Izin) */}
       <TouchableOpacity
         style={styles.tabItem}
         onPress={() => router.push('/maps' as Href)}
@@ -205,7 +195,6 @@ function CustomLaboraTabBar() {
         </Text>
       </TouchableOpacity>
 
-      {/* 4. Izin (biasa seperti navbar lainnya, tidak dibungkus bulatan QR) */}
       <TouchableOpacity
         style={styles.tabItem}
         onPress={() => router.push('/izin' as Href)}
@@ -221,7 +210,6 @@ function CustomLaboraTabBar() {
         </Text>
       </TouchableOpacity>
 
-      {/* 5. Profil */}
       <TouchableOpacity
         style={styles.tabItem}
         onPress={handleProfilPress}
@@ -240,6 +228,7 @@ function CustomLaboraTabBar() {
   );
 }
 
+// Navigasi tab utama
 export default function AppTabs() {
   return (
     <Tabs

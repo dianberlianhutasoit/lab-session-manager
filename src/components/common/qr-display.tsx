@@ -8,14 +8,10 @@ interface QRDisplayProps {
   size?: number;
   bgColor?: string;
   fgColor?: string;
-  /** Quiet zone (area kosong di tepi QR) dalam satuan modul */
   margin?: number;
 }
 
-/**
- * QR digambar sebagai satu <Path> SVG agar ringan: satu elemen untuk seluruh
- * modul gelap, bukan satu View per modul.
- */
+// Tampilan kode QR
 export function QRDisplay({
   value,
   size = 200,
@@ -26,7 +22,6 @@ export function QRDisplay({
   const qr = useMemo(() => {
     if (!value) return null;
     try {
-      // 0 = ukuran otomatis, 'M' = koreksi galat ~15%
       const code = createQrCode(0, 'M');
       code.addData(value);
       code.make();

@@ -1,18 +1,9 @@
-/**
- * Below are the colors that are used in the app. The colors are defined in the light and dark mode.
- * LABORA Smart Laboratory Suite — Google Stitch Design System.
- */
 
 import '@/global.css';
 
 import { Platform } from 'react-native';
 
-/**
- * LABORA Smart Laboratory Suite (Google Stitch Design Tokens)
- * Theme: Deep Wine / Maroon & Soft Rose Blush
- */
 export const LaboraColors = {
-  // Brand Primary (Deep Wine / Maroon)
   primary: '#661633',
   primaryPressed: '#4E1026',
   primaryText: '#FFFFFF',
@@ -21,7 +12,6 @@ export const LaboraColors = {
   blush: '#FDF2F4',
   primaryBorder: '#F3D8DF',
 
-  // Surface & Background
   background: '#FAF7F8',
   surface: '#FFFFFF',
   surfaceMuted: '#F5F0F2',
@@ -29,14 +19,12 @@ export const LaboraColors = {
   card: '#FFFFFF',
   cardBorder: '#F0E6EA',
 
-  // Typography & Content
   text: '#1F151A',
   textPrimary: '#1F151A',
   textSecondary: '#7A6B74',
   textMuted: '#A3969E',
   inputBorder: '#E5D8DF',
 
-  // Semantic Status
   success: '#10B981',
   successDark: '#059669',
   successSoft: '#ECFDF5',
@@ -54,16 +42,12 @@ export const LaboraColors = {
   infoSoft: '#EFF6FF',
   infoBorder: '#BFDBFE',
 
-  // Role Badges
   roleAsprakBg: '#FCE7EC',
   roleAsprakText: '#661633',
   rolePraktikanBg: '#F3E8FF',
   rolePraktikanText: '#6B21A8',
 } as const;
 
-/**
- * Backward compatibility alias for MemphisColors during migration
- */
 export const MemphisColors = {
   primary: LaboraColors.primary,
   primaryPressed: LaboraColors.primaryPressed,
