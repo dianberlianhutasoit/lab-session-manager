@@ -40,9 +40,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Color tokens matching modern brand system
 const COLOR_BG = "#FFFFFF";
 const COLOR_MAROON = "#64102A";
 const COLOR_BUTTON = "#791636";
@@ -51,15 +51,20 @@ const COLOR_TEXT_MUTED = "#64748B";
 
 type TabType = "tagihan" | "riwayat";
 
+// Cek denda belum dibayar
 const isFineUnpaid = (status: FineItem["status"]) =>
   status === "unpaid" || status === "BELUM_DIBAYAR";
+// Cek denda diproses
 const isFinePending = (status: FineItem["status"]) =>
   status === "pending" || status === "MENUNGGU";
+// Cek denda lunas
 const isFinePaid = (status: FineItem["status"]) =>
   status === "paid" || status === "LUNAS";
+// Cek denda dihapuskan
 const isFineWaived = (status: FineItem["status"]) =>
   status === "waived" || status === "DIBEBASKAN";
 
+// Format mata uang
 function formatRupiah(amount: number) {
   return `Rp${amount.toLocaleString("id-ID")}`;
 }
@@ -67,7 +72,7 @@ function formatRupiah(amount: number) {
 const MONTH_SHORT_INDO = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
 
-/** "4 Des 2026, 10:05 WIB" dari timestamp ISO; kosong bila tidak valid. */
+// Format tanggal WIB
 function formatDateTimeWib(value?: string | null) {
   if (!value) return "";
   const ms = new Date(value).getTime();
@@ -77,7 +82,7 @@ function formatDateTimeWib(value?: string | null) {
   return `${day} ${MONTH_SHORT_INDO[month - 1]} ${year}, ${iso.slice(11, 16)} WIB`;
 }
 
-/** "Sen, 4 Des 2026" dari "YYYY-MM-DD" (schedule.date, WIB). */
+// Format kunci tanggal
 function formatDateKey(dateKey?: string) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey ?? "");
   if (!match) return "";
@@ -86,10 +91,8 @@ function formatDateKey(dateKey?: string) {
   return `${day}, ${Number(match[3])} ${MONTH_SHORT_INDO[Number(match[2]) - 1]} ${match[1]}`;
 }
 
-/** Field yang memang ada di dokumen fines tetapi belum tercantum di tipe FineDoc. */
 type FineWithSettlement = FineItem & { waivedAt?: string };
 
-/** Data tampilan denda hasil gabungan fine + sesi + schedule + attendance + payment. */
 interface FineDisplay {
   title: string;
   meetingText: string;
@@ -99,18 +102,16 @@ interface FineDisplay {
   settledText: string;
 }
 
+// Halaman tagihan praktikan
 export default function PraktikanTagihanScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
   const { fines, sessions, schedules, attendances } = useSessionContext();
   const { profile } = useAuth();
-  // ?tab=riwayat membuka tab Riwayat langsung (mis. dari halaman Status Pembayaran)
   const { tab } = useLocalSearchParams<{ tab?: string }>();
-  // Tab aktif disimpan di parameter URL agar halaman lain (Status Pembayaran) bisa
-  // kembali ke halaman ini sekaligus memilih tabnya lewat router.dismissTo.
   const activeTab: TabType = tab === "riwayat" ? "riwayat" : "tagihan";
+  // Ganti tab aktif
   const setActiveTab = (next: TabType) => router.setParams({ tab: next });
-  // 1 transaksi Midtrans hanya membayar 1 tagihan
   const [selectedFineId, setSelectedFineId] = useState<string | null>(null);
   const [selectedDetailFine, setSelectedDetailFine] = useState<FineItem | null>(
     null,
@@ -148,14 +149,11 @@ export default function PraktikanTagihanScreen() {
     );
   }, [studentId]);
 
-  // Ambil denda milik praktikan yang sedang login dari database (field pemilik: studentId)
   const myFines = useMemo(() => {
     if (!profile) return [];
     return fines.filter((f) => f.studentId === profile.id);
   }, [fines, profile]);
 
-  // Dokumen fines tidak menyimpan judul/sesi/jam check-in: gabungkan dengan sesi,
-  // schedule, attendance, dan payment agar tampilan sama dengan data asprak.
   const getFineDisplay = useMemo(() => {
     return (fine: FineItem): FineDisplay => {
       const session = sessions.find((item) => item.id === fine.sessionId);
@@ -207,14 +205,12 @@ export default function PraktikanTagihanScreen() {
     ? getFineDisplay(selectedDetailFine)
     : null;
 
-  // Filter tagihan aktif (Belum dibayar & Menunggu)
   const activeFines = useMemo(() => {
     return myFines.filter(
       (f) => isFineUnpaid(f.status) || isFinePending(f.status),
     );
   }, [myFines]);
 
-  // Filter riwayat tagihan (Lunas & Dibebaskan)
   const historyFines = useMemo(() => {
     const paidFineIds = new Set(
       transactions.filter((p) => p.status === "success").map((p) => p.fineId),
@@ -226,17 +222,16 @@ export default function PraktikanTagihanScreen() {
     );
   }, [myFines, transactions]);
 
-  // Tagihan yang murni BELUM_DIBAYAR (bisa dipilih untuk dibayar)
   const payableFines = useMemo(() => {
     return myFines.filter((f) => isFineUnpaid(f.status));
   }, [myFines]);
 
-  // Total tagihan belum dibayar (jika ada 1 tagihan terpilih, tampilkan nominalnya; jika belum ada, tampilkan total)
   const { selectedFine, totalAmount: totalUnpaidAmount } = useMemo(
     () => getDisplayedFineTotal(payableFines, selectedFineId),
     [payableFines, selectedFineId],
   );
 
+  // Muat ulang data
   const onRefresh = () => {
     setRefreshing(true);
     setTimeout(() => {
@@ -244,24 +239,24 @@ export default function PraktikanTagihanScreen() {
     }, 600);
   };
 
-  // Toggle pemilihan tunggal (1 transaksi hanya membayar 1 tagihan)
+  // Pilih denda
   const handleToggleSelectFine = (id: string) => {
     setSelectedFineId((prev) => toggleSingleFineSelection(prev, id));
   };
 
-  /** Buka halaman Status Pembayaran untuk satu tagihan (status diperbarui real-time di sana). */
+  // Buka status pembayaran
   const openPaymentStatus = (fineId: string) => {
     setSelectedDetailFine(null);
     router.push(`/praktikan/status-pembayaran?fineId=${encodeURIComponent(fineId)}` as Href);
   };
 
+  // Mulai bayar denda
   const startFinePayment = async (item: FineItem) => {
     if (payingFineId) return;
     setPayingFineId(item.id);
     try {
       const payment = await chargeFinePayment({ fineId: item.id });
       await openMidtransSnap(payment.redirectUrl);
-      // Setelah halaman Midtrans ditutup, tampilkan status pembayaran tagihan ini
       openPaymentStatus(item.id);
     } catch (error) {
       Alert.alert(
@@ -275,11 +270,7 @@ export default function PraktikanTagihanScreen() {
     }
   };
 
-  /**
-   * Lanjutkan transaksi yang masih menunggu: buka lagi halaman Midtrans dari transaksi
-   * yang sudah ada (bukan membuat transaksi baru, yang akan ditolak server selama masih pending),
-   * lalu tampilkan halaman Status Pembayaran.
-   */
+  // Lanjutkan pembayaran tertunda
   const continuePendingPayment = async (item: FineItem) => {
     const pending = transactions.find(
       (p) => p.fineId === item.id && p.status === "pending",
@@ -298,7 +289,7 @@ export default function PraktikanTagihanScreen() {
     openPaymentStatus(item.id);
   };
 
-  // 1. Bayar Tagihan Terpilih (1 transaksi = 1 fine)
+  // Bayar denda terpilih
   const handleBayarTerpilih = () => {
     if (payableFines.length === 0) {
       Alert.alert(
@@ -334,7 +325,7 @@ export default function PraktikanTagihanScreen() {
     );
   };
 
-  // 2. Bayar Satu-satu (di Dalam Detail Box)
+  // Bayar satu denda
   const handleBayarSingle = (item: FineItem) => {
     const display = getFineDisplay(item);
     Alert.alert(
@@ -358,7 +349,6 @@ export default function PraktikanTagihanScreen() {
       <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* ================= 1. HEADER BATIK DENGAN TOMBOL BACK ================= */}
       <View
         style={[
           styles.headerBackground,
@@ -383,7 +373,6 @@ export default function PraktikanTagihanScreen() {
         </View>
       </View>
 
-      {/* ================= 2. SEGMENTED TAB SWITCHER ================= */}
       <View style={styles.tabSwitcherContainer}>
         <TouchableOpacity
           style={[
@@ -433,10 +422,8 @@ export default function PraktikanTagihanScreen() {
           />
         }
       >
-        {/* ================= 3. TAB 1: TAGIHAN AKTIF ================= */}
         {activeTab === "tagihan" && (
           <View style={styles.contentContainer}>
-            {/* Banner Card: Total Tagihan Belum Dibayar + Tombol Bayar Semua */}
             <View style={styles.summaryBannerCard}>
               <View style={styles.summaryLeftCol}>
                 <View style={styles.coinsIconWrap}>
@@ -465,7 +452,6 @@ export default function PraktikanTagihanScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Section Header: Daftar Denda (Pemilihan Tunggal) */}
             <View style={styles.sectionHeaderRow}>
               <View style={styles.sectionTitleLeft}>
                 <Ionicons
@@ -481,7 +467,6 @@ export default function PraktikanTagihanScreen() {
               )}
             </View>
 
-            {/* List Denda Aktif (Divided List tanpa border) */}
             {activeFines.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <Ionicons
@@ -512,7 +497,6 @@ export default function PraktikanTagihanScreen() {
                         onPress={() => setSelectedDetailFine(item)}
                         activeOpacity={0.7}
                       >
-                        {/* Radio Pemilihan Tunggal */}
                         {isPayable && (
                           <TouchableOpacity
                             style={styles.checkboxTouch}
@@ -536,7 +520,6 @@ export default function PraktikanTagihanScreen() {
                           </TouchableOpacity>
                         )}
 
-                        {/* Flask Avatar */}
                         <View style={styles.flaskAvatar}>
                           <Ionicons
                             name={pickCourseIcon(display.title)}
@@ -545,7 +528,6 @@ export default function PraktikanTagihanScreen() {
                           />
                         </View>
 
-                        {/* Info Tengah */}
                         <View style={styles.cardInfoCol}>
                           <Text style={styles.cardTitle} numberOfLines={1}>
                             {display.title}
@@ -555,7 +537,6 @@ export default function PraktikanTagihanScreen() {
                           </Text>
                         </View>
 
-                        {/* Kolom Kanan: Nominal & Status Badge */}
                         <View style={styles.cardRightCol}>
                           <Text style={styles.cardAmount}>
                             {formatRupiah(item.amount)}
@@ -594,10 +575,8 @@ export default function PraktikanTagihanScreen() {
           </View>
         )}
 
-        {/* ================= 4. TAB 2: RIWAYAT PEMBAYARAN ================= */}
         {activeTab === "riwayat" && (
           <View style={styles.contentContainer}>
-            {/* Section Header */}
             <View style={styles.sectionHeaderRow}>
               <View style={styles.sectionTitleLeft}>
                 <Ionicons
@@ -613,7 +592,6 @@ export default function PraktikanTagihanScreen() {
               </Text>
             </View>
 
-            {/* List Riwayat (Divided List tanpa border dan tanpa icon) */}
             {historyError && (
               <Text style={styles.emptySubtitle}>
                 Riwayat transaksi belum bisa dimuat.
@@ -686,7 +664,6 @@ export default function PraktikanTagihanScreen() {
                         onPress={() => setSelectedDetailFine(item)}
                         activeOpacity={0.7}
                       >
-                        {/* Info Tengah (Tanpa Icon) */}
                         <View style={styles.cardInfoCol}>
                           <Text style={styles.cardTitle} numberOfLines={1}>
                             {display.title}
@@ -701,7 +678,6 @@ export default function PraktikanTagihanScreen() {
                           ) : null}
                         </View>
 
-                        {/* Kolom Kanan: Nominal & Status Badge */}
                         <View style={styles.cardRightCol}>
                           <Text style={styles.cardAmount}>
                             {formatRupiah(item.amount)}
@@ -739,7 +715,6 @@ export default function PraktikanTagihanScreen() {
         )}
       </ScrollView>
 
-      {/* ================= 5. POPUP BOX DETAIL DENDA (MODAL) ================= */}
       <Modal
         visible={selectedDetailFine !== null}
         transparent
@@ -752,7 +727,6 @@ export default function PraktikanTagihanScreen() {
           onPress={() => setSelectedDetailFine(null)}
         >
           <View style={styles.modalCard} onStartShouldSetResponder={() => true}>
-            {/* Header Modal */}
             <View style={styles.modalHeaderRow}>
               <View style={styles.modalTitleWrap}>
                 <Ionicons
@@ -772,10 +746,8 @@ export default function PraktikanTagihanScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Konten Rincian Detail Denda */}
             {selectedDetailFine && selectedDetailDisplay && (
               <View style={styles.modalContent}>
-                {/* Row Kelas */}
                 <View style={styles.detailRow}>
                   <View style={styles.detailLabelCol}>
                     <Ionicons
@@ -790,7 +762,6 @@ export default function PraktikanTagihanScreen() {
                   </Text>
                 </View>
 
-                {/* Row Sesi */}
                 <View style={styles.detailRow}>
                   <View style={styles.detailLabelCol}>
                     <Ionicons
@@ -805,7 +776,6 @@ export default function PraktikanTagihanScreen() {
                   </Text>
                 </View>
 
-                {/* Row Batas Toleransi */}
                 <View style={styles.detailRow}>
                   <View style={styles.detailLabelCol}>
                     <Ionicons
@@ -820,7 +790,6 @@ export default function PraktikanTagihanScreen() {
                   </Text>
                 </View>
 
-                {/* Row Waktu Check-in */}
                 <View style={styles.detailRow}>
                   <View style={styles.detailLabelCol}>
                     <Ionicons
@@ -835,7 +804,6 @@ export default function PraktikanTagihanScreen() {
                   </Text>
                 </View>
 
-                {/* Row Alasan */}
                 <View style={styles.detailRow}>
                   <View style={styles.detailLabelCol}>
                     <Ionicons
@@ -850,7 +818,6 @@ export default function PraktikanTagihanScreen() {
                   </Text>
                 </View>
 
-                {/* Row Nominal Denda */}
                 <View style={[styles.detailRow, styles.detailRowBorder]}>
                   <View style={styles.detailLabelCol}>
                     <Ionicons
@@ -865,7 +832,6 @@ export default function PraktikanTagihanScreen() {
                   </Text>
                 </View>
 
-                {/* Row Status */}
                 <View style={styles.detailRowStatus}>
                   <Text style={styles.detailLabel}>Status Saat Ini</Text>
                   <View
@@ -903,7 +869,6 @@ export default function PraktikanTagihanScreen() {
                   </View>
                 </View>
 
-                {/* Tombol Bayar Satu-satu */}
                 {isFineUnpaid(selectedDetailFine.status) ? (
                   <TouchableOpacity
                     style={styles.modalBayarSingleBtn}
@@ -981,7 +946,6 @@ const styles = StyleSheet.create({
     paddingBottom: s(36),
   },
 
-  /* ================= 1. HEADER ================= */
   headerBackground: {
     width: "100%",
     backgroundColor: COLOR_MAROON,
@@ -1010,7 +974,6 @@ const styles = StyleSheet.create({
     width: s(36),
   },
 
-  /* ================= 2. TAB SWITCHER ================= */
   tabSwitcherContainer: {
     flexDirection: "row",
     marginHorizontal: s(16),
@@ -1048,13 +1011,11 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
-  /* ================= 3. CONTENT CONTAINER ================= */
   contentContainer: {
     marginTop: s(8),
     paddingHorizontal: s(16),
   },
 
-  /* ================= BANNER CARD: TOTAL TAGIHAN ================= */
   summaryBannerCard: {
     backgroundColor: "#FDF2F4",
     borderWidth: 1,
@@ -1119,7 +1080,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= SECTION HEADER ================= */
   sectionHeaderRow: {
     height: s(36),
     flexDirection: "row",
@@ -1163,7 +1123,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= GROUPED LIST / INSET GROUPED LIST ================= */
   groupedListContainer: {
     backgroundColor: "#FFFFFF",
     borderRadius: s(16),
@@ -1246,7 +1205,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= STATUS BADGES ================= */
   statusBadge: {
     paddingVertical: s(3),
     paddingHorizontal: s(8),
@@ -1284,7 +1242,6 @@ const styles = StyleSheet.create({
     color: "#9333EA",
   },
 
-  /* ================= EMPTY STATE ================= */
   emptyContainer: {
     backgroundColor: "#FFFFFF",
     borderRadius: s(16),
@@ -1316,7 +1273,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= MODAL DETAIL DENDA ================= */
   modalOverlay: {
     flex: 1,
     backgroundColor: "rgba(0, 0, 0, 0.45)",

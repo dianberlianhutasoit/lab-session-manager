@@ -29,9 +29,9 @@ import { getMeetingLabel } from '@/features/praktikan/session-display';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Color tokens matching the app theme
 const COLOR_BG = '#FBF9F9';
 const COLOR_WHITE = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
@@ -54,6 +54,7 @@ const MONTH_NAMES_INDO = [
 
 const DAY_NAMES_INDO = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
+// Format tanggal Indonesia
 function formatDateIndo(dateStr?: string) {
   if (!dateStr) return '';
   try {
@@ -69,6 +70,7 @@ function formatDateIndo(dateStr?: string) {
   return dateStr;
 }
 
+// Format jam sesi
 function formatTime(timeStr?: string) {
   if (!timeStr) return '';
   return timeStr.replace(':', '.');
@@ -82,11 +84,7 @@ interface SessionPlace {
   radiusMeters?: number;
 }
 
-/**
- * Lokasi sesi dari ruangan (`rooms` lewat `session.roomId`), bukan dari nama kelas.
- * Radius memakai snapshot sesi bila sudah dibuka (yang dipakai server saat presensi),
- * selain itu radius ruangan saat ini.
- */
+// Ambil lokasi sesi
 function getSessionPlace(session: Session, schedule: Schedule, rooms: RoomDoc[]): SessionPlace {
   const room = session.roomId ? rooms.find((item) => item.id === session.roomId) : undefined;
   const address = room?.address?.trim();
@@ -99,14 +97,14 @@ function getSessionPlace(session: Session, schedule: Schedule, rooms: RoomDoc[])
   };
 }
 
-// "Lab A · Gedung Laboratorium"; kosong bila ruangan tidak diketahui
+// Format label lokasi
 function formatPlaceLabel(place: SessionPlace): string {
   return [place.roomName, place.building && place.building !== place.roomName ? place.building : undefined]
     .filter(Boolean)
     .join(' · ');
 }
 
-
+// Halaman detail sesi
 export default function SessionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
@@ -127,7 +125,6 @@ export default function SessionDetailScreen() {
     rooms,
   } = useSessionContext();
   const { profile } = useAuth();
-  // Waktu acuan syarat izin (tombol Ajukan Izin), diperbarui tiap menit
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -142,19 +139,16 @@ export default function SessionDetailScreen() {
     ? schedules.find((item) => item.id === session.scheduleId)
     : undefined;
 
-  // Data presensi sesi untuk monitoring asisten
   const sessionAttendanceRecords = useMemo(() => {
     if (!session) return [];
     return getSessionAttendanceRecords(session.id);
   }, [session, getSessionAttendanceRecords]);
 
-  // Data izin sesi untuk monitoring asisten
   const sessionLeaveRequests = useMemo(() => {
     if (!session) return [];
     return getSessionLeaveRequests(session.id);
   }, [session, getSessionLeaveRequests]);
 
-  // SessionWithDetails object for QR Modal
   const sessionWithDetails: SessionWithDetails | null = useMemo(() => {
     if (!session) return null;
     return {
@@ -164,7 +158,6 @@ export default function SessionDetailScreen() {
     };
   }, [session, schedule, sessionAttendanceRecords.length]);
 
-  // Total praktikan terdaftar
   const totalStudentsCount = useMemo(() => {
     const matchingClass = classes.find((c) => c.id === schedule?.classId);
     if (matchingClass?.capacity) return matchingClass.capacity;
@@ -172,7 +165,6 @@ export default function SessionDetailScreen() {
     return praktikanUsers.length > 0 ? praktikanUsers.length : 36;
   }, [classes, schedule, users]);
 
-  // Temukan nama asisten praktikum
   const assistantUser = useMemo(() => {
     if (!session && !schedule) return undefined;
     if (session?.assistantId) {
@@ -223,15 +215,12 @@ export default function SessionDetailScreen() {
   const canOpen = assigned && hasRequiredData && !isUpdating && session.status === 'SCHEDULED' && !openBlockReason;
   const canClose = assigned && hasRequiredData && !isUpdating && isOpen;
 
-  // Lokasi dari ruangan sesi (dipakai tampilan asprak dan praktikan)
   const place = getSessionPlace(session, schedule, rooms);
   const placeLabel = formatPlaceLabel(place) || 'Lokasi belum diatur';
   const radiusLabel = place.radiusMeters != null ? `${place.radiusMeters} m` : undefined;
   const classTitle = formatClassTitle(schedule.courseName, schedule.className, schedule.title);
 
-  // ==========================================
-  // HANDLERS UNTUK ASISTEN PRAKTIKUM
-  // ==========================================
+  // Buka sesi praktikum
   const handleOpenSession = () => {
     if (!canOpen) return;
     if (!sessionWithDetails) return;
@@ -243,6 +232,7 @@ export default function SessionDetailScreen() {
     });
   };
 
+  // Tutup sesi praktikum
   const handleCloseSession = () => {
     if (!canClose) return;
     if (!sessionWithDetails) return;
@@ -254,8 +244,8 @@ export default function SessionDetailScreen() {
     });
   };
 
+  // Tampilkan kode QR
   const handleQRCodePress = () => {
-    // ATURAN USER: qr code sesi hanya bisa dilakukan hanya ketika sesi sudah dibuka
     if (!isOpen) {
       Alert.alert(
         'QR Code Sesi',
@@ -267,9 +257,6 @@ export default function SessionDetailScreen() {
     setShowQRModal(true);
   };
 
-  // ==========================================
-  // 1. TAMPILAN KHUSUS ASISTEN PRAKTIKUM
-  // ==========================================
   if (isAsprakRole(profile?.role)) {
     const formattedDate = formatDateIndo(schedule.date) || 'Senin, 28 Apr 2025';
     const startTime = formatTime(schedule.startTime) || '08.00';
@@ -281,7 +268,6 @@ export default function SessionDetailScreen() {
         <StatusBar style="light" />
         <Stack.Screen options={{ headerShown: false }} />
 
-        {/* ================= 1. HEADER BATIK SEAMLESS (DETAIL SESI) ================= */}
         <View
           style={[
             styles.headerBackground,
@@ -319,9 +305,7 @@ export default function SessionDetailScreen() {
           ]}
           showsVerticalScrollIndicator={false}
         >
-          {/* ================= 2. KARTU DETAIL SESI UTAMA ================= */}
           <View style={styles.assistantDetailCard}>
-            {/* Header Card: Icon Flask, Nama Praktikum, Kelas */}
             <View style={styles.cardHeaderTopRow}>
               <View style={styles.flaskAvatar}>
                 <Ionicons name={pickCourseIcon(classTitle)} size={24} color={COLOR_BUTTON} />
@@ -339,9 +323,7 @@ export default function SessionDetailScreen() {
 
             <View style={styles.cardDivider} />
 
-            {/* List 7 Spesifikasi Detail Sesi */}
             <View style={styles.specsList}>
-              {/* 1. Sesi ke- */}
               <View style={styles.specItemRow}>
                 <View style={styles.specLabelGroup}>
                   <Ionicons name="calendar-outline" size={18} color={COLOR_TEXT_MUTED} />
@@ -350,7 +332,6 @@ export default function SessionDetailScreen() {
                 <Text style={styles.specValueBold}>{sessionNumber}</Text>
               </View>
 
-              {/* 2. Jadwal */}
               <View style={styles.specItemRow}>
                 <View style={styles.specLabelGroup}>
                   <Ionicons name="calendar-outline" size={18} color={COLOR_TEXT_MUTED} />
@@ -362,7 +343,6 @@ export default function SessionDetailScreen() {
                 </View>
               </View>
 
-              {/* 3. Laboratorium (ruangan sesi) */}
               <View style={styles.specItemRow}>
                 <View style={styles.specLabelGroup}>
                   <Ionicons name="flask-outline" size={18} color={COLOR_TEXT_MUTED} />
@@ -376,7 +356,6 @@ export default function SessionDetailScreen() {
                 </View>
               </View>
 
-              {/* 3b. Radius presensi (snapshot sesi bila sudah dibuka) */}
               {radiusLabel ? (
                 <View style={styles.specItemRow}>
                   <View style={styles.specLabelGroup}>
@@ -387,7 +366,6 @@ export default function SessionDetailScreen() {
                 </View>
               ) : null}
 
-              {/* 4. Status Sesi */}
               <View style={styles.specItemRow}>
                 <View style={styles.specLabelGroup}>
                   <Ionicons name="pulse-outline" size={18} color={COLOR_TEXT_MUTED} />
@@ -411,7 +389,6 @@ export default function SessionDetailScreen() {
                 </View>
               </View>
 
-              {/* 5. Jumlah Praktikan */}
               <View style={styles.specItemRow}>
                 <View style={styles.specLabelGroup}>
                   <Ionicons name="people-outline" size={18} color={COLOR_TEXT_MUTED} />
@@ -420,7 +397,6 @@ export default function SessionDetailScreen() {
                 <Text style={styles.specValueDark}>{totalStudentsCount} orang</Text>
               </View>
 
-              {/* 6. Masa Toleransi */}
               <View style={styles.specItemRow}>
                 <View style={styles.specLabelGroup}>
                   <Ionicons name="hourglass-outline" size={18} color={COLOR_TEXT_MUTED} />
@@ -429,7 +405,6 @@ export default function SessionDetailScreen() {
                 <Text style={styles.specValueDark}>10 menit</Text>
               </View>
 
-              {/* 7. Denda Keterlambatan */}
               <View style={[styles.specItemRow, { borderBottomWidth: 0 }]}>
                 <View style={styles.specLabelGroup}>
                   <Ionicons name="layers-outline" size={18} color={COLOR_TEXT_MUTED} />
@@ -440,9 +415,7 @@ export default function SessionDetailScreen() {
             </View>
           </View>
 
-          {/* ================= 3. DUA TOMBOL AKSI: BUKA SESI & TUTUP SESI ================= */}
           <View style={styles.actionButtonsRow}>
-            {/* Tombol Buka Sesi */}
             <TouchableOpacity
               style={[
                 styles.openSessionBtn,
@@ -456,7 +429,6 @@ export default function SessionDetailScreen() {
               <Text style={styles.openSessionBtnText}>Buka Sesi</Text>
             </TouchableOpacity>
 
-            {/* Tombol Tutup Sesi */}
             <TouchableOpacity
               style={[
                 styles.closeSessionBtn,
@@ -479,9 +451,7 @@ export default function SessionDetailScreen() {
               : actionError ?? openBlockReason ?? (isOpen ? 'Sesi aktif bisa ditutup.' : 'Sesi terjadwal siap dibuka.')}
           </Text>
 
-          {/* ================= 4. MENU KARTU: MONITORING PRESENSI & QR CODE SESI ================= */}
           <View style={styles.navigationCardsContainer}>
-            {/* Card Monitoring Presensi */}
             <TouchableOpacity
               style={styles.navMenuCard}
               onPress={() => router.push(`/praktikan/monitoring?sessionId=${session.id}` as any)}
@@ -494,7 +464,6 @@ export default function SessionDetailScreen() {
               <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
             </TouchableOpacity>
 
-            {/* Card QR Code Sesi */}
             <TouchableOpacity
               style={styles.navMenuCard}
               onPress={handleQRCodePress}
@@ -509,7 +478,6 @@ export default function SessionDetailScreen() {
           </View>
         </ScrollView>
 
-        {/* Modal QR Code (Hanya muncul jika sesi Aktif) */}
         {showQRModal && sessionWithDetails && (
           <SessionQRModal
             visible={showQRModal}
@@ -518,7 +486,6 @@ export default function SessionDetailScreen() {
           />
         )}
 
-        {/* Modal Monitoring Presensi */}
         <Modal
           visible={showMonitoringModal}
           transparent
@@ -527,7 +494,6 @@ export default function SessionDetailScreen() {
         >
           <View style={styles.monitoringModalOverlay}>
             <View style={styles.monitoringModalSheet}>
-              {/* Header Modal */}
               <View style={styles.monitoringModalHeader}>
                 <View>
                   <Text style={styles.monitoringModalTitle}>Monitoring Presensi</Text>
@@ -543,7 +509,6 @@ export default function SessionDetailScreen() {
                 </TouchableOpacity>
               </View>
 
-              {/* Ringkasan 3 Angka Kehadiran */}
               <View style={styles.recapSummaryRow}>
                 <View style={styles.recapItemBox}>
                   <Text style={[styles.recapNumber, { color: '#15803D' }]}>
@@ -567,7 +532,6 @@ export default function SessionDetailScreen() {
                 </View>
               </View>
 
-              {/* List Data Kehadiran */}
               <Text style={styles.recapSectionTitle}>Daftar Mahasiswa Terdata</Text>
               <ScrollView
                 style={styles.recapRecordsList}
@@ -633,9 +597,6 @@ export default function SessionDetailScreen() {
     );
   }
 
-  // ==========================================
-  // 2. TAMPILAN KHUSUS PRAKTIKAN
-  // ==========================================
   const practitioner = profile;
   const attendanceRecord =
     session && practitioner
@@ -648,12 +609,10 @@ export default function SessionDetailScreen() {
   const courseTitle = classTitle || 'Data tidak ditemukan';
   const sessionNumberText =
     schedule.sessionNumber != null ? `Pertemuan ${schedule.sessionNumber}` : 'Data tidak ditemukan';
-  // Topik hanya ditambahkan bila berbeda dari "Pertemuan N" (judul default sesi)
   const topicText = schedule.topic?.trim();
   const bannerSubtitle = topicText && topicText.toLowerCase() !== sessionNumberText.toLowerCase()
     ? `${sessionNumberText} – ${topicText}`
     : sessionNumberText;
-  // Nama dari salinan di dokumen sesi (praktikan tidak boleh membaca users); cadangan users bila tersedia
   const assistantName = session.asprakName?.trim() || assistantUser?.name || '-';
   const substituteName = session.substituteAsprakId
     ? session.substituteAsprakName?.trim() ||
@@ -672,19 +631,20 @@ export default function SessionDetailScreen() {
     ? timeRange
     : 'Data tidak ditemukan';
 
+  // Buka halaman presensi
   const handlePresensi = () => {
     router.push(`/praktikan/presensi?id=${session.id}` as Href);
   };
 
-  // roomId dikirim agar peta bisa fokus ke ruangan sesi (fokus marker dikerjakan di P5)
+  // Lihat lokasi lab
   const handleLihatLokasiLab = () => {
     router.push((place.roomId ? { pathname: '/maps', params: { roomId: place.roomId } } : '/maps') as Href);
   };
 
+  // Buka pengajuan izin
   const handleAjukanIzin = () => {
     router.push({ pathname: '/praktikan/izin', params: { sessionId: session.id } });
   };
-  // Aturan sama dengan form izin dan server: belum ditutup/berakhir, maks. 7 hari ke depan, belum presensi
   const canSubmitLeave = profile?.role === 'praktikan' &&
     !getLeaveBlockReason(session, profile.id, attendance, now) &&
     labMembers.some(member => member.labId === session.labId && member.userId === profile.id &&
@@ -696,7 +656,6 @@ export default function SessionDetailScreen() {
       <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* ================= 1. HEADER BATIK DENGAN TOMBOL BACK ================= */}
       <View
         style={[
           styles.headerBackground,
@@ -725,9 +684,7 @@ export default function SessionDetailScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* ================= 2. KARTU DETAIL UTAMA (PUTIH) ================= */}
         <View style={styles.detailCard}>
-          {/* Banner Top Praktikum */}
           <View style={styles.courseBanner}>
             <View style={styles.flaskBadge}>
               <Ionicons name={pickCourseIcon(courseTitle)} size={26} color="#FFFFFF" />
@@ -743,7 +700,6 @@ export default function SessionDetailScreen() {
             </View>
           </View>
 
-          {/* 1. Baris Asisten Praktikum */}
           <View style={styles.infoRow}>
             <Ionicons name="person-outline" size={20} color={COLOR_TEXT_MUTED} />
             <View style={styles.infoCol}>
@@ -757,7 +713,6 @@ export default function SessionDetailScreen() {
 
           <View style={styles.rowDivider} />
 
-          {/* 2. Baris Tanggal & Waktu */}
           <View style={styles.infoRow}>
             <Ionicons name="calendar-outline" size={20} color={COLOR_TEXT_MUTED} />
             <View style={styles.infoCol}>
@@ -768,7 +723,6 @@ export default function SessionDetailScreen() {
 
           <View style={styles.rowDivider} />
 
-          {/* 3. Baris Lokasi Laboratorium */}
           <View style={styles.infoRow}>
             <Ionicons name="location-outline" size={20} color={COLOR_TEXT_MUTED} />
             <View style={styles.infoCol}>
@@ -787,7 +741,6 @@ export default function SessionDetailScreen() {
 
           <View style={styles.rowDivider} />
 
-          {/* 4. Baris Status Sesi */}
           <View style={styles.infoRow}>
             <Ionicons
               name="checkmark-circle-outline"
@@ -821,7 +774,6 @@ export default function SessionDetailScreen() {
             </View>
           </View>
 
-          {/* 5. Box Status Kehadiran Anda */}
           <View style={styles.attendanceBox}>
             <View style={styles.attendanceHeaderRow}>
               <Text style={styles.attendanceBoxTitle}>Status Kehadiran Anda</Text>
@@ -851,9 +803,7 @@ export default function SessionDetailScreen() {
           </View>
         </View>
 
-        {/* ================= 3. TOMBOL AKSI ================= */}
         <View style={styles.actionButtonsContainer}>
-          {/* Tombol Utama: Presensi */}
           <TouchableOpacity
             style={[
               styles.primaryButton,
@@ -868,7 +818,6 @@ export default function SessionDetailScreen() {
             </Text>
           </TouchableOpacity>
 
-          {/* Tombol Kedua: Lihat Lokasi Lab */}
           <TouchableOpacity
             style={styles.secondaryButton}
             onPress={handleLihatLokasiLab}
@@ -909,7 +858,6 @@ const styles = StyleSheet.create({
     paddingBottom: s(36),
   },
 
-  /* ================= 1. HEADER ================= */
   headerBackground: {
     width: '100%',
     backgroundColor: '#64102A',
@@ -939,7 +887,6 @@ const styles = StyleSheet.create({
     width: s(40),
   },
 
-  /* ================= 2. ASISTEN DETAIL CARD ================= */
   assistantDetailCard: {
     backgroundColor: COLOR_WHITE,
     borderRadius: s(20),
@@ -988,7 +935,6 @@ const styles = StyleSheet.create({
     marginVertical: s(14),
   },
 
-  /* Spesifikasi List */
   specsList: {
     gap: s(14),
   },
@@ -1032,7 +978,6 @@ const styles = StyleSheet.create({
     marginTop: s(2),
   },
 
-  /* Status Pill Badge */
   statusPillBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1064,7 +1009,6 @@ const styles = StyleSheet.create({
     color: '#475569',
   },
 
-  /* ================= 3. DUA TOMBOL AKSI ================= */
   actionHint: {
     color: COLOR_TEXT_MUTED,
     fontSize: s(13),
@@ -1125,7 +1069,6 @@ const styles = StyleSheet.create({
     opacity: 0.45,
   },
 
-  /* ================= 4. MENU NAVIGASI KARTU ================= */
   navigationCardsContainer: {
     paddingHorizontal: s(16),
     marginTop: s(14),
@@ -1158,7 +1101,6 @@ const styles = StyleSheet.create({
     color: COLOR_TEXT_DARK,
   },
 
-  /* ================= 5. MODAL MONITORING PRESENSI ================= */
   monitoringModalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.45)',
@@ -1300,7 +1242,6 @@ const styles = StyleSheet.create({
     lineHeight: s(18),
   },
 
-  /* ================= 6. PRAKTIKAN VIEW STYLES ================= */
   detailCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(20),

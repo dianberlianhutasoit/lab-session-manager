@@ -9,6 +9,7 @@ export interface ChargePaymentResponse {
   amount: number;
 }
 
+// Ambil URL server
 function getPaymentApiBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_PAYMENT_API_URL?.trim();
   if (!configured) {
@@ -17,10 +18,7 @@ function getPaymentApiBaseUrl(): string {
   return configured.replace(/\/+$/, '');
 }
 
-/**
- * Meminta Snap Token & Redirect URL ke backend /api/payment/charge.
- * Server Key hanya tersimpan di backend, tidak pernah di aplikasi React Native.
- */
+// Buat transaksi denda
 export async function chargeFinePayment(params: {
   fineId: string;
 }): Promise<ChargePaymentResponse> {
@@ -62,9 +60,7 @@ export async function chargeFinePayment(params: {
   };
 }
 
-/**
- * Membuka halaman Midtrans Snap di in-app browser (expo-web-browser).
- */
+// Buka halaman Midtrans
 export async function openMidtransSnap(redirectUrl: string): Promise<void> {
   await WebBrowser.openBrowserAsync(redirectUrl, {
     presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,

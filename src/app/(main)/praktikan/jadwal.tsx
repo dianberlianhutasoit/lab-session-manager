@@ -29,9 +29,9 @@ import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Color tokens matching modern brand system
 const COLOR_BG = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
 const COLOR_BUTTON = '#791636';
@@ -48,24 +48,25 @@ const MONTH_NAMES_INDO = [
 
 const DAY_NAMES_INDO = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 
-/** Warna badge status sesi (Terjadwal / Berlangsung / Selesai). */
 const STATUS_BADGE_COLORS: Record<SessionStatus, { bg: string; text: string }> = {
   SCHEDULED: { bg: '#EFF6FF', text: '#1D4ED8' },
   OPEN: { bg: '#F0FDF4', text: '#16A34A' },
   CLOSED: { bg: '#F1F5F9', text: '#64748B' },
 };
 
-/** "YYYY-MM-DD" dari komponen tanggal lokal (pengganti toISOString yang memakai UTC). */
+// Ubah ke kunci tanggal
 function toCalendarKey(d: Date) {
+  // Tambah nol depan
   const pad = (n: number) => n.toString().padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-/** "YYYY-MM-DD" → Date tengah malam lokal (new Date("YYYY-MM-DD") dibaca sebagai UTC). */
+// Ubah kunci tanggal
 function parseCalendarKey(dateStr: string) {
   return new Date(`${dateStr}T00:00:00`);
 }
 
+// Format tanggal Indonesia
 function formatDateIndo(dateStr?: string) {
   if (!dateStr) return '';
   try {
@@ -81,6 +82,7 @@ function formatDateIndo(dateStr?: string) {
   return dateStr;
 }
 
+// Ambil tanggal sepekan
 function getWeekDates(refDate: Date) {
   const current = new Date(refDate);
   const dayOfWeek = current.getDay() === 0 ? 7 : current.getDay();
@@ -102,6 +104,7 @@ function getWeekDates(refDate: Date) {
   return week;
 }
 
+// Susun kalender bulanan
 function getMonthCalendarDays(year: number, month: number) {
   const firstDay = new Date(year, month, 1);
   let startDayOfWeek = firstDay.getDay() - 1;
@@ -143,21 +146,19 @@ function getMonthCalendarDays(year: number, month: number) {
   return days;
 }
 
+// Halaman jadwal praktikan
 export default function PraktikanJadwalScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
   const { schedules, sessions, rooms, loading } = useSessionContext();
   const [refreshing, setRefreshing] = useState(false);
 
-  // Hari ini "YYYY-MM-DD" menurut WIB (sama dengan schedule.date), bukan UTC
   const todayStr = useMemo(() => toLocalDateKey(), []);
 
-  // Calendar strip state - tanggal hari ini langsung terpilih di awal
   const [currentWeekRef, setCurrentWeekRef] = useState<Date>(() => new Date());
   const [selectedDateStr, setSelectedDateStr] = useState<string | null>(todayStr);
   const [activeFilter, setActiveFilter] = useState<FilterType | null>(null);
 
-  // Modal Date Picker State
   const [showDatePickerModal, setShowDatePickerModal] = useState(false);
   const [modalMonthRef, setModalMonthRef] = useState<Date>(() => new Date());
 
@@ -166,8 +167,8 @@ export default function PraktikanJadwalScreen() {
     return `${MONTH_NAMES_INDO[currentWeekRef.getMonth()]} ${currentWeekRef.getFullYear()}`;
   }, [currentWeekRef]);
 
-  // Gabungkan sesi dengan jadwal, urut dari yang paling awal (startAt, cadangan tanggal + jam)
   const scheduledSessions: ScheduledSession[] = useMemo(() => {
+    // Kunci urutan sesi
     const sortKey = (item: ScheduledSession) =>
       item.session.startAt || `${item.schedule.date}T${item.schedule.startTime || '00:00'}`;
     return sessions
@@ -183,7 +184,6 @@ export default function PraktikanJadwalScreen() {
       });
   }, [sessions, schedules]);
 
-  // Set of dates that have sessions for calendar dots
   const datesWithSessions = useMemo(() => {
     const set = new Set<string>();
     scheduledSessions.forEach((item) => {
@@ -194,28 +194,24 @@ export default function PraktikanJadwalScreen() {
     return set;
   }, [scheduledSessions]);
 
-  // Filtered schedules: jika tidak ada praktikum di hari tertentu, jangan fallback ke hari lain!
   const filteredSessions = useMemo(() => {
-    // 1. Jika tanggal tertentu dipilih
     if (selectedDateStr) {
       return scheduledSessions.filter((s) => s.schedule.date === selectedDateStr);
     }
 
-    // 2. Filter 'today'
     if (activeFilter === 'today') {
       return scheduledSessions.filter((s) => s.schedule.date === todayStr);
     }
 
-    // 3. Filter 'thisWeek'
     if (activeFilter === 'thisWeek') {
       const weekDateStrs = new Set(weekDays.map((w) => w.dateStr));
       return scheduledSessions.filter((s) => weekDateStrs.has(s.schedule.date));
     }
 
-    // 4. 'all'
     return scheduledSessions;
   }, [scheduledSessions, selectedDateStr, activeFilter, todayStr, weekDays]);
 
+  // Muat ulang data
   const onRefresh = () => {
     setRefreshing(true);
     setTimeout(() => {
@@ -223,21 +219,23 @@ export default function PraktikanJadwalScreen() {
     }, 800);
   };
 
+  // Pindah pekan sebelumnya
   const handlePrevWeek = () => {
     const prev = new Date(currentWeekRef);
     prev.setDate(prev.getDate() - 7);
     setCurrentWeekRef(prev);
   };
 
+  // Pindah pekan berikutnya
   const handleNextWeek = () => {
     const next = new Date(currentWeekRef);
     next.setDate(next.getDate() + 7);
     setCurrentWeekRef(next);
   };
 
+  // Pilih tanggal kalender
   const handleDaySelect = (dateStr: string) => {
     if (selectedDateStr === dateStr) {
-      // Jika diklik lagi, tetap aktif atau reset ke semua
       setSelectedDateStr(null);
       setActiveFilter('all');
     } else {
@@ -246,6 +244,7 @@ export default function PraktikanJadwalScreen() {
     }
   };
 
+  // Ganti filter jadwal
   const handleFilterPress = (filter: FilterType) => {
     setActiveFilter(filter);
     if (filter === 'all') {
@@ -257,6 +256,7 @@ export default function PraktikanJadwalScreen() {
     }
   };
 
+  // Buka detail sesi
   const handleSessionPress = (sessionId: string) => {
     router.push(`/praktikan/${sessionId}` as Href);
   };
@@ -266,9 +266,7 @@ export default function PraktikanJadwalScreen() {
       <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* ================= BAGIAN ATAS TETAP (HEADER + KALENDER + FILTER) ================= */}
       <View style={styles.fixedTopSection}>
-        {/* 1. Header Batik */}
         <View
           style={[
             styles.headerBackground,
@@ -281,11 +279,8 @@ export default function PraktikanJadwalScreen() {
           </View>
         </View>
 
-        {/* 2. Calendar Strip Card */}
         <View style={styles.calendarCard}>
-          {/* Month / Year Navigator */}
           <View style={styles.monthNavRow}>
-            {/* Center cluster: Left arrow, Month Year title, Right arrow */}
             <View style={styles.monthNavCenterCluster}>
               <TouchableOpacity
                 onPress={handlePrevWeek}
@@ -308,7 +303,6 @@ export default function PraktikanJadwalScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Tombol Garis Tiga (Pilih Tanggal Kalender) di sisi kanan */}
             <TouchableOpacity
               onPress={() => {
                 setModalMonthRef(
@@ -328,10 +322,8 @@ export default function PraktikanJadwalScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* 7 Days Strip */}
           <View style={styles.daysStripRow}>
             {weekDays.map((item) => {
-              // Blok maroon aktif jika tanggal ini dipilih, atau jika di awal tanggal hari ini langsung terpilih
               const isSelected = selectedDateStr === item.dateStr;
               const isToday = item.dateStr === todayStr;
               const hasDot = datesWithSessions.has(item.dateStr);
@@ -363,7 +355,6 @@ export default function PraktikanJadwalScreen() {
                     {item.dateNumber}
                   </Text>
 
-                  {/* Indicator Dot: putih jika terpilih, marun jika ada sesi, atau dot hari ini */}
                   <View
                     style={[
                       styles.indicatorDot,
@@ -380,7 +371,6 @@ export default function PraktikanJadwalScreen() {
           </View>
         </View>
 
-        {/* 3. Filter Pills Row - Selalu Diam di Bawah Kalender */}
         <View style={styles.filterPillsRow}>
           <TouchableOpacity
             style={[
@@ -440,7 +430,6 @@ export default function PraktikanJadwalScreen() {
         </View>
       </View>
 
-      {/* ================= 4. LIST JADWAL PRAKTIKUM (SCROLLABLE) ================= */}
       <FlatList
         data={filteredSessions}
         keyExtractor={(item) => `sched-card-${item.session.id}`}
@@ -474,7 +463,6 @@ export default function PraktikanJadwalScreen() {
           </View>
         }
         renderItem={({ item }) => {
-          // Tanpa teks contoh: nilai yang tidak ada ditampilkan "-" atau disembunyikan
           const formattedDate = formatDateIndo(item.schedule.date) || '-';
           const timeLabel =
             item.schedule.startTime && item.schedule.endTime
@@ -486,7 +474,6 @@ export default function PraktikanJadwalScreen() {
           ]
             .filter(Boolean)
             .join(' · ');
-          // Lokasi dari rooms[session.roomId] (cadangan roomName/building), bukan nama kelas
           const placeLabel = getPlaceLabel(findSessionRoom(item.session, rooms), item.schedule);
           const statusColors = STATUS_BADGE_COLORS[item.session.status] ?? STATUS_BADGE_COLORS.SCHEDULED;
 
@@ -496,12 +483,10 @@ export default function PraktikanJadwalScreen() {
               onPress={() => handleSessionPress(item.session.id)}
               activeOpacity={0.75}
             >
-              {/* Modern Lab Flask Avatar */}
               <View style={styles.flaskAvatar}>
                 <Ionicons name={pickCourseIcon(item.schedule.courseName)} size={24} color={COLOR_BUTTON} />
               </View>
 
-              {/* Info Column */}
               <View style={styles.cardInfoCol}>
                 <View style={styles.titleRow}>
                   <Text style={[styles.courseTitle, styles.titleFlex]} numberOfLines={1}>
@@ -519,7 +504,6 @@ export default function PraktikanJadwalScreen() {
                   </Text>
                 ) : null}
 
-                {/* Metadata with Icons */}
                 <View style={styles.metaRow}>
                   <Ionicons
                     name="calendar-outline"
@@ -550,14 +534,12 @@ export default function PraktikanJadwalScreen() {
                 </View>
               </View>
 
-              {/* Right Chevron */}
               <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
             </TouchableOpacity>
           );
         }}
       />
 
-      {/* ================= MODAL PICKER KALENDER LENGKAP ================= */}
       <Modal
         visible={showDatePickerModal}
         transparent
@@ -584,7 +566,6 @@ export default function PraktikanJadwalScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Modal Month Nav */}
             <View style={styles.modalMonthNavRow}>
               <TouchableOpacity
                 onPress={() => {
@@ -615,7 +596,6 @@ export default function PraktikanJadwalScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Weekday Labels */}
             <View style={styles.modalWeekHeaderRow}>
               {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((day) => (
                 <Text key={day} style={styles.modalWeekHeaderDay}>
@@ -624,7 +604,6 @@ export default function PraktikanJadwalScreen() {
               ))}
             </View>
 
-            {/* Calendar Days Grid */}
             <View style={styles.modalDaysGrid}>
               {getMonthCalendarDays(
                 modalMonthRef.getFullYear(),
@@ -673,7 +652,6 @@ export default function PraktikanJadwalScreen() {
               })}
             </View>
 
-            {/* Footer Buttons */}
             <View style={styles.modalFooterRow}>
               <TouchableOpacity
                 style={styles.modalTodayBtn}
@@ -714,7 +692,6 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
 
-  /* ================= 1. HEADER BATIK ================= */
   headerBackground: {
     width: '100%',
     backgroundColor: '#64102A',
@@ -734,7 +711,6 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
   },
 
-  /* ================= 2. CALENDAR STRIP ================= */
   calendarCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(16),
@@ -842,7 +818,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
 
-  /* ================= 3. FILTER PILLS - SELALU DIAM DI BAWAH KALENDER ================= */
   filterPillsRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -877,7 +852,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
 
-  /* ================= 4. SCHEDULE CARDS LIST ================= */
   listContentContainer: {
     paddingHorizontal: s(16),
     paddingTop: s(2),
@@ -956,7 +930,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= EMPTY STATE ================= */
   emptyContainer: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(16),
@@ -999,7 +972,6 @@ const styles = StyleSheet.create({
     color: COLOR_MAROON,
   },
 
-  /* ================= MODAL PICKER ================= */
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.45)',

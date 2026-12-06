@@ -11,10 +11,12 @@ export interface FineCardProps {
   isPaying?: boolean;
 }
 
+// Format mata uang
 export function formatRupiah(amount: number): string {
   return `Rp${amount.toLocaleString('id-ID')}`;
 }
 
+// Format tanggal
 function formatDate(isoString?: string): string {
   if (!isoString) return '-';
   const date = new Date(isoString);
@@ -26,6 +28,7 @@ function formatDate(isoString?: string): string {
   });
 }
 
+// Kartu denda
 export function FineCard({ fine, onPayPress, isPaying = false }: FineCardProps) {
   const isPending = fine.status === 'pending';
 

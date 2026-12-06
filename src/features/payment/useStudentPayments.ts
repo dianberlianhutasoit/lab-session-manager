@@ -22,10 +22,12 @@ const FINES_COLLECTION = 'fines';
 const PAYMENTS_COLLECTION = 'payments';
 const SESSIONS_COLLECTION = 'sessions';
 
+// Urutkan tanggal terbaru
 function sortByDateDesc<T extends { createdAt: string }>(items: T[]): T[] {
   return [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+// Hook data pembayaran
 export function useStudentPayments() {
   const { profile } = useAuth();
   const studentId = profile?.id;
@@ -38,7 +40,6 @@ export function useStudentPayments() {
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Real-time listener untuk koleksi fines milik praktikan
   useEffect(() => {
     if (!studentId) return;
 
@@ -68,7 +69,6 @@ export function useStudentPayments() {
     return unsubscribe;
   }, [studentId]);
 
-  // Real-time listener untuk koleksi payments milik praktikan
   useEffect(() => {
     if (!studentId) return;
 
@@ -99,7 +99,6 @@ export function useStudentPayments() {
   }, [studentId]);
 
   const fineSessionIds = useMemo(() => [...new Set(fines.map(fine => fine.sessionId))].sort().join('\n'), [fines]);
-  // Baca hanya sesi yang dirujuk oleh tagihan milik pengguna.
   useEffect(() => {
     if (!studentId) return;
     const map: Record<string, PaymentSessionInfo> = {};
@@ -116,6 +115,7 @@ export function useStudentPayments() {
     return () => unsubscribers.forEach(unsubscribe => unsubscribe());
   }, [studentId, fineSessionIds]);
 
+  // Muat ulang data
   const refresh = useCallback(async () => {
     if (!studentId) return;
     setRefreshing(true);

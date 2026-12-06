@@ -10,13 +10,11 @@ export interface LeaveAttachmentInput {
   name: string;
   size: number;
   mimeType: LeaveAttachmentMime;
-  /** Android/iOS: URI file lokal (dikirim lewat FormData `{ uri, name, type }`). */
   uri?: string;
-  /** Web: isi file sebagai Blob. */
   blob?: Blob;
 }
 
-/** Jenis file dari 8 byte pertama (magic bytes), sama dengan pemeriksaan di server. */
+// Deteksi jenis lampiran
 function detectAttachmentMime(bytes: Uint8Array): LeaveAttachmentMime | undefined {
   const header = Array.from(bytes.subarray(0, 8), value => value.toString(16).padStart(2, '0')).join('');
   return header.startsWith('255044462d') ? 'application/pdf'
@@ -24,6 +22,7 @@ function detectAttachmentMime(bytes: Uint8Array): LeaveAttachmentMime | undefine
     : header === '89504e470d0a1a0a' ? 'image/png' : undefined;
 }
 
+// Pilih lampiran izin
 export async function pickLeaveAttachment(): Promise<LeaveAttachmentInput | null> {
   const { getDocumentAsync } = await import('expo-document-picker');
   const result = await getDocumentAsync({
@@ -43,8 +42,6 @@ export async function pickLeaveAttachment(): Promise<LeaveAttachmentInput | null
     size = blob?.size ?? 0;
     header = blob && size > 0 ? new Uint8Array(await blob.slice(0, 8).arrayBuffer()) : new Uint8Array();
   } else {
-    // Android/iOS: jangan memakai File.slice()/Blob dari bytes. Blob React Native tidak mendukung
-    // ArrayBuffer ("Creating blobs from 'ArrayBuffer' ... are not supported"). Header dibaca lewat FileHandle.
     const { File, FileMode } = await import('expo-file-system');
     const file = new File(asset.uri);
     size = file.size ?? asset.size ?? 0;
@@ -72,11 +69,13 @@ export async function pickLeaveAttachment(): Promise<LeaveAttachmentInput | null
     : { name: asset.name, size, mimeType: mime, uri: asset.uri };
 }
 
+// Format ukuran lampiran
 export function formatLeaveAttachmentSize(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB`
     : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+// Ambil akses server
 async function leaveAccess() {
   const baseUrl = process.env.EXPO_PUBLIC_PAYMENT_API_URL?.trim().replace(/\/+$/, '');
   const user = firebaseAuth?.currentUser;
@@ -84,6 +83,7 @@ async function leaveAccess() {
   return { url: `${baseUrl}/api/attendance/leave-requests`, authorization: `Bearer ${await user.getIdToken()}` };
 }
 
+// Ajukan izin praktikan
 export async function submitLeaveRequest(input: Pick<LeaveRequest, 'sessionId' | 'reason' | 'category' | 'sentiment' | 'aiAnalysis'>,
   attachment?: LeaveAttachmentInput): Promise<LeaveRequest> {
   const { url, authorization } = await leaveAccess();
@@ -93,13 +93,12 @@ export async function submitLeaveRequest(input: Pick<LeaveRequest, 'sessionId' |
     if (attachment.blob) {
       form.append('attachment', attachment.blob, attachment.name);
     } else if (attachment.uri) {
-      // fetch global SDK 58 (expo/fetch) tidak mendukung part { uri }; part harus punya bytes().
-      // Byte file dibaca langsung dari expo-file-system tanpa membuat Blob dari ArrayBuffer.
       const { File } = await import('expo-file-system');
       const fileUri = attachment.uri;
       form.append('attachment', {
         name: attachment.name,
         type: attachment.mimeType,
+        // Baca isi file
         bytes: () => new File(fileUri).bytes(),
       } as unknown as Blob);
     } else {
@@ -117,6 +116,7 @@ export async function submitLeaveRequest(input: Pick<LeaveRequest, 'sessionId' |
   return payload as LeaveRequest;
 }
 
+// Buka lampiran izin
 export async function openLeaveAttachment(leave: Pick<LeaveRequest, 'id' | 'attachmentPath' | 'attachmentName'>) {
   if (!leave.attachmentPath) throw new Error('File asli tidak tersedia untuk lampiran lama ini.');
   const { url, authorization } = await leaveAccess();

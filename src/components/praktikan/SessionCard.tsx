@@ -10,6 +10,7 @@ export interface SessionCardProps {
   onPress: () => void;
 }
 
+// Kartu sesi praktikum
 export default function SessionCard({ session, schedule, onPress }: SessionCardProps) {
   const isOpen = session.status === "OPEN";
 
@@ -44,7 +45,6 @@ export default function SessionCard({ session, schedule, onPress }: SessionCardP
           </View>
         </View>
 
-        {/* Circular Arrow Button (as shown in reference photo) */}
         <View style={styles.arrowButton}>
           <Feather name="arrow-right" size={16} color={MemphisColors.teal} />
         </View>

@@ -24,6 +24,7 @@ interface FormPengajuanIzinProps {
   isLoading?: boolean;
 }
 
+// Formulir pengajuan izin
 export function FormPengajuanIzin({
   onSubmitPermission,
   isLoading = false,
@@ -40,7 +41,7 @@ export function FormPengajuanIzin({
   const [reasonError, setReasonError] = useState<string | null>(null);
   const [generalError, setGeneralError] = useState<string | null>(null);
 
-  // Validasi form komprehensif (SRS-15)
+  // Validasi isian formulir
   const validateForm = (): boolean => {
     let isValid = true;
 
@@ -81,6 +82,7 @@ export function FormPengajuanIzin({
     return isValid;
   };
 
+  // Kirim pengajuan izin
   const handleSubmit = async () => {
     if (!validateForm()) return;
 
@@ -109,6 +111,7 @@ export function FormPengajuanIzin({
     }
   };
 
+  // Pilih dokumen bukti
   const handlePickDocument = () => {
     setAttachment('Surat_Keterangan_Sakit_RS.pdf');
     Alert.alert(
@@ -120,7 +123,6 @@ export function FormPengajuanIzin({
 
   return (
     <View style={styles.container}>
-      {/* 1. Ketentuan Pengajuan Izin Banner */}
       <View style={styles.policyBanner}>
         <View style={styles.policyIconCircle}>
           <Feather name="shield" size={16} color={LaboraColors.primary} />
@@ -133,7 +135,6 @@ export function FormPengajuanIzin({
         </View>
       </View>
 
-      {/* 2. Sesi Praktikum Selector */}
       <View style={styles.formGroup}>
         <ThemedText style={styles.fieldLabel}>
           Sesi Praktikum <ThemedText style={styles.requiredStar}>*</ThemedText>
@@ -200,14 +201,12 @@ export function FormPengajuanIzin({
         )}
       </View>
 
-      {/* 3. Kategori Izin (Radio Option Cards) */}
       <View style={styles.formGroup}>
         <ThemedText style={styles.fieldLabel}>
           Kategori Izin <ThemedText style={styles.requiredStar}>*</ThemedText>
         </ThemedText>
 
         <View style={styles.radioList}>
-          {/* Radio 1: Sakit */}
           <Pressable
             style={[
               styles.radioCard,
@@ -228,7 +227,6 @@ export function FormPengajuanIzin({
             </View>
           </Pressable>
 
-          {/* Radio 2: Dispensasi */}
           <Pressable
             style={[
               styles.radioCard,
@@ -249,7 +247,6 @@ export function FormPengajuanIzin({
             </View>
           </Pressable>
 
-          {/* Radio 3: Keperluan Mendesak */}
           <Pressable
             style={[
               styles.radioCard,
@@ -272,7 +269,6 @@ export function FormPengajuanIzin({
         </View>
       </View>
 
-      {/* 4. Alasan / Keterangan Lengkap */}
       <View style={styles.formGroup}>
         <View style={styles.labelWithCounter}>
           <ThemedText style={styles.fieldLabel}>
@@ -304,13 +300,11 @@ export function FormPengajuanIzin({
         )}
       </View>
 
-      {/* 5. Dokumen Bukti Otentik */}
       <View style={styles.formGroup}>
         <ThemedText style={styles.fieldLabel}>
           Dokumen Bukti Otentik <ThemedText style={styles.requiredStar}>*</ThemedText>
         </ThemedText>
 
-        {/* Upload drop zone */}
         <Pressable
           style={styles.uploadDropZone}
           onPress={handlePickDocument}>
@@ -323,7 +317,6 @@ export function FormPengajuanIzin({
           </ThemedText>
         </Pressable>
 
-        {/* Uploaded file preview card */}
         {attachment ? (
           <View style={styles.attachmentPreviewCard}>
             <View style={styles.attachmentPreviewLeft}>
@@ -356,7 +349,6 @@ export function FormPengajuanIzin({
         ) : null}
       </View>
 
-      {/* 6. Status Pasca Kirim Banner */}
       <View style={styles.postSubmitCard}>
         <View style={styles.postSubmitLeft}>
           <View style={styles.postSubmitIconCircle}>
@@ -379,7 +371,6 @@ export function FormPengajuanIzin({
         </View>
       )}
 
-      {/* 7. Action Buttons */}
       <View style={styles.actionRow}>
         <Pressable
           style={[styles.submitButton, isLoading && styles.disabledButton]}
@@ -415,7 +406,6 @@ const styles = StyleSheet.create({
     width: '100%',
   },
 
-  /* Policy Banner */
   policyBanner: {
     flexDirection: 'row',
     backgroundColor: LaboraColors.blush,
@@ -448,7 +438,6 @@ const styles = StyleSheet.create({
     lineHeight: 15,
   },
 
-  /* Form Groups */
   formGroup: {
     gap: 8,
   },
@@ -479,7 +468,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
-  /* Session selector */
   sessionScrollList: {
     gap: 10,
     paddingVertical: 2,
@@ -537,7 +525,6 @@ const styles = StyleSheet.create({
     color: LaboraColors.textSecondary,
   },
 
-  /* Radio Card List */
   radioList: {
     gap: 10,
   },
@@ -604,7 +591,6 @@ const styles = StyleSheet.create({
     backgroundColor: LaboraColors.primary,
   },
 
-  /* Textarea */
   textarea: {
     backgroundColor: LaboraColors.card,
     borderRadius: 14,
@@ -619,7 +605,6 @@ const styles = StyleSheet.create({
     borderColor: '#EF4444',
   },
 
-  /* Upload drop zone */
   uploadDropZone: {
     backgroundColor: LaboraColors.card,
     borderRadius: 16,
@@ -652,7 +637,6 @@ const styles = StyleSheet.create({
     maxWidth: 260,
   },
 
-  /* Attachment preview */
   attachmentPreviewCard: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -708,7 +692,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
 
-  /* Post-submit Card */
   postSubmitCard: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -768,7 +751,6 @@ const styles = StyleSheet.create({
     color: LaboraColors.primary,
   },
 
-  /* Action buttons */
   actionRow: {
     gap: 10,
     marginTop: 6,
