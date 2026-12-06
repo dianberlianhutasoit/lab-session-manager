@@ -23,6 +23,7 @@ interface ClassFormModalProps {
   onSubmit: (data: LabClassFormInput) => void | Promise<void>;
 }
 
+// Modal formulir kelas
 export function ClassFormModal(props: ClassFormModalProps) {
   const { visible, initialData, onClose } = props;
   const formKey = `${visible ? 'open' : 'closed'}-${initialData?.id ?? 'new'}`;
@@ -37,6 +38,7 @@ export function ClassFormModal(props: ClassFormModalProps) {
   );
 }
 
+// Isi formulir kelas
 function ClassFormContent({
   initialData,
   assistants,
@@ -63,6 +65,7 @@ function ClassFormContent({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Simpan data kelas
   const handleSave = async () => {
     const trimmedCode = courseCode.trim().toUpperCase();
     const trimmedTitle = title.trim();

@@ -22,14 +22,12 @@ import { isAsprakAssignedToSession } from "@/features/asprak/asprak-dashboard-he
 import { formatClassTitle } from "@/utils/class-title";
 import { formatLeaveAttachmentSize, openLeaveAttachment } from "@/features/presensi/services/leave-api";
 
-// Palette warna desain Labora
 const COLOR_MAROON = "#64102A";
 const COLOR_BG = "#FDFBF9";
 const COLOR_TEXT_PRIMARY = "#0F172A";
 const COLOR_TEXT_SECONDARY = "#64748B";
 const COLOR_BORDER = "#E2E8F0";
 
-// Tipe data detail pengajuan izin (seluruhnya dari data asli, tanpa nilai dummy)
 interface LeaveDetailData {
   id: string;
   sessionId: string;
@@ -54,10 +52,9 @@ const CATEGORY_LABEL: Partial<Record<LeaveCategory, string>> = {
   LAINNYA: "Lainnya",
 };
 
-// Keterangan mode baca untuk asprak yang bukan pengampu sesi
 const READ_ONLY_MESSAGE = "Anda tidak memiliki kewenangan untuk meninjau izin pada sesi milik Asprak lain.";
 
-// "Sen, 12 Mei 2026 · 09.15"
+// Format tanggal jam
 function formatDateTime(iso?: string): string {
   if (!iso) return "-";
   const date = new Date(iso);
@@ -66,6 +63,7 @@ function formatDateTime(iso?: string): string {
   return `${formatDateIndo(iso)} · ${time}`;
 }
 
+// Format tanggal Indonesia
 function formatDateIndo(dateStr?: string): string {
   if (!dateStr) return "-";
   const dateObj = new Date(dateStr);
@@ -82,6 +80,7 @@ function formatDateIndo(dateStr?: string): string {
   return `${dayName}, ${dayNum} ${monthName} ${year}`;
 }
 
+// Halaman detail izin
 export default function DetailPengajuanIzinScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
@@ -112,7 +111,6 @@ export default function DetailPengajuanIzinScreen() {
       studentName: leave.userName || userMatch?.name || "-",
       studentNim: userMatch?.nim || "-",
       classTitle: schedule ? formatClassTitle(schedule.courseName, schedule.className, schedule.title) : "-",
-      // Baris 1: "Pertemuan N", baris 2: tanggal sesi
       sessionLabel: sessionNumber != null ? `Pertemuan ${sessionNumber}` : "-",
       sessionDate: schedule?.date ? formatDateIndo(schedule.date) : "-",
       submittedLabel: formatDateTime(leave.submittedAt),
@@ -127,7 +125,6 @@ export default function DetailPengajuanIzinScreen() {
     };
   }, [leave, session, users, schedules]);
 
-  // Status mengikuti data realtime; catatan diedit lokal sampai keputusan dikirim
   const currentStatus: LeaveStatus = initialLeaveData?.status ?? "PENDING";
   const [customNote, setCustomNote] = useState<string | null>(null);
   const note: string = customNote ?? initialLeaveData?.reviewerNote ?? "";
@@ -136,6 +133,7 @@ export default function DetailPengajuanIzinScreen() {
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [openingAttachment, setOpeningAttachment] = useState(false);
+  // Buka lampiran izin
   const handleOpenAttachment = async () => {
     if (!leave) return;
     setOpeningAttachment(true);
@@ -147,22 +145,20 @@ export default function DetailPengajuanIzinScreen() {
       setOpeningAttachment(false);
     }
   };
-  // Pesan gagal dibaca dari actionError render terbaru (bukan closure lama setelah await)
   const [decisionFailed, setDecisionFailed] = useState(false);
   const [thrownError, setThrownError] = useState<string | null>(null);
 
-  // Hanya asprak/pengganti sesi ini yang boleh memutuskan
   const isAuthorized = Boolean(session && profile && isAsprakAssignedToSession(session, profile.id));
 
   const canEditNote = currentStatus === "PENDING" && isAuthorized;
 
-  // Memicu modal konfirmasi keputusan
+  // Konfirmasi keputusan izin
   const promptDecision = (decision: Exclude<LeaveStatus, "PENDING">) => {
     setPendingDecision(decision);
     setShowConfirmModal(true);
   };
 
-  // Eksekusi keputusan: status hanya berubah bila server menyimpan
+  // Simpan keputusan izin
   const handleExecuteDecision = async () => {
     if (!pendingDecision || !initialLeaveData) return;
     setIsSubmitting(true);
@@ -191,6 +187,7 @@ export default function DetailPengajuanIzinScreen() {
     }
   };
 
+  // Kembali ke sebelumnya
   const goBack = () => {
     if (router.canGoBack()) router.back();
     else router.replace("/izin" as any);
@@ -242,7 +239,6 @@ export default function DetailPengajuanIzinScreen() {
       <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* HEADER SEAMLESS BATIK */}
       <View
         style={[
           styles.headerBackground,
@@ -274,9 +270,7 @@ export default function DetailPengajuanIzinScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* ================= 1. KARTU UTAMA DETAIL PENGAJUAN ================= */}
         <View style={styles.mainDetailCard}>
-          {/* Header Profil Mahasiswa & Status Badge */}
           <View style={styles.profileHeaderRow}>
             <View style={styles.profileAvatarCircle}>
               <Ionicons name="person-circle" size={44} color="#831843" />
@@ -294,7 +288,6 @@ export default function DetailPengajuanIzinScreen() {
               </Text>
             </View>
 
-            {/* Status Badge */}
             {currentStatus === "PENDING" ? (
               <View style={styles.badgePending}>
                 <Text style={styles.badgePendingText}>Pending</Text>
@@ -316,9 +309,7 @@ export default function DetailPengajuanIzinScreen() {
 
           <View style={styles.cardDivider} />
 
-          {/* Tabel / Spesifikasi Pengajuan */}
           <View style={styles.specsContainer}>
-            {/* 1. Sesi */}
             <View style={styles.specRow}>
               <View style={styles.specLabelCol}>
                 <Ionicons name="calendar-outline" size={18} color="#64748B" />
@@ -334,7 +325,6 @@ export default function DetailPengajuanIzinScreen() {
               </View>
             </View>
 
-            {/* Waktu pengajuan */}
             <View style={styles.specRow}>
               <View style={styles.specLabelCol}>
                 <Ionicons name="time-outline" size={18} color="#64748B" />
@@ -347,7 +337,6 @@ export default function DetailPengajuanIzinScreen() {
               </View>
             </View>
 
-            {/* 2. Alasan */}
             <View style={styles.specRow}>
               <View style={styles.specLabelCol}>
                 <Ionicons name="chatbubble-outline" size={18} color="#64748B" />
@@ -360,7 +349,6 @@ export default function DetailPengajuanIzinScreen() {
               </View>
             </View>
 
-            {/* 3. Bukti Lampiran: selalu tampil; kosong ditandai "Tidak ada lampiran" */}
             <View style={styles.specRow}>
               <View style={styles.specLabelCol}>
                 <Ionicons name="attach-outline" size={18} color="#64748B" />
@@ -390,7 +378,6 @@ export default function DetailPengajuanIzinScreen() {
               </View>
             </View>
 
-            {/* 4. Kategori (hasil klasifikasi AI saat pengajuan) */}
             <View style={styles.specRow}>
               <View style={styles.specLabelCol}>
                 <Ionicons name="sparkles" size={18} color={COLOR_MAROON} />
@@ -408,7 +395,6 @@ export default function DetailPengajuanIzinScreen() {
           </View>
         </View>
 
-        {/* Info peninjau bila sudah diputuskan */}
         {initialLeaveData.reviewedLabel ? (
           <View style={styles.reviewedInfoRow}>
             <Ionicons name="checkmark-done-outline" size={16} color={COLOR_TEXT_SECONDARY} />
@@ -418,8 +404,6 @@ export default function DetailPengajuanIzinScreen() {
           </View>
         ) : null}
 
-        {/* ================= 3. CATATAN ASPRAK ================= */}
-        {/* Bisa diisi hanya oleh asprak sesi saat masih PENDING; setelah diputuskan hanya dibaca */}
         {canEditNote || note ? (
           <View style={styles.noteCard}>
             <View style={styles.noteHeaderRow}>
@@ -442,7 +426,6 @@ export default function DetailPengajuanIzinScreen() {
           </View>
         ) : null}
 
-        {/* Mode baca untuk asprak yang bukan pengampu sesi ini */}
         {currentStatus === "PENDING" && !isAuthorized ? (
           <View style={styles.readOnlyBanner}>
             <Ionicons name="lock-closed-outline" size={16} color={COLOR_TEXT_SECONDARY} />
@@ -450,7 +433,6 @@ export default function DetailPengajuanIzinScreen() {
           </View>
         ) : null}
 
-        {/* Keputusan gagal disimpan: status tidak berubah */}
         {decisionFailed && currentStatus === "PENDING" ? (
           <View style={styles.decisionErrorBox}>
             <Ionicons name="close-circle-outline" size={16} color="#B91C1C" />
@@ -460,11 +442,8 @@ export default function DetailPengajuanIzinScreen() {
           </View>
         ) : null}
 
-        {/* ================= 4. TOMBOL AKSI KEPUTUSAN ================= */}
-        {/* Hanya untuk asprak/pengganti sesi ini selama status PENDING */}
         {canEditNote ? (
           <View style={styles.actionButtonsRow}>
-            {/* Tombol Tolak (KIRI, TANPA IKON SILANG) */}
             <TouchableOpacity
               style={styles.btnReject}
               onPress={() => promptDecision("REJECTED")}
@@ -473,7 +452,6 @@ export default function DetailPengajuanIzinScreen() {
               <Text style={styles.btnRejectText}>Tolak</Text>
             </TouchableOpacity>
 
-            {/* Tombol Setujui (KANAN, TANPA IKON CENTANG) */}
             <TouchableOpacity
               style={styles.btnApprove}
               onPress={() => promptDecision("APPROVED")}
@@ -485,7 +463,6 @@ export default function DetailPengajuanIzinScreen() {
         ) : null}
       </ScrollView>
 
-      {/* ================= 5. MODAL KONFIRMASI KEPUTUSAN ================= */}
       <Modal
         visible={showConfirmModal}
         transparent
@@ -518,7 +495,6 @@ export default function DetailPengajuanIzinScreen() {
             </Text>
 
             <View style={styles.confirmButtonsRow}>
-              {/* Tombol Batal */}
               <TouchableOpacity
                 style={styles.btnModalBatal}
                 onPress={() => setShowConfirmModal(false)}
@@ -528,7 +504,6 @@ export default function DetailPengajuanIzinScreen() {
                 <Text style={styles.btnModalBatalText}>Batal</Text>
               </TouchableOpacity>
 
-              {/* Tombol Konfirmasi */}
               <TouchableOpacity
                 style={[
                   styles.btnModalConfirm,
@@ -561,7 +536,6 @@ const styles = StyleSheet.create({
     backgroundColor: COLOR_BG,
   },
 
-  /* HEADER SEAMLESS BATIK */
   headerBackground: {
     backgroundColor: COLOR_MAROON,
     overflow: "hidden",
@@ -589,13 +563,11 @@ const styles = StyleSheet.create({
     width: 36,
   },
 
-  /* SCROLL CONTENT */
   scrollContent: {
     paddingHorizontal: 16,
     paddingTop: 14,
   },
 
-  /* 1. KARTU UTAMA DETAIL PENGAJUAN */
   mainDetailCard: {
     backgroundColor: "#FFFFFF",
     borderRadius: 18,
@@ -641,7 +613,6 @@ const styles = StyleSheet.create({
     marginTop: 3,
   },
 
-  /* STATUS BADGES */
   badgePending: {
     backgroundColor: "#FEF3C7",
     paddingHorizontal: 12,
@@ -690,7 +661,6 @@ const styles = StyleSheet.create({
     marginVertical: 14,
   },
 
-  /* TABEL SPESIFIKASI PENGAJUAN */
   specsContainer: {
     gap: 14,
   },
@@ -724,7 +694,6 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
 
-  /* BUKTI LAMPIRAN */
   attachmentBox: {
     flexDirection: "row",
     alignItems: "center",
@@ -757,7 +726,6 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
 
-  /* KLASIFIKASI AI */
   aiBadgeBox: {
     alignSelf: "flex-start",
     flexDirection: "row",
@@ -776,7 +744,6 @@ const styles = StyleSheet.create({
     color: "#7E22CE",
   },
 
-  /* 2. KARTU INFO PRESENSI & DENDA */
   infoPresensiCard: {
     backgroundColor: "#FFFFFF",
     borderRadius: 14,
@@ -815,7 +782,6 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
 
-  /* 3. INPUT CATATAN ASPRAK */
   noteCard: {
     backgroundColor: "#FFFFFF",
     borderRadius: 14,
@@ -850,7 +816,6 @@ const styles = StyleSheet.create({
     color: "#64748B",
   },
 
-  /* 4. TOMBOL AKSI KEPUTUSAN */
   actionButtonsRow: {
     flexDirection: "row",
     gap: 12,
@@ -890,7 +855,6 @@ const styles = StyleSheet.create({
     color: "#DC2626",
   },
 
-  /* 5. MODAL KONFIRMASI */
   modalOverlay: {
     flex: 1,
     backgroundColor: "rgba(15, 23, 42, 0.5)",
@@ -965,7 +929,6 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
   },
 
-  /* PERINGATAN DENDA, INFO PENINJAU, MODE BACA */
   fineWarningBox: {
     flexDirection: "row",
     alignItems: "flex-start",

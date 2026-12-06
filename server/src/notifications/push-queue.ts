@@ -23,6 +23,7 @@ class ExpoPushError extends Error {
   }
 }
 
+// Ambil detail kegagalan
 function failureDetails(error: unknown) {
   if (error instanceof ExpoPushError) {
     return {
@@ -34,6 +35,7 @@ function failureDetails(error: unknown) {
   return { providerCode: error instanceof Error && error.name === 'TimeoutError' ? 'Timeout' : 'WorkerError' };
 }
 
+// Antrekan notifikasi push
 export function enqueuePush(
   db: Firestore, transaction: Transaction, id: string, message: PushMessage,
 ) {
@@ -42,15 +44,18 @@ export function enqueuePush(
   });
 }
 
+// Cek token Expo
 export function isExpoPushToken(token: unknown): token is string {
   return typeof token === 'string' && /^(?:Expo|Exponent)PushToken\[[\w-]+\]$/.test(token);
 }
 
+// Cek praktikan aktif
 export function isActivePractitioner(member: FirebaseFirestore.DocumentData) {
   return member.role === 'praktikan' && member.isActive !== false &&
     typeof member.userId === 'string' && !!member.userId;
 }
 
+// Panggil API Expo
 async function expoRequest(path: string, data: object) {
   const token = process.env.EXPO_PUSH_ACCESS_TOKEN;
   const response = await fetch(`${PUSH_URL}/${path}`, {
@@ -67,6 +72,7 @@ async function expoRequest(path: string, data: object) {
   return response.json();
 }
 
+// Proses antrean push
 export async function drainPushQueue(db: Firestore, now = Date.now()) {
   const due = await db.collection(PUSH_JOBS).where('nextAt', '<=', now).limit(20).get();
   await Promise.all(due.docs.map(async (entry) => {
@@ -80,11 +86,14 @@ export async function drainPushQueue(db: Firestore, now = Date.now()) {
     const device = db.collection('push_devices').doc(job.userId);
     const attempt = Number(job.attempts) + 1;
     const operation = job.state === 'receipt' ? 'receipt' : 'send';
+    // Catat kegagalan push
     const logFailure = (message: string, error: unknown) =>
       console.warn(`[Push Worker] ${message}`, { jobId: entry.id, attempt, operation, ...failureDetails(error) });
+    // Tandai antrean selesai
     const finish = (state: string, error?: string) => entry.ref.update({
       state, nextAt: null, sentToken: FieldValue.delete(), ...(error ? { error } : {}),
     });
+    // Nonaktifkan token push
     const disableToken = async (token: string) => db.runTransaction(async (tx) => {
       const current = (await tx.get(device)).data();
       if (current?.token === token) tx.delete(device);
@@ -143,9 +152,11 @@ export async function drainPushQueue(db: Firestore, now = Date.now()) {
   }));
 }
 
+// Jalankan worker push
 export function startPushWorker(db: Firestore): () => void {
   console.log(`[Push Worker] Polling interval: ${POLL_INTERVAL_MS}ms`);
   let running = false;
+  // Proses satu putaran
   const tick = async () => {
     if (running) return;
     running = true;

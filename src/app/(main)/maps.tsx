@@ -32,16 +32,15 @@ import { BatikBackground } from "@/components/common/batik-background";
 
 const FOCUS_DELTA = 0.0035;
 
+// Halaman peta lab
 export default function MapsScreen() {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
   const { rooms, labs, classes } = useSessionContext();
-  // roomId dari detail sesi ("Lihat Lokasi Lab") untuk langsung fokus ke ruangan sesi
   const { roomId: roomIdParam } = useLocalSearchParams<{ roomId?: string }>();
 
   const mapRef = useRef<MapView | null>(null);
 
-  // Hook Geolocation & WatchPosition (SRS-02 & SRS-09)
   const {
     location: userLocation,
     error: locationError,
@@ -62,7 +61,6 @@ export default function MapsScreen() {
     mapsApiKey !== "your_google_maps_api_key",
   );
 
-  // Satu marker per ruangan (rooms), bukan per kelas
   const mapRooms = useMemo(
     () => buildMapRooms(rooms, labs, classes),
     [rooms, labs, classes],
@@ -71,7 +69,6 @@ export default function MapsScreen() {
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(
     () => roomIdParam ?? null,
   );
-  // Layar tab tetap ter-mount: parameter roomId baru (dari detail sesi lain) memilih ruangan itu
   const [handledRoomParam, setHandledRoomParam] = useState(roomIdParam);
   if (roomIdParam !== handledRoomParam) {
     setHandledRoomParam(roomIdParam);
@@ -82,12 +79,10 @@ export default function MapsScreen() {
     Platform.OS === "web" ? "list" : "map",
   );
 
-  // Search & Filter state
   const [searchQuery, setSearchQuery] = useState("");
   const [filterBuilding, setFilterBuilding] = useState<string>("ALL");
   const [isFilterModalVisible, setIsFilterModalVisible] = useState(false);
 
-  // Pilihan filter gedung dari data ruangan
   const buildingOptions = useMemo(
     () =>
       [...new Set(mapRooms.map((room) => room.building))].sort((a, b) =>
@@ -96,7 +91,6 @@ export default function MapsScreen() {
     [mapRooms],
   );
 
-  // Ruangan sesuai pencarian (nama, gedung, alamat, kelas) dan filter gedung
   const filteredRooms = useMemo(
     () =>
       mapRooms.filter(
@@ -107,11 +101,9 @@ export default function MapsScreen() {
     [mapRooms, searchQuery, filterBuilding],
   );
 
-  // Ruangan yang diklik; null (tanpa panel detail) sampai pengguna memilih lab
   const activeRoom =
     mapRooms.find((room) => room.id === selectedRoomId) ?? null;
 
-  // Region awal: ruangan dari parameter, atau ruangan pertama
   const defaultRegion: Region = useMemo(() => {
     const centerRoom =
       mapRooms.find((room) => room.id === roomIdParam) ?? mapRooms[0];
@@ -133,7 +125,6 @@ export default function MapsScreen() {
 
   const [currentRegion, setCurrentRegion] = useState<Region>(defaultRegion);
 
-  // Fokus kamera ke ruangan dari parameter (setelah data ruangan tersedia)
   const focusRoom = roomIdParam
     ? mapRooms.find((room) => room.id === roomIdParam)
     : undefined;
@@ -150,7 +141,7 @@ export default function MapsScreen() {
     );
   }, [focusRoom]);
 
-  // Recenter map on user location or default lab
+  // Pusatkan ke pengguna
   const handleRecenter = useCallback(() => {
     if (userLocation) {
       mapRef.current?.animateToRegion(
@@ -175,7 +166,7 @@ export default function MapsScreen() {
     }
   }, [userLocation, activeRoom]);
 
-  // Zoom controls (+ / -)
+  // Perbesar tampilan peta
   const handleZoomIn = useCallback(() => {
     mapRef.current
       ?.getCamera()
@@ -206,6 +197,7 @@ export default function MapsScreen() {
       });
   }, [currentRegion]);
 
+  // Perkecil tampilan peta
   const handleZoomOut = useCallback(() => {
     mapRef.current
       ?.getCamera()
@@ -236,7 +228,7 @@ export default function MapsScreen() {
       });
   }, [currentRegion]);
 
-  // Handle marker selection
+  // Pilih laboratorium peta
   const handleSelectRoom = useCallback((room: MapRoom) => {
     setSelectedRoomId(room.id);
     mapRef.current?.animateToRegion(
@@ -254,7 +246,6 @@ export default function MapsScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
-      {/* ================= 1. HEADER SEAMLESS BATIK ================= */}
       <View
         style={[
           styles.headerBackground,
@@ -279,11 +270,8 @@ export default function MapsScreen() {
         </View>
       </View>
 
-      {/* ================= 2. SUBHEADER: PETA LABORATORIUM & SEARCH/FILTER ================= */}
       <View style={styles.subHeaderContainer}>
-        {/* Search & Filter Row */}
         <View style={styles.searchFilterRow}>
-          {/* Search Box */}
           <View style={styles.searchBox}>
             <Ionicons
               name="search"
@@ -308,7 +296,6 @@ export default function MapsScreen() {
             ) : null}
           </View>
 
-          {/* Filter Button */}
           <TouchableOpacity
             style={[
               styles.filterButton,
@@ -340,7 +327,6 @@ export default function MapsScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* Warning Banner untuk Izin Lokasi / GPS bila ada error */}
         {locationError && permissionStatus !== "granted" ? (
           <View style={styles.warningBanner}>
             <Text style={styles.warningBannerText}>⚠️ {locationError}</Text>
@@ -354,7 +340,6 @@ export default function MapsScreen() {
         ) : null}
       </View>
 
-      {/* ================= 3. MAP CANVAS & CONTROLS ================= */}
       <View style={styles.content}>
         {viewMode === "map" && isMapPlatformAvailable ? (
           <View style={StyleSheet.absoluteFill}>
@@ -364,7 +349,6 @@ export default function MapsScreen() {
               provider={Platform.OS === "android" ? PROVIDER_GOOGLE : undefined}
               initialRegion={defaultRegion}
               onRegionChangeComplete={(region) => setCurrentRegion(region)}
-              // Ketuk area kosong peta menutup detail lab (ketukan pada marker diabaikan)
               onPress={(event) => {
                 if (event.nativeEvent.action === "marker-press") return;
                 setSelectedRoomId(null);
@@ -373,7 +357,6 @@ export default function MapsScreen() {
               showsMyLocationButton={false}
               showsCompass={false}
             >
-              {/* Satu marker per ruangan */}
               {filteredRooms.map((room) => (
                 <LabMarker
                   key={room.id}
@@ -383,8 +366,6 @@ export default function MapsScreen() {
                 />
               ))}
 
-              {/* Lingkaran radius presensi, hanya untuk ruangan terpilih. Digambar terpisah dari
-                  marker agar tidak ikut hilang saat marker digambar ulang (key berganti). */}
               {activeRoom && activeRoom.radiusMeters > 0 ? (
                 <Circle
                   key={`radius-${activeRoom.id}`}
@@ -399,10 +380,8 @@ export default function MapsScreen() {
                 />
               ) : null}
 
-              {/* Marker Posisi Pengguna */}
               {userLocation ? <UserMarker location={userLocation} /> : null}
 
-              {/* Polyline Rute Navigasi */}
               {activeRoom && userLocation ? (
                 <Polyline
                   coordinates={[
@@ -422,7 +401,6 @@ export default function MapsScreen() {
               ) : null}
             </MapView>
 
-            {/* Floating Control: Recenter Button (Top Right) */}
             <View style={styles.topRightControls}>
               <TouchableOpacity
                 style={styles.recenterButton}
@@ -437,7 +415,6 @@ export default function MapsScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Floating Control: Zoom In / Out Pill (Bottom Right above Sheet) */}
             <View style={styles.zoomControlsContainer}>
               <TouchableOpacity
                 style={styles.zoomButton}
@@ -456,7 +433,6 @@ export default function MapsScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Floating Bottom Card */}
             {activeRoom ? (
               <View style={styles.bottomSheetWrapper}>
                 <LabActivitySheet
@@ -468,7 +444,6 @@ export default function MapsScreen() {
             ) : null}
           </View>
         ) : (
-          /* Fallback List View */
           <MapFallbackList
             rooms={filteredRooms}
             selectedRoomId={activeRoom?.id || null}
@@ -486,7 +461,6 @@ export default function MapsScreen() {
         )}
       </View>
 
-      {/* ================= 4. FILTER MODAL ================= */}
       <Modal
         visible={isFilterModalVisible}
         transparent

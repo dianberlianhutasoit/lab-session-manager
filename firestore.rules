@@ -1,45 +1,47 @@
 rules_version = '2';
 
-// Kontrak Database V2: docs/database-schema-v2.md
-
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ===============================================================
-    // Helper Functions
-    // ===============================================================
-
+    // Cek sudah login
     function isAuthenticated() {
       return request.auth != null;
     }
 
+    // Cek pemilik akun
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    // Cek UID tetap
     function uidUnchanged() {
       return !('uid' in request.resource.data) ||
         request.resource.data.uid == request.auth.uid;
     }
 
+    // Cek UID tetap sama
     function uidNotModified() {
       return !('uid' in request.resource.data) ||
         !('uid' in resource.data) ||
         request.resource.data.uid == resource.data.uid;
     }
 
+    // Cek field wajib
     function hasRequiredFields(fields) {
       return request.resource.data.keys().hasAll(fields);
     }
 
+    // Cek field diizinkan
     function hasOnlyAllowedFields(fields) {
       return request.resource.data.keys().hasOnly(fields);
     }
 
+    // Cek field terkunci
     function areImmutableFieldsUnchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
+    // Validasi format email
     function isValidEmail(email) {
       return email is string &&
         email.size() >= 3 &&
@@ -47,28 +49,34 @@ service cloud.firestore {
         email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
     }
 
+    // Validasi garis lintang
     function isValidLatitude(val) {
       return val is number && val >= -90 && val <= 90;
     }
 
+    // Validasi garis bujur
     function isValidLongitude(val) {
       return val is number && val >= -180 && val <= 180;
     }
 
+    // Validasi format waktu
     function isValidTimestampOrIso(val) {
       return val is timestamp ||
         (val is string && val.size() >= 1 && val.size() <= 64);
     }
 
+    // Validasi tanggal ISO
     function isRequiredIsoDate(value) {
       return value is string &&
         value.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$');
     }
 
+    // Validasi waktu opsional
     function isValidOptionalTimestampOrIso(data, field) {
       return !(field in data) || isValidTimestampOrIso(data[field]);
     }
 
+    // Validasi teks opsional
     function isValidOptionalString(data, field, minLen, maxLen) {
       return !(field in data) ||
         (data[field] is string &&
@@ -76,55 +84,59 @@ service cloud.firestore {
           data[field].size() <= maxLen);
     }
 
+    // Validasi teks nullable
     function isValidNullableString(data, field, maxLen) {
       return !(field in data) ||
         data[field] == null ||
         (data[field] is string && data[field].size() <= maxLen);
     }
 
-    // ===============================================================
-    // Strict Role Helpers (Sprint 4 RBAC)
-    // ===============================================================
-
+    // Cek dokumen pengguna
     function hasUserDoc() {
       return exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
 
+    // Ambil data pengguna
     function getUserData() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
+    // Cek role profil
     function hasProfileRole(role) {
       return hasUserDoc() &&
         'role' in getUserData() &&
         getUserData().role == role;
     }
 
+    // Cek role aslab
     function isAslab() {
       return isAuthenticated() && hasProfileRole('aslab');
     }
 
-    // [DIUBAH] Hanya tiga role baku: aslab, asprak, praktikan
+    // Cek role asprak
     function isAsprak() {
       return isAuthenticated() && hasProfileRole('asprak');
     }
 
+    // Cek role praktikan
     function isPractitioner() {
       return isAuthenticated() && hasProfileRole('praktikan');
     }
 
+    // Cek role staf
     function isStaff() {
       return isAuthenticated() && (
         (hasUserDoc() && 'role' in getUserData() && getUserData().role in ['aslab', 'asprak'])
       );
     }
 
-    // [DIUBAH] Setiap aslab berhak mengelola SEMUA lab (tidak dibatasi aslabId pembuat lab).
+    // Cek aslab kelas
     function isAslabOwnerOfLab(labId) {
       return isAslab() &&
         exists(/databases/$(database)/documents/labs/$(labId));
     }
 
+    // Cek aslab sesi
     function isAslabOwnerOfSession(sessionId) {
       let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
       return isAuthenticated() && exists(sessionPath) &&
@@ -132,6 +144,7 @@ service cloud.firestore {
         isAslabOwnerOfLab(get(sessionPath).data.labId);
     }
 
+    // Cek asprak sesi
     function isAssignedAsprakToSession(sessionId) {
       let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
       return isAsprak() && exists(sessionPath) && (
@@ -140,18 +153,17 @@ service cloud.firestore {
       );
     }
 
+    // Cek asprak sesi
     function isAsprakAssignedToSession(sessionId) {
       return isAssignedAsprakToSession(sessionId);
     }
 
+    // Cek role asisten
     function isAssistant() {
       return isStaff();
     }
 
-    // ===============================================================
-    // Shared Nested Object Validators
-    // ===============================================================
-
+    // Validasi konfigurasi presensi
     function isValidAttendanceConfig(cfg) {
       return cfg is map &&
         cfg.keys().hasAll(['gracePeriodMinutes', 'lateFineAmount']) &&
@@ -164,6 +176,7 @@ service cloud.firestore {
         cfg.lateFineAmount <= 100000000;
     }
 
+    // Validasi lokasi kelas
     function isValidLabLocation(loc) {
       return loc is map &&
         loc.keys().hasOnly(['name', 'address', 'latitude', 'longitude']) &&
@@ -173,11 +186,13 @@ service cloud.firestore {
         (!('longitude' in loc) || isValidLongitude(loc.longitude));
     }
 
+    // Cek pemilik presensi
     function isAttendanceOwner(data) {
       return ('studentId' in data && data.studentId == request.auth.uid) ||
         ('userId' in data && data.userId == request.auth.uid);
     }
 
+    // Cek izin disetujui
     function isApprovedLeaveForAttendance(leaveRequestId, sessionId, studentId) {
       let leavePath = /databases/$(database)/documents/leave_requests/$(leaveRequestId);
       return leaveRequestId is string && existsAfter(leavePath) &&
@@ -187,6 +202,7 @@ service cloud.firestore {
         getAfter(leavePath).data.reviewedBy == request.auth.uid;
     }
 
+    // Cek efek persetujuan
     function hasApprovedLeaveEffects(requestId, sessionId, studentId) {
       let id = sessionId + '_' + studentId;
       let attendance = getAfter(/databases/$(database)/documents/attendances/$(id)).data;
@@ -200,10 +216,7 @@ service cloud.firestore {
         ));
     }
 
-    // ===============================================================
-    // Domain Validators (Used in BOTH create and update)
-    // ===============================================================
-
+    // Validasi data pengguna
     function isValidUser(data, userId) {
       return data.keys().hasAll(['name', 'email', 'role']) &&
         data.keys().hasOnly([
@@ -221,7 +234,7 @@ service cloud.firestore {
         isValidNullableString(data, 'expoPushToken', 512);
     }
 
-    // [DIUBAH] Praktikum: tambah totalMeetings & attendanceConfig
+    // Validasi data praktikum
     function isValidCourse(data, courseId) {
       return data.keys().hasAll(['code', 'name']) &&
         data.keys().hasOnly([
@@ -238,9 +251,9 @@ service cloud.firestore {
         isValidOptionalTimestampOrIso(data, 'updatedAt');
     }
 
+    // Validasi data kelas
     function isValidLab(data, labId) {
       return data.keys().hasAll(['name']) &&
-        // [DIUBAH] roomId: ruangan (rooms) tempat kelas dilaksanakan
         data.keys().hasOnly([
           'id', 'courseId', 'roomId', 'name', 'aslabId', 'location',
           'radiusMeters', 'attendanceConfig', 'code', 'building',
@@ -272,7 +285,7 @@ service cloud.firestore {
         isValidOptionalTimestampOrIso(data, 'updatedAt');
     }
 
-    // [DIUBAH] Laboratorium sebagai ruangan fisik (koleksi rooms)
+    // Validasi data laboratorium
     function isValidRoom(data, roomId) {
       return data.keys().hasAll(['name', 'building', 'latitude', 'longitude', 'radiusMeters', 'isActive', 'createdAt']) &&
         data.keys().hasOnly([
@@ -292,18 +305,20 @@ service cloud.firestore {
         isValidOptionalTimestampOrIso(data, 'updatedAt');
     }
 
+    // Cocokkan role anggota
     function matchesLabMemberRole(data) {
       let profile = getAfter(/databases/$(database)/documents/users/$(data.userId));
       let role = profile.data.get('role', '');
-      // [DIUBAH] Role pengguna harus sama persis dengan role keanggotaan (asprak / praktikan)
       return role == data.role;
     }
 
+    // Cek aktivasi anggota
     function canActivateLabMember(data) {
       return get(/databases/$(database)/documents/labs/$(data.labId)).data.get('isActive', true) == true &&
         matchesLabMemberRole(data);
     }
 
+    // Validasi data anggota
     function isValidLabMember(data, memberId) {
       return data.keys().hasAll(['labId', 'userId', 'role', 'assignedAt']) &&
         data.keys().hasOnly(['id', 'labId', 'userId', 'role', 'assignedAt', 'isActive', 'removedAt']) &&
@@ -317,8 +332,7 @@ service cloud.firestore {
         isValidNullableString(data, 'removedAt', 64);
     }
 
-
-
+    // Validasi riwayat status
     function isValidStatusLog(data, logId) {
       return data.keys().hasAll(['sessionId', 'previousStatus', 'newStatus', 'changedBy', 'changedAt']) &&
         data.keys().hasOnly([
@@ -335,19 +349,21 @@ service cloud.firestore {
         isValidTimestampOrIso(data.changedAt);
     }
 
-
+    // Validasi snapshot geofence
     function isValidGeofenceSnapshot(snapshot) {
       return snapshot is map && snapshot.keys().hasOnly(['latitude', 'longitude', 'radiusMeters']) &&
         isValidLatitude(snapshot.latitude) && isValidLongitude(snapshot.longitude) &&
         snapshot.radiusMeters is number && snapshot.radiusMeters > 0 && snapshot.radiusMeters <= 100000;
     }
 
+    // Cek laboratorium aktif
     function hasActiveRoom(lab) {
       return lab.get('roomId', '') == '' ||
         (exists(/databases/$(database)/documents/rooms/$(lab.roomId)) &&
          get(/databases/$(database)/documents/rooms/$(lab.roomId)).data.get('isActive', true) != false);
     }
 
+    // Cek praktikum kelas
     function hasCanonicalLabCourse(lab) {
       let courseId = lab.get('courseId', '');
       return lab.get('roomId', '') == '' ||
@@ -355,9 +371,7 @@ service cloud.firestore {
           get(/databases/$(database)/documents/courses/$(courseId)).data.get('isActive', true) == true);
     }
 
-
-
-
+    // Validasi data presensi
     function isValidAttendance(data, attendanceId) {
       return data.keys().hasAll(['sessionId']) &&
         data.keys().hasOnly([
@@ -391,6 +405,7 @@ service cloud.firestore {
         isValidOptionalTimestampOrIso(data, 'updatedAt');
     }
 
+    // Validasi data denda
     function isValidFine(data, fineId) {
       return data.keys().hasAll(['studentId', 'sessionId', 'labId', 'amount', 'reason', 'status', 'createdAt']) &&
         data.keys().hasOnly([
@@ -412,6 +427,7 @@ service cloud.firestore {
         isValidOptionalTimestampOrIso(data, 'updatedAt');
     }
 
+    // Validasi data notifikasi
     function isValidNotification(data, notificationId) {
       return data.keys().hasAll(['userId', 'title', 'body', 'type', 'isRead', 'createdAt']) &&
         data.keys().hasOnly([
@@ -427,6 +443,7 @@ service cloud.firestore {
         isValidTimestampOrIso(data.createdAt);
     }
 
+    // Validasi data izin
     function isValidLeaveRequest(data, requestId) {
       return data.keys().hasAll(['sessionId', 'userId', 'reason', 'status']) &&
         data.keys().hasOnly([
@@ -460,23 +477,15 @@ service cloud.firestore {
         isValidOptionalString(data, 'aiAnalysis', 0, 1000);
     }
 
-
-    // ===============================================================
-    // 1. USERS (Strict Anti-Escalation RBAC)
-    // ===============================================================
     match /users/{userId} {
       allow read: if isAuthenticated() && (isOwner(userId) || isStaff());
 
-      // Self-registration is strictly locked to role == 'praktikan';
-      // Aslab may provision/seed user accounts.
       allow create: if isAuthenticated() &&
         isValidUser(request.resource.data, userId) && (
           (isOwner(userId) && uidUnchanged() && request.resource.data.role == 'praktikan') ||
           isAslab()
         );
 
-      // Owners can update their own profile without altering role, uid, or createdAt;
-      // Aslab may manage user records.
       allow update: if isAuthenticated() &&
         isValidUser(request.resource.data, userId) && (
           (
@@ -491,9 +500,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // ===============================================================
-    // 2. DEV A OWNED COLLECTIONS (courses, labs, labMembers)
-    // ===============================================================
     match /courses/{courseId} {
       allow read: if isAuthenticated();
       allow create: if isAslab() &&
@@ -503,8 +509,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // [DIUBAH] Laboratorium (ruangan): semua pengguna login boleh membaca,
-    // hanya aslab yang menulis; penghapusan lewat isActive: false (soft delete).
     match /rooms/{roomId} {
       allow read: if isAuthenticated();
       allow create: if isAslab() && isValidRoom(request.resource.data, roomId) &&
@@ -548,11 +552,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // ===============================================================
-    // 3. CLASSES, SCHEDULES, SESSIONS & STATUS LOGS
-    // ===============================================================
-
-
     match /sessions/{sessionId} {
       allow list: if canReadSession(resource.data);
       allow get: if canReadSession(resource.data) ||
@@ -561,11 +560,13 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // Cek baca sesi
     function canReadSession(session) {
       return isAslab() || (isAsprak() && (session.asprakId == request.auth.uid || session.substituteAsprakId == request.auth.uid)) ||
         (isPractitioner() && isActiveStudentInLab(session.labId));
     }
 
+    // Cek praktikan aktif
     function isActiveStudentInLab(labId) {
       let id = labId + '_' + request.auth.uid;
       let member = get(/databases/$(database)/documents/labMembers/$(id)).data;
@@ -573,9 +574,6 @@ service cloud.firestore {
         member.role == 'praktikan' && member.get('isActive', true) == true;
     }
 
-    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
-
-    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
     match /session_status_logs/{logId} {
       allow read: if isAuthenticated() && (
         isAslab() ||
@@ -585,10 +583,6 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // ===============================================================
-    // 4. ATTENDANCES
-    // ===============================================================
-    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
     match /attendances/{attendanceId} {
       allow read: if isAuthenticated() && (
         isAslab() ||
@@ -596,8 +590,9 @@ service cloud.firestore {
         isAssignedAsprakToSession(resource.data.sessionId) ||
         isAslabOwnerOfSession(resource.data.sessionId)
       );
+      allow get: if isAuthenticated() && resource == null &&
+        isAssignedAsprakToSession(attendanceId.replace('_[^_]+$', ''));
 
-      // Presensi PRESENT hanya dibuat backend setelah verifikasi GPS dan waktu server.
       allow create: if isValidAttendance(request.resource.data, attendanceId) && (
         isAssignedAsprakToSession(request.resource.data.sessionId) &&
         request.resource.data.status == 'EXCUSED' &&
@@ -629,12 +624,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
-
-    // ===============================================================
-    // 5. FINES & PAYMENTS (Sprint 4 Dev B & Dev C)
-    // ===============================================================
-    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
     match /fines/{fineId} {
       allow read: if isAuthenticated() && (
         isAslab() ||
@@ -642,6 +631,8 @@ service cloud.firestore {
         isAssignedAsprakToSession(resource.data.sessionId) ||
         isAslabOwnerOfLab(resource.data.labId)
       );
+      allow get: if isAuthenticated() && resource == null &&
+        isAssignedAsprakToSession(fineId.replace('_[^_]+$', ''));
       allow create: if false;
       allow update: if isAssignedAsprakToSession(resource.data.sessionId) &&
         isValidFine(request.resource.data, fineId) &&
@@ -655,27 +646,21 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
     match /payments/{paymentId} {
       allow read: if isAuthenticated() && (
         isAslab() ||
         resource.data.studentId == request.auth.uid ||
         isAslabOwnerOfLab(get(/databases/$(database)/documents/fines/$(resource.data.fineId)).data.labId)
       );
-      // Writes are strictly restricted to server-side Firebase Admin SDK (Midtrans webhook/charge)
       allow create, update, delete: if false;
     }
 
-    // ===============================================================
-    // 6. NOTIFICATIONS (Sprint 4 Dev C)
-    // ===============================================================
     match /notifications/{notificationId} {
       allow read: if isAuthenticated() &&
         resource.data.userId == request.auth.uid;
 
       allow create: if false;
 
-      // Owner may only toggle isRead; all other fields must remain untouched
       allow update: if isAuthenticated() &&
         resource.data.userId == request.auth.uid &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']) &&
@@ -685,10 +670,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // ===============================================================
-    // 7. LEAVE REQUESTS & PERMISSIONS
-    // ===============================================================
-    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
     match /leave_requests/{requestId} {
       allow read: if isAuthenticated() && (
         isAslab() ||
@@ -697,7 +678,6 @@ service cloud.firestore {
         isAslabOwnerOfSession(resource.data.sessionId)
       );
 
-      // Backend memeriksa status sesi dan keunikan termasuk ID historis dalam satu transaksi.
       allow create: if false;
 
       allow update: if isAssignedAsprakToSession(resource.data.sessionId) &&
@@ -717,9 +697,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // [DIUBAH] isAslab() di depan agar aslab bisa membaca seluruh koleksi
-
-    // ===============================================================
     match /push_devices/{userId} {
       allow get, delete: if isOwner(userId);
       allow create, update: if isOwner(userId) &&
@@ -729,13 +706,12 @@ service cloud.firestore {
         request.resource.data.token.matches('^(Expo|Exponent)PushToken\\[[A-Za-z0-9_-]+\\]$');
     }
 
-    // Default Deny Catch-All (includes server-only push_jobs)
-    // ===============================================================
     match /session_qr/{sessionId} {
       allow get: if canReadSessionQr(sessionId);
       allow list, create, update, delete: if false;
     }
 
+    // Cek baca QR
     function canReadSessionQr(sessionId) {
       let session = get(/databases/$(database)/documents/sessions/$(sessionId)).data;
       return isAuthenticated() && session.status == 'OPEN' &&
@@ -746,6 +722,7 @@ service cloud.firestore {
           isActiveQrAsprak(session.labId)));
     }
 
+    // Cek asprak QR
     function isActiveQrAsprak(labId) {
       let memberId = labId + '_' + request.auth.uid;
       let member = get(/databases/$(database)/documents/labMembers/$(memberId)).data;

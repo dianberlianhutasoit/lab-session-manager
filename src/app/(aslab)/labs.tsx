@@ -22,9 +22,9 @@ import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Token warna mengikuti halaman aslab lain (gaya asprak)
 const COLOR_BG = '#FBF9F9';
 const COLOR_MAROON = '#64102A';
 const COLOR_MAROON_SOFT = '#FDF2F4';
@@ -67,12 +67,14 @@ interface PraktikumRow {
   status: PraktikumStatus;
 }
 
+// Format mata uang
 function formatRupiah(value: number): string {
   return `Rp${Math.round(value)
     .toString()
     .replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
 }
 
+// Format rentang nilai
 function formatRange(values: number[], format: (v: number) => string): string {
   if (values.length === 0) return '-';
   const min = Math.min(...values);
@@ -80,6 +82,7 @@ function formatRange(values: number[], format: (v: number) => string): string {
   return min === max ? format(min) : `${format(min)}–${format(max)}`;
 }
 
+// Halaman daftar praktikum
 export default function AslabPraktikumScreen() {
   const { courses, labs, labMembers, createCourse } = useAslab();
 
@@ -92,7 +95,6 @@ export default function AslabPraktikumScreen() {
   const rows = useMemo<PraktikumRow[]>(() => {
     const labsByCourse = new Map<string, LabDoc[]>();
     for (const lab of labs) {
-      // Kelas yang dihapus (isActive: false) tidak dihitung
       if (!lab.courseId || lab.isActive === false) continue;
       const list = labsByCourse.get(lab.courseId) ?? [];
       list.push(lab);
@@ -120,7 +122,6 @@ export default function AslabPraktikumScreen() {
         classCount: classes.length,
         praktikanCount: praktikan.size,
         asprakCount: asprak.size,
-        // Utamakan aturan milik praktikum; data lama tanpa aturan memakai rentang dari kelas.
         graceLabel: formatRange(
           course.attendanceConfig
             ? [course.attendanceConfig.gracePeriodMinutes]
@@ -158,10 +159,12 @@ export default function AslabPraktikumScreen() {
       });
   }, [rows, query, filter, sortKey]);
 
+  // Tambah praktikum baru
   const handleCreate = async (input: CourseFormInput) => {
     await createCourse(input);
   };
 
+  // Ganti urutan daftar
   const toggleSort = () => setSortKey((prev) => (prev === 'newest' ? 'name' : 'newest'));
 
   const listHeader = (
@@ -261,6 +264,7 @@ export default function AslabPraktikumScreen() {
   );
 }
 
+// Kartu data praktikum
 function PraktikumCard({ row }: { row: PraktikumRow }) {
   const status = STATUS_META[row.status];
   const stats: { icon: IconName; value: string; label: string }[] = [
@@ -338,7 +342,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: s(16),
     paddingTop: s(14),
     paddingBottom: s(24),
-    // Jarak antar card praktikum
     gap: s(8),
   },
   listHeader: {
@@ -499,7 +502,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 
-  // Informasi tambahan: list sejajar dengan garis tipis (bukan card)
   statsRow: {
     flexDirection: 'row',
     marginTop: s(12),

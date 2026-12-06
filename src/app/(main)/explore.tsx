@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Stack, useRouter, type Href } from 'expo-router';
 import {
   Dimensions,
@@ -17,13 +17,14 @@ import { useSessionContext, type SessionWithDetails } from '@/context/session-co
 import { SessionDetailModal } from '@/components/asisten/session-detail-modal';
 import { confirmSessionStatusChange } from '@/components/asisten/session-card';
 import { BatikBackground } from '@/components/common/batik-background';
+import { formatClassTitle } from '@/utils/class-title';
 import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Brand Color Tokens
 const COLOR_BG = '#FBF9F9';
 const COLOR_WHITE = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
@@ -33,8 +34,21 @@ const COLOR_TEXT_MUTED = '#64748B';
 const COLOR_BORDER = '#E2E8F0';
 const COLOR_CARD_BORDER = '#F1E9E9';
 
-type FilterModalType = 'class' | 'status' | null;
+type FilterModalType = 'class' | null;
 type StatusFilterOption = 'all' | 'OPEN' | 'SCHEDULED' | 'CLOSED';
+
+const STATUS_FILTER_OPTIONS: { key: StatusFilterOption; label: string }[] = [
+  { key: 'all', label: 'Semua' },
+  { key: 'OPEN', label: 'Aktif' },
+  { key: 'SCHEDULED', label: 'Terjadwal' },
+  { key: 'CLOSED', label: 'Selesai' },
+];
+
+interface DropdownAnchor {
+  top: number;
+  right: number;
+  width: number;
+}
 
 const MONTH_NAMES_INDO = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
@@ -43,6 +57,7 @@ const MONTH_NAMES_INDO = [
 
 const DAY_NAMES_INDO = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 
+// Format tanggal Indonesia
 function formatDateIndo(dateStr?: string) {
   if (!dateStr) return '';
   try {
@@ -58,11 +73,13 @@ function formatDateIndo(dateStr?: string) {
   return dateStr;
 }
 
+// Format jam sesi
 function formatTime(timeStr?: string) {
   if (!timeStr) return '';
   return timeStr.replace(':', '.');
 }
 
+// Ambil tanggal sepekan
 function getWeekDates(refDate: Date) {
   const current = new Date(refDate);
   const dayOfWeek = current.getDay() === 0 ? 7 : current.getDay();
@@ -84,6 +101,7 @@ function getWeekDates(refDate: Date) {
   return week;
 }
 
+// Susun kalender bulanan
 function getMonthCalendarDays(year: number, month: number) {
   const firstDay = new Date(year, month, 1);
   let startDayOfWeek = firstDay.getDay() - 1;
@@ -125,6 +143,7 @@ function getMonthCalendarDays(year: number, month: number) {
   return days;
 }
 
+// Halaman daftar sesi
 export default function DaftarSesiScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
@@ -141,25 +160,19 @@ export default function DaftarSesiScreen() {
 
   const [refreshing, setRefreshing] = useState(false);
 
-  // Today string YYYY-MM-DD
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
-  // Calendar strip state
   const [currentWeekRef, setCurrentWeekRef] = useState<Date>(() => new Date());
   const [selectedDateStr, setSelectedDateStr] = useState<string | null>(todayStr);
 
-  // Modal Date Picker State
   const [showDatePickerModal, setShowDatePickerModal] = useState(false);
   const [modalMonthRef, setModalMonthRef] = useState<Date>(() => new Date());
 
-  // Filter States: HANYA KELAS DAN STATUS
   const [classFilter, setClassFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilterOption>('all');
 
-  // Modal Dropdown State (Class / Status)
   const [activeFilterModal, setActiveFilterModal] = useState<FilterModalType>(null);
 
-  // Detail Modal State
   const [activeModalSession, setActiveModalSession] = useState<SessionWithDetails | null>(null);
 
   const weekDays = useMemo(() => getWeekDates(currentWeekRef), [currentWeekRef]);
@@ -167,12 +180,10 @@ export default function DaftarSesiScreen() {
     return `${MONTH_NAMES_INDO[currentWeekRef.getMonth()]} ${currentWeekRef.getFullYear()}`;
   }, [currentWeekRef]);
 
-  // Semua sesi dengan detail
   const allSessionsWithDetails: SessionWithDetails[] = useMemo(() => {
     return getSessionsWithDetails();
   }, [getSessionsWithDetails]);
 
-  // Set tanggal yang memiliki sesi (untuk dot kalender)
   const datesWithSessions = useMemo(() => {
     const set = new Set<string>();
     allSessionsWithDetails.forEach((item) => {
@@ -183,7 +194,6 @@ export default function DaftarSesiScreen() {
     return set;
   }, [allSessionsWithDetails]);
 
-  // Daftar opsi kelas unik
   const availableClassOptions = useMemo(() => {
     const classNames = new Set<string>();
     schedules.forEach((sch) => {
@@ -194,13 +204,12 @@ export default function DaftarSesiScreen() {
     return Array.from(classNames).sort();
   }, [schedules]);
 
-  // Total praktikan default
   const defaultTotalPractitioners = useMemo(() => {
     const praktikanUsers = users.filter((u) => u.role === 'praktikan');
     return praktikanUsers.length > 0 ? praktikanUsers.length : 32;
   }, [users]);
 
-  // Evaluasi status tampilan sesi (Aktif, Terjadwal, Selesai)
+  // Ambil info status
   const getSessionStatusInfo = (session: SessionWithDetails) => {
     if (session.status === 'OPEN') {
       return {
@@ -229,44 +238,41 @@ export default function DaftarSesiScreen() {
     };
   };
 
-  // Navigasi minggu kalender
+  // Pindah pekan sebelumnya
   const handlePrevWeek = () => {
     const prev = new Date(currentWeekRef);
     prev.setDate(prev.getDate() - 7);
     setCurrentWeekRef(prev);
   };
 
+  // Pindah pekan berikutnya
   const handleNextWeek = () => {
     const next = new Date(currentWeekRef);
     next.setDate(next.getDate() + 7);
     setCurrentWeekRef(next);
   };
 
+  // Pilih tanggal kalender
   const handleDaySelect = (dateStr: string) => {
     if (selectedDateStr === dateStr) {
-      // Jika diklik lagi, unselect untuk melihat semua tanggal
       setSelectedDateStr(null);
     } else {
       setSelectedDateStr(dateStr);
     }
   };
 
-  // Filter Data (Tanggal Kalender + Filter Kelas + Filter Status)
   const filteredSessions = useMemo(() => {
     return allSessionsWithDetails.filter((item) => {
       const sched = item.schedule;
 
-      // 1. Filter Tanggal Kalender
       if (selectedDateStr) {
         if (!sched?.date || sched.date !== selectedDateStr) return false;
       }
 
-      // 2. Filter Kelas
       if (classFilter !== 'all') {
         if (sched?.className !== classFilter) return false;
       }
 
-      // 3. Filter Status
       if (statusFilter !== 'all') {
         const statusInfo = getSessionStatusInfo(item);
         if (statusInfo.key !== statusFilter) return false;
@@ -276,6 +282,7 @@ export default function DaftarSesiScreen() {
     });
   }, [allSessionsWithDetails, selectedDateStr, classFilter, statusFilter]);
 
+  // Muat ulang data
   const onRefresh = () => {
     setRefreshing(true);
     setTimeout(() => {
@@ -283,6 +290,7 @@ export default function DaftarSesiScreen() {
     }, 600);
   };
 
+  // Ubah status sesi
   const handleToggleSession = (sessionId: string) => {
     const sItem = allSessionsWithDetails.find((item) => item.id === sessionId);
     if (!sItem) return;
@@ -296,6 +304,7 @@ export default function DaftarSesiScreen() {
 
   const isAllActive = selectedDateStr === null && classFilter === 'all' && statusFilter === 'all';
 
+  // Reset semua filter
   const handleResetAll = () => {
     setSelectedDateStr(null);
     setClassFilter('all');
@@ -314,14 +323,32 @@ export default function DaftarSesiScreen() {
     return 'Status';
   }, [statusFilter]);
 
+  const statusPillRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
+  const [statusDropdown, setStatusDropdown] = useState<DropdownAnchor | null>(null);
+
+  // Buka dropdown status
+  const openStatusDropdown = () => {
+    statusPillRef.current?.measureInWindow((x, y, width, height) => {
+      setStatusDropdown({
+        top: y + height + s(6),
+        right: Math.max(SCREEN_WIDTH - (x + width), s(8)),
+        width: Math.max(width, s(160)),
+      });
+    });
+  };
+
+  // Pilih filter status
+  const handleSelectStatus = (option: StatusFilterOption) => {
+    setStatusFilter(option);
+    setStatusDropdown(null);
+  };
+
   return (
     <View style={styles.screen}>
       <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* ================= BAGIAN ATAS TETAP (HEADER + KALENDER + FILTER) ================= */}
       <View style={styles.fixedTopSection}>
-        {/* 1. Header Batik */}
         <View
           style={[
             styles.headerBackground,
@@ -352,11 +379,8 @@ export default function DaftarSesiScreen() {
           </View>
         </View>
 
-        {/* 2. Calendar Strip Card (Persis seperti pada Jadwal Praktikan) */}
         <View style={styles.calendarCard}>
-          {/* Month / Year Navigator */}
           <View style={styles.monthNavRow}>
-            {/* Center cluster: Left arrow, Month Year title, Right arrow */}
             <View style={styles.monthNavCenterCluster}>
               <TouchableOpacity
                 onPress={handlePrevWeek}
@@ -379,7 +403,6 @@ export default function DaftarSesiScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Tombol Garis Tiga (Pilih Tanggal Kalender) di sisi kanan */}
             <TouchableOpacity
               onPress={() => {
                 setModalMonthRef(new Date(selectedDateStr || currentWeekRef));
@@ -397,7 +420,6 @@ export default function DaftarSesiScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* 7 Days Strip */}
           <View style={styles.daysStripRow}>
             {weekDays.map((item) => {
               const isSelected = selectedDateStr === item.dateStr;
@@ -428,7 +450,6 @@ export default function DaftarSesiScreen() {
                     {item.dateNumber}
                   </Text>
 
-                  {/* Indicator Dot */}
                   <View
                     style={[
                       styles.indicatorDot,
@@ -445,9 +466,7 @@ export default function DaftarSesiScreen() {
           </View>
         </View>
 
-        {/* 3. FILTER BAR: SEMUA, KELAS, STATUS */}
         <View style={styles.filterBarContainer}>
-          {/* Filter Semua */}
           <TouchableOpacity
             style={[
               styles.allFilterPill,
@@ -466,7 +485,6 @@ export default function DaftarSesiScreen() {
             </Text>
           </TouchableOpacity>
 
-          {/* Filter Kelas */}
           <TouchableOpacity
             style={[
               styles.filterPill,
@@ -496,13 +514,13 @@ export default function DaftarSesiScreen() {
             />
           </TouchableOpacity>
 
-          {/* Filter Status */}
           <TouchableOpacity
+            ref={statusPillRef}
             style={[
               styles.filterPill,
-              statusFilter !== 'all' && styles.filterPillActive,
+              (statusFilter !== 'all' || statusDropdown) && styles.filterPillActive,
             ]}
-            onPress={() => setActiveFilterModal('status')}
+            onPress={openStatusDropdown}
             activeOpacity={0.75}
           >
             <Ionicons
@@ -520,7 +538,7 @@ export default function DaftarSesiScreen() {
               {statusFilterLabel}
             </Text>
             <Ionicons
-              name="chevron-down"
+              name={statusDropdown ? 'chevron-up' : 'chevron-down'}
               size={14}
               color={statusFilter !== 'all' ? COLOR_MAROON : COLOR_TEXT_MUTED}
             />
@@ -528,7 +546,6 @@ export default function DaftarSesiScreen() {
         </View>
       </View>
 
-      {/* ================= 4. LIST DAFTAR SESI ================= */}
       <FlatList
         data={filteredSessions}
         keyExtractor={(item) => `session-card-${item.id}`}
@@ -558,10 +575,12 @@ export default function DaftarSesiScreen() {
         renderItem={({ item }) => {
           const sched = item.schedule;
           const statusInfo = getSessionStatusInfo(item);
-          const formattedDate = formatDateIndo(sched?.date) || 'Sen, 28 Apr 2025';
-          const startTime = formatTime(sched?.startTime) || '08.00';
-          const endTime = formatTime(sched?.endTime) || '10.00';
-          const roomName = sched?.room || 'Lab Komputer 01';
+          const formattedDate = formatDateIndo(sched?.date) || '-';
+          const startTime = formatTime(sched?.startTime) || '-';
+          const endTime = formatTime(sched?.endTime) || '-';
+          const roomName = sched?.roomName?.trim() || '-';
+          const classTitle = formatClassTitle(sched?.courseName, sched?.className, 'Praktikum');
+          const meetingLabel = sched?.sessionNumber ? `Pertemuan ke-${sched.sessionNumber}` : '-';
 
           const matchingClass = classes.find((c) => c.id === sched?.classId);
           const studentCount = matchingClass?.capacity || defaultTotalPractitioners;
@@ -572,31 +591,26 @@ export default function DaftarSesiScreen() {
               onPress={() => router.push(`/praktikan/${item.id}` as Href)}
               activeOpacity={0.78}
             >
-              {/* Baris Atas: Icon Flask, Judul, Subjudul Kelas, Status Pill */}
               <View style={styles.cardHeaderRow}>
-                {/* Lab Flask Avatar */}
                 <View style={styles.flaskAvatar}>
                   <Ionicons name={pickCourseIcon(sched?.courseName)} size={22} color={COLOR_BUTTON} />
                 </View>
 
-                {/* Judul & Kelas */}
                 <View style={styles.titleColumn}>
                   <Text style={styles.courseTitle} numberOfLines={1}>
-                    {sched?.title || 'Praktikum'}
+                    {classTitle}
                   </Text>
                   <Text style={styles.classSubtitle}>
-                    {sched?.className || 'Kelas A'}
+                    {meetingLabel}
                   </Text>
                 </View>
 
-                {/* Status Badge Pill */}
                 <View style={[styles.statusBadge, { backgroundColor: statusInfo.bgColor }]}>
                   <Text style={[styles.statusBadgeText, { color: statusInfo.color }]}>
                     {statusInfo.label}
                   </Text>
                 </View>
 
-                {/* Panah Chevron Right */}
                 <Ionicons
                   name="chevron-forward"
                   size={18}
@@ -605,9 +619,7 @@ export default function DaftarSesiScreen() {
                 />
               </View>
 
-              {/* Baris Bawah: Grid Info 2 Kolom x 2 Baris */}
               <View style={styles.cardGridInfo}>
-                {/* Baris 1: Tanggal & Waktu */}
                 <View style={styles.gridRow}>
                   <View style={styles.gridItem}>
                     <Ionicons name="calendar-outline" size={15} color={COLOR_TEXT_MUTED} />
@@ -623,7 +635,6 @@ export default function DaftarSesiScreen() {
                   </View>
                 </View>
 
-                {/* Baris 2: Ruang Lab & Jumlah Praktikan */}
                 <View style={[styles.gridRow, { marginTop: s(8) }]}>
                   <View style={styles.gridItem}>
                     <Ionicons name="flask-outline" size={15} color={COLOR_TEXT_MUTED} />
@@ -644,7 +655,6 @@ export default function DaftarSesiScreen() {
         }}
       />
 
-      {/* ================= 5. MODAL FILTER (KELAS & STATUS) ================= */}
       <Modal
         visible={Boolean(activeFilterModal)}
         transparent
@@ -659,7 +669,7 @@ export default function DaftarSesiScreen() {
           <View style={styles.modalContentCard} onStartShouldSetResponder={() => true}>
             <View style={styles.modalHeaderRow}>
               <Text style={styles.modalTitle}>
-                {activeFilterModal === 'class' ? 'Filter Kelas' : 'Filter Status Sesi'}
+                Filter Kelas
               </Text>
               <TouchableOpacity
                 onPress={() => setActiveFilterModal(null)}
@@ -669,7 +679,6 @@ export default function DaftarSesiScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Opsi Filter Kelas */}
             {activeFilterModal === 'class' && (
               <View style={styles.optionsList}>
                 <TouchableOpacity
@@ -723,107 +732,52 @@ export default function DaftarSesiScreen() {
               </View>
             )}
 
-            {/* Opsi Filter Status */}
-            {activeFilterModal === 'status' && (
-              <View style={styles.optionsList}>
-                <TouchableOpacity
-                  style={[
-                    styles.optionItem,
-                    statusFilter === 'all' && styles.optionItemActive,
-                  ]}
-                  onPress={() => {
-                    setStatusFilter('all');
-                    setActiveFilterModal(null);
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.optionText,
-                      statusFilter === 'all' && styles.optionTextActive,
-                    ]}
-                  >
-                    Semua Status
-                  </Text>
-                  {statusFilter === 'all' && (
-                    <Ionicons name="checkmark" size={18} color={COLOR_MAROON} />
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.optionItem,
-                    statusFilter === 'OPEN' && styles.optionItemActive,
-                  ]}
-                  onPress={() => {
-                    setStatusFilter('OPEN');
-                    setActiveFilterModal(null);
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.optionText,
-                      statusFilter === 'OPEN' && styles.optionTextActive,
-                    ]}
-                  >
-                    Aktif (Sedang Berlangsung)
-                  </Text>
-                  {statusFilter === 'OPEN' && (
-                    <Ionicons name="checkmark" size={18} color={COLOR_MAROON} />
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.optionItem,
-                    statusFilter === 'SCHEDULED' && styles.optionItemActive,
-                  ]}
-                  onPress={() => {
-                    setStatusFilter('SCHEDULED');
-                    setActiveFilterModal(null);
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.optionText,
-                      statusFilter === 'SCHEDULED' && styles.optionTextActive,
-                    ]}
-                  >
-                    Terjadwal
-                  </Text>
-                  {statusFilter === 'SCHEDULED' && (
-                    <Ionicons name="checkmark" size={18} color={COLOR_MAROON} />
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.optionItem,
-                    statusFilter === 'CLOSED' && styles.optionItemActive,
-                  ]}
-                  onPress={() => {
-                    setStatusFilter('CLOSED');
-                    setActiveFilterModal(null);
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.optionText,
-                      statusFilter === 'CLOSED' && styles.optionTextActive,
-                    ]}
-                  >
-                    Selesai
-                  </Text>
-                  {statusFilter === 'CLOSED' && (
-                    <Ionicons name="checkmark" size={18} color={COLOR_MAROON} />
-                  )}
-                </TouchableOpacity>
-              </View>
-            )}
           </View>
         </TouchableOpacity>
       </Modal>
 
-      {/* ================= 6. MODAL DATE PICKER ================= */}
+      <Modal
+        visible={Boolean(statusDropdown)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setStatusDropdown(null)}
+      >
+        <TouchableOpacity
+          style={StyleSheet.absoluteFill}
+          activeOpacity={1}
+          onPress={() => setStatusDropdown(null)}
+        />
+        {statusDropdown ? (
+          <View
+            style={[
+              styles.statusDropdownCard,
+              {
+                top: statusDropdown.top,
+                right: statusDropdown.right,
+                width: statusDropdown.width,
+              },
+            ]}
+          >
+            {STATUS_FILTER_OPTIONS.map((option) => {
+              const isActive = statusFilter === option.key;
+              return (
+                <TouchableOpacity
+                  key={option.key}
+                  style={[styles.statusDropdownItem, isActive && styles.optionItemActive]}
+                  onPress={() => handleSelectStatus(option.key)}
+                  activeOpacity={0.75}
+                >
+                  <Text style={[styles.optionText, isActive && styles.optionTextActive]}>
+                    {option.label}
+                  </Text>
+                  {isActive ? <Ionicons name="checkmark" size={16} color={COLOR_MAROON} /> : null}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : null}
+      </Modal>
+
       <Modal
         visible={showDatePickerModal}
         transparent
@@ -850,7 +804,6 @@ export default function DaftarSesiScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Modal Month Nav */}
             <View style={styles.modalMonthNavRow}>
               <TouchableOpacity
                 onPress={() => {
@@ -881,7 +834,6 @@ export default function DaftarSesiScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Weekday Labels */}
             <View style={styles.modalWeekHeaderRow}>
               {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((day) => (
                 <Text key={day} style={styles.modalWeekHeaderDay}>
@@ -890,7 +842,6 @@ export default function DaftarSesiScreen() {
               ))}
             </View>
 
-            {/* Calendar Days Grid */}
             <View style={styles.modalDaysGrid}>
               {getMonthCalendarDays(
                 modalMonthRef.getFullYear(),
@@ -938,7 +889,6 @@ export default function DaftarSesiScreen() {
               })}
             </View>
 
-            {/* Footer Buttons */}
             <View style={styles.modalFooterRow}>
               <TouchableOpacity
                 style={styles.modalTodayBtn}
@@ -965,7 +915,6 @@ export default function DaftarSesiScreen() {
         </TouchableOpacity>
       </Modal>
 
-      {/* ================= 7. MODAL KELOLA SESI PRAKTIKUM ================= */}
       {activeModalSession && (
         <SessionDetailModal
           session={activeModalSession}
@@ -990,7 +939,6 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
 
-  /* ================= 1. HEADER DAFTAR SESI ================= */
   headerBackground: {
     width: '100%',
     backgroundColor: COLOR_MAROON,
@@ -1020,7 +968,6 @@ const styles = StyleSheet.create({
     width: s(40),
   },
 
-  /* ================= 2. CALENDAR STRIP (PERSIS JADWAL PRAKTIKAN) ================= */
   calendarCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(16),
@@ -1128,7 +1075,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
 
-  /* ================= 3. FILTER BAR (SEMUA, KELAS & STATUS) ================= */
   filterBarContainer: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1200,7 +1146,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 
-  /* ================= 4. LIST CONTAINER & CARDS ================= */
   listContainer: {
     paddingHorizontal: s(16),
     paddingTop: s(4),
@@ -1262,7 +1207,6 @@ const styles = StyleSheet.create({
     marginLeft: s(2),
   },
 
-  /* Card Grid Info 2 Kolom x 2 Baris */
   cardGridInfo: {
     marginTop: s(14),
     paddingTop: s(12),
@@ -1287,7 +1231,6 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
 
-  /* Empty State */
   emptyContainer: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -1320,7 +1263,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
-  /* ================= 5. MODAL FILTER ================= */
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.45)',
@@ -1378,8 +1320,29 @@ const styles = StyleSheet.create({
     color: COLOR_MAROON,
     fontWeight: '700',
   },
+  statusDropdownCard: {
+    position: 'absolute',
+    backgroundColor: COLOR_WHITE,
+    borderRadius: s(14),
+    borderWidth: 1,
+    borderColor: COLOR_BORDER,
+    padding: s(6),
+    gap: s(2),
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.12,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  statusDropdownItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: s(10),
+    paddingHorizontal: s(12),
+    borderRadius: s(10),
+  },
 
-  /* ================= 6. MODAL DATE PICKER ================= */
   datePickerModalCard: {
     width: '100%',
     maxWidth: s(350),

@@ -2,10 +2,6 @@ const fs = require('fs');
 const path = require('path');
 const { withAppBuildGradle, withDangerousMod } = require('expo/config-plugins');
 
-/**
- * Prevents Windows 260-char MAX_PATH Ninja/CMake failures for React Native C++ codegen
- * by using a short staging directory (C:/c on Windows) and capping CMAKE_OBJECT_PATH_MAX.
- */
 module.exports = function withShortCxxPath(config) {
   config = withDangerousMod(config, [
     'android',
@@ -35,7 +31,6 @@ module.exports = function withShortCxxPath(config) {
     const cmakeIncludeArg =
       '-DCMAKE_PROJECT_INCLUDE=${rootProject.projectDir.absolutePath.replace("\\\\", "/")}/short-obj-path.cmake';
 
-    // Inject arguments into defaultConfig
     contents = contents.replace(
       /buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL"[^\n]*\n/,
       (match) =>
@@ -46,7 +41,6 @@ module.exports = function withShortCxxPath(config) {
         `        }\n`
     );
 
-    // Inject externalNativeBuild.cmake inside android { ... }
     contents = contents.replace(
       /androidResources \{[\s\S]*?\n    \}\n\}/,
       (match) =>

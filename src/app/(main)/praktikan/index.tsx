@@ -37,9 +37,9 @@ import { usePraktikanNotifications } from '@/features/praktikan/use-praktikan-no
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Modern color tokens
 const COLOR_BG = "#FFFFFF";
 const COLOR_MAROON = "#64102A";
 const COLOR_TEXT_DARK = "#1E293B";
@@ -49,11 +49,12 @@ const COLOR_HADIR = "#16A34A";
 const COLOR_TERLAMBAT = "#D97706";
 const COLOR_IZIN = "#7C3AED";
 const COLOR_TIDAK_HADIR = "#DC2626";
+const COLOR_CLEAR_TEXT = "#15803D"; // banner tagihan saat tidak ada denda
 
 const RING_SIZE = s(112);
 const RING_STROKE = s(12);
 
-/** Diagram cincin komposisi presensi: tepat waktu, terlambat, izin, tidak hadir. */
+// Cincin persentase kehadiran
 function PresenceRing({
   hadir,
   terlambat,
@@ -76,7 +77,6 @@ function PresenceRing({
     { value: izin, color: COLOR_IZIN },
     { value: tidakHadir, color: COLOR_TIDAK_HADIR },
   ].filter((seg) => seg.value > 0);
-  // Celah kecil antar segmen agar batas warna terlihat jelas
   const gap = segments.length > 1 ? s(3) : 0;
 
   let offset = 0;
@@ -124,7 +124,6 @@ function PresenceRing({
   );
 }
 
-// Kartu sesi aktif (gaya beranda asprak), bisa digeser bila lebih dari satu
 const CARD_GAP = s(12);
 const CARD_WIDTH = SCREEN_WIDTH - s(32);
 
@@ -132,13 +131,11 @@ type ScheduledSession = { session: Session; schedule: Schedule };
 
 type MyPresence = {
   kind: MyAttendanceKind;
-  /** Label lengkap dari attendances, mis. "Terlambat 12 menit" */
   label: string;
   timeLabel: string;
   deadlineLabel: string;
 };
 
-/** Label singkat status presensi untuk kolom kecil di kartu sesi berlangsung. */
 const PRESENCE_SHORT_LABEL: Record<MyAttendanceKind, string> = {
   PRESENT: "Tepat waktu",
   LATE: "Terlambat",
@@ -155,12 +152,14 @@ const PRESENCE_ICON: Record<MyAttendanceKind, keyof typeof Ionicons.glyphMap> = 
   NONE: "person-outline",
 };
 
+// Format nama kelas
 function formatClassName(raw?: string) {
   const name = raw?.trim();
   if (!name) return "Kelas -";
   return /^kelas\b/i.test(name) ? name : `Kelas ${name}`;
 }
 
+// Format jam
 function formatClockTime(iso?: string) {
   if (!iso) return "--:--";
   const date = new Date(iso);
@@ -169,14 +168,15 @@ function formatClockTime(iso?: string) {
     : date.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false }).replace(".", ":");
 }
 
+// Ambil nama hari
 function getDayName(dateStr?: string) {
   if (!dateStr) return "";
   const days = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
-  // Tanggal kalender "YYYY-MM-DD" dibaca sebagai tanggal lokal (bukan UTC)
   const d = new Date(`${dateStr}T00:00:00`);
   return Number.isNaN(d.getTime()) ? "" : days[d.getDay()];
 }
 
+// Format waktu sesi
 function formatSessionTiming(
   dateStr?: string,
   startTime?: string,
@@ -189,7 +189,6 @@ function formatSessionTiming(
   }
   if (!dateStr) return time;
 
-  // "Hari ini"/"Besok" menurut tanggal WIB, sama dengan schedule.date (bukan UTC)
   const todayDateStr = toLocalDateKey();
   const tomorrowDateStr = addDaysToDateKey(todayDateStr, 1);
 
@@ -204,10 +203,12 @@ function formatSessionTiming(
   return `${dayName || "Mendatang"}, ${time}`.trim();
 }
 
+// Format mata uang
 function formatRupiah(amount: number) {
   return `Rp${amount.toLocaleString("id-ID")}`;
 }
 
+// Halaman beranda praktikan
 export default function PraktikanHomeScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
@@ -216,7 +217,6 @@ export default function PraktikanHomeScreen() {
   const { profile } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  // Waktu sekarang (diperbarui tiap menit) untuk menyaring sesi yang sudah lewat
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 60_000);
@@ -230,13 +230,11 @@ export default function PraktikanHomeScreen() {
     });
   }, [sessions, schedules]);
 
-  // Sesi Aktif: sesi yang sedang dibuka asprak (status OPEN), sama seperti beranda asprak
   const activeSessions = useMemo(
     () => scheduledSessions.filter((s) => s.session.status === "OPEN"),
     [scheduledSessions],
   );
 
-  // Sesi Berikutnya: belum dibuka & belum ditutup, dan jam selesainya belum lewat
   const upcomingSessions = useMemo(() => {
     const todayStr = toLocalDateKey(nowMs);
     return scheduledSessions
@@ -245,7 +243,6 @@ export default function PraktikanHomeScreen() {
           return false;
         }
         const endMs = s.session.endAt ? Date.parse(s.session.endAt) : Number.NaN;
-        // Sesi tanpa endAt (data lama) tetap memakai pembanding tanggal WIB
         return Number.isFinite(endMs) ? endMs > nowMs : s.schedule.date >= todayStr;
       })
       .sort((a, b) =>
@@ -255,22 +252,17 @@ export default function PraktikanHomeScreen() {
       );
   }, [scheduledSessions, nowMs]);
 
-  // Seluruh dokumen attendances milik praktikan, termasuk ABSENT & EXCUSED tanpa check-in
   const myAttendanceDocs = useMemo(() => {
     if (!profile) return [];
     return attendances.filter((a) => a.studentId === profile.id);
   }, [attendances, profile]);
 
-  // Status presensi milik praktikan sendiri untuk tiap sesi aktif.
-  // (Aturan Firestore hanya mengizinkan praktikan membaca presensinya sendiri,
-  //  jadi statistik satu kelas seperti di kartu asprak tidak tersedia di sini.)
   const myPresenceBySession = useMemo(() => {
     const map = new Map<string, MyPresence>();
     for (const item of activeSessions) {
       const status = getMyAttendanceStatus(
         findMyAttendance(myAttendanceDocs, item.session.id, profile?.id),
       );
-      // Batas tepat waktu = jam mulai + toleransi yang disalin server ke snapshot saat sesi dibuka
       const grace = item.session.snapshot?.gracePeriodMinutes;
       const deadline =
         typeof grace === "number" ? getOnTimeDeadline(item.schedule.startTime, grace) : "--:--";
@@ -297,11 +289,9 @@ export default function PraktikanHomeScreen() {
       const status = getMyAttendanceStatus(record);
       if (status.kind === "PRESENT") hadir += 1;
       else if (status.kind === "LATE") terlambat += 1;
-      // Hadir lalu izinnya disetujui (EXCUSED) dihitung sebagai izin, bukan hadir
       else if (status.kind === "EXCUSED") izin += 1;
       else if (status.kind === "ABSENT") tidakHadir += 1;
 
-      // Presensi terakhir: hanya check-in yang benar-benar hadir
       if (status.kind !== "PRESENT" && status.kind !== "LATE") return;
       const recDate = new Date(record.checkedInAt ?? "");
       if (Number.isNaN(recDate.getTime()) || (last && recDate <= last.recordedAt)) return;
@@ -312,7 +302,6 @@ export default function PraktikanHomeScreen() {
       last = { title: getClassTitle(schedule, "Praktikum"), recordedAt: recDate, isLate: status.kind === "LATE" };
     });
 
-    // Cadangan data lama: izin disetujui yang belum punya dokumen attendance
     izin += leaveRequests.filter(
       (l) => l.userId === profile?.id && l.status === "APPROVED" && !recordedSessionIds.has(l.sessionId),
     ).length;
@@ -330,11 +319,9 @@ export default function PraktikanHomeScreen() {
     isLate: boolean;
   } | null;
   const totalTercatat = hadirCount + terlambatCount + izinCount + tidakHadirCount;
-  // Persentase kehadiran = datang (tepat waktu + terlambat) dari seluruh pertemuan tercatat
   const kehadiranPercent =
     totalTercatat > 0 ? Math.round(((hadirCount + terlambatCount) / totalTercatat) * 100) : 0;
 
-  // Denda yang masih harus diurus (unpaid/pending, huruf kecil sesuai skema); 0 → banner tidak muncul
   const myUnpaidFines = useMemo(() => {
     if (!profile) return [];
     return fines.filter((f) => f.studentId === profile.id && isFineOpen(f.status));
@@ -346,6 +333,7 @@ export default function PraktikanHomeScreen() {
   }, [myUnpaidFines]);
   const hasUnpaidFines = unpaidFineCount > 0;
 
+  // Muat ulang data
   const onRefresh = () => {
     setRefreshing(true);
     setTimeout(() => {
@@ -353,24 +341,29 @@ export default function PraktikanHomeScreen() {
     }, 800);
   };
 
+  // Buka halaman riwayat
   const handleRiwayatPress = () => {
     router.push("/praktikan/riwayat" as Href);
   };
 
+  // Buka halaman tagihan
   const handleTagihanPress = () => {
     router.push("/praktikan/tagihan" as Href);
   };
 
   const { unreadCount: unreadNotificationCount } = usePraktikanNotifications();
 
+  // Buka halaman notifikasi
   const handleNotificationPress = () => {
     router.push("/praktikan/notifikasi" as Href);
   };
 
+  // Buka detail sesi
   const handleSessionPress = (sessionId: string) => {
     router.push(`/praktikan/${sessionId}` as Href);
   };
 
+  // Perbarui indikator geser
   const onActiveScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const index = Math.round(e.nativeEvent.contentOffset.x / (CARD_WIDTH + CARD_GAP));
     if (index !== activeIndex) setActiveIndex(index);
@@ -398,7 +391,6 @@ export default function PraktikanHomeScreen() {
           />
         }
       >
-        {/* ================= 1. HEADER DENGAN BG BATIK FULL ================= */}
         <View
           style={[
             styles.headerBackground,
@@ -432,8 +424,7 @@ export default function PraktikanHomeScreen() {
           </View>
         </View>
 
-        {/* ================= 2. BANNER PERINGATAN TAGIHAN DENDA (PALING ATAS, HANYA MUNCUL JIKA ADA) ================= */}
-        {hasUnpaidFines && (
+        {hasUnpaidFines ? (
           <TouchableOpacity
             style={styles.penaltyBannerCard}
             onPress={handleTagihanPress}
@@ -461,30 +452,29 @@ export default function PraktikanHomeScreen() {
 
             <Ionicons name="chevron-forward" size={18} color={COLOR_MAROON} />
           </TouchableOpacity>
+        ) : (
+          <TouchableOpacity
+            style={[styles.penaltyBannerCard, styles.clearBannerCard]}
+            onPress={handleTagihanPress}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel="Tidak ada tagihan. Lihat riwayat pembayaran"
+          >
+            <View style={styles.penaltyIconContainer}>
+              <Ionicons name="checkmark-circle-outline" size={26} color={COLOR_CLEAR_TEXT} />
+            </View>
+
+            <View style={styles.penaltyTextCol}>
+              <Text style={[styles.penaltyTitle, styles.clearBannerTitle]}>
+                Tidak ada tagihan
+              </Text>
+              <Text style={styles.penaltySubtitle}>Lihat riwayat pembayaran</Text>
+            </View>
+
+            <Ionicons name="chevron-forward" size={18} color={COLOR_CLEAR_TEXT} />
+          </TouchableOpacity>
         )}
 
-        {/* ================= 3. TOMBOL AKSI CEPAT: RIWAYAT & TAGIHAN ================= */}
-        <View style={styles.quickActionsRow}>
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={handleRiwayatPress}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="time-outline" size={22} color={COLOR_MAROON} />
-            <Text style={styles.actionCardText}>Riwayat</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={handleTagihanPress}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="card-outline" size={22} color={COLOR_MAROON} />
-            <Text style={styles.actionCardText}>Tagihan</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* ================= 3. SESI AKTIF (DESAIN SAMA DENGAN BERANDA ASPRAK) ================= */}
         {activeSessions.length === 0 ? (
           <View style={styles.emptyActiveCard}>
             <View style={styles.emptyActiveIcon}>
@@ -512,7 +502,6 @@ export default function PraktikanHomeScreen() {
                 const presence = myPresenceBySession.get(item.session.id);
                 const presenceKind: MyAttendanceKind = presence?.kind ?? "NONE";
                 const hasPresenceRecord = presenceKind !== "NONE";
-                // Lokasi dari rooms[session.roomId] (cadangan roomName/building), bukan nama kelas
                 const placeLabel = getPlaceLabel(
                   findSessionRoom(item.session, rooms),
                   item.schedule,
@@ -532,7 +521,6 @@ export default function PraktikanHomeScreen() {
                       </View>
                     </View>
 
-                    {/* Nama praktikum (courses.name) seperti kartu asprak; kelas di baris kedua */}
                     <Text style={styles.courseTitleText} numberOfLines={2}>
                       {item.schedule.courseName || "Praktikum"}
                     </Text>
@@ -556,7 +544,6 @@ export default function PraktikanHomeScreen() {
 
                     <View style={styles.activeCardDivider} />
 
-                    {/* Presensi milik praktikan sendiri */}
                     <View style={styles.attendanceHeaderRow}>
                       <Text style={styles.attendanceTitleText}>Presensi Kamu</Text>
                       <Text style={styles.attendanceFractionText}>
@@ -603,7 +590,6 @@ export default function PraktikanHomeScreen() {
                       </View>
                     </View>
 
-                    {/* Membuka halaman Detail Sesi Praktikum yang sudah ada */}
                     <TouchableOpacity
                       style={styles.detailBtn}
                       onPress={() => handleSessionPress(item.session.id)}
@@ -629,7 +615,6 @@ export default function PraktikanHomeScreen() {
           </>
         )}
 
-        {/* ================= 4. CARD: SESI BERIKUTNYA ================= */}
         <View style={styles.contentCard}>
           <View style={styles.cardHeaderRow}>
             <Ionicons name="calendar-outline" size={18} color={COLOR_MAROON} />
@@ -643,7 +628,6 @@ export default function PraktikanHomeScreen() {
           ) : (
             upcomingSessions.map((item, index) => {
               const isLast = index === upcomingSessions.length - 1;
-              // "Pertemuan N • Lab B": nomor dari sesi (tanpa angka contoh), ruangan dari rooms
               const roomName =
                 findSessionRoom(item.session, rooms)?.name || item.schedule.roomName;
               const metaLine = [getMeetingLabel(item.schedule.sessionNumber, ""), roomName]
@@ -656,7 +640,6 @@ export default function PraktikanHomeScreen() {
                     onPress={() => handleSessionPress(item.session.id)}
                     activeOpacity={0.7}
                   >
-                    {/* Modern Lab Flask Avatar */}
                     <View style={styles.flaskAvatar}>
                       <Ionicons
                         name={pickCourseIcon(item.schedule.courseName)}
@@ -696,7 +679,6 @@ export default function PraktikanHomeScreen() {
           )}
         </View>
 
-        {/* ================= 5. CARD: RINGKASAN PRESENSI ================= */}
         <View style={styles.contentCard}>
           <View style={styles.cardHeaderRow}>
             <Ionicons name="stats-chart-outline" size={18} color={COLOR_MAROON} />
@@ -710,7 +692,6 @@ export default function PraktikanHomeScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* Diagram cincin + legenda */}
           <TouchableOpacity
             style={styles.presenceHeroRow}
             onPress={handleRiwayatPress}
@@ -745,7 +726,6 @@ export default function PraktikanHomeScreen() {
             </View>
           </TouchableOpacity>
 
-          {/* Presensi terakhir */}
           {lastPresence ? (
             <View style={styles.lastPresenceRow}>
               <View style={styles.lastPresenceIcon}>
@@ -803,7 +783,6 @@ const styles = StyleSheet.create({
     paddingBottom: s(36),
   },
 
-  /* ================= 1. HEADER ================= */
   headerBackground: {
     width: "100%",
     backgroundColor: "#64102A",
@@ -858,36 +837,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= 2. TOMBOL AKSI CEPAT ================= */
-  quickActionsRow: {
-    flexDirection: "row",
-    paddingHorizontal: s(16),
-    gap: s(12),
-    marginTop: s(12),
-  },
-  actionCard: {
-    flex: 1,
-    height: s(60),
-    backgroundColor: "#FDF2F4",
-    borderWidth: 1,
-    borderColor: "#F8D2DB",
-    borderRadius: s(14),
-    alignItems: "center",
-    justifyContent: "center",
-    gap: s(3),
-    shadowColor: COLOR_MAROON,
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.03,
-    shadowRadius: 4,
-    elevation: 1,
-  },
-  actionCardText: {
-    fontSize: s(13.5),
-    fontWeight: "600",
-    color: COLOR_MAROON,
-  },
-
-  /* ================= 3. SESI AKTIF (identik activeSessionCard asprak) ================= */
   activeTrack: {
     paddingHorizontal: s(16),
     paddingTop: s(14),
@@ -1089,7 +1038,6 @@ const styles = StyleSheet.create({
     lineHeight: s(17),
   },
 
-  /* ================= 3, 4, 5. CARD CONTENT UMUM ================= */
   contentCard: {
     backgroundColor: "#FFFFFF",
     borderRadius: s(16),
@@ -1171,7 +1119,6 @@ const styles = StyleSheet.create({
     paddingVertical: s(6),
   },
 
-  /* ================= 5. CARD RINGKASAN PRESENSI ================= */
   cardLinkText: {
     fontSize: s(12.5),
     fontWeight: "700",
@@ -1297,7 +1244,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
-  /* ================= BANNER TAGIHAN DENDA ================= */
   penaltyBannerCard: {
     flexDirection: "row",
     alignItems: "center",
@@ -1335,5 +1281,13 @@ const styles = StyleSheet.create({
   penaltyAmount: {
     fontWeight: "700",
     color: COLOR_MAROON,
+  },
+  clearBannerCard: {
+    backgroundColor: "#F0FDF4",
+    borderColor: "#BBF7D0",
+    shadowColor: COLOR_CLEAR_TEXT,
+  },
+  clearBannerTitle: {
+    color: COLOR_CLEAR_TEXT,
   },
 });

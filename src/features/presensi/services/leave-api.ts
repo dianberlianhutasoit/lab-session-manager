@@ -2,12 +2,27 @@ import { firebaseAuth } from '@/services/firebase';
 import type { LeaveRequest } from '@/types';
 import { Platform } from 'react-native';
 
+const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+
+type LeaveAttachmentMime = 'application/pdf' | 'image/jpeg' | 'image/png';
+
 export interface LeaveAttachmentInput {
   name: string;
   size: number;
-  blob: Blob;
+  mimeType: LeaveAttachmentMime;
+  uri?: string;
+  blob?: Blob;
 }
 
+// Deteksi jenis lampiran
+function detectAttachmentMime(bytes: Uint8Array): LeaveAttachmentMime | undefined {
+  const header = Array.from(bytes.subarray(0, 8), value => value.toString(16).padStart(2, '0')).join('');
+  return header.startsWith('255044462d') ? 'application/pdf'
+    : header.startsWith('ffd8ff') ? 'image/jpeg'
+    : header === '89504e470d0a1a0a' ? 'image/png' : undefined;
+}
+
+// Pilih lampiran izin
 export async function pickLeaveAttachment(): Promise<LeaveAttachmentInput | null> {
   const { getDocumentAsync } = await import('expo-document-picker');
   const result = await getDocumentAsync({
@@ -18,26 +33,49 @@ export async function pickLeaveAttachment(): Promise<LeaveAttachmentInput | null
   if (result.canceled) return null;
   const asset = result.assets[0];
   if (!asset) return null;
-  const blob = Platform.OS === 'web' ? asset.file : new (await import('expo-file-system')).File(asset.uri);
-  if (!blob || blob.size < 1 || blob.size > 5 * 1024 * 1024) {
+
+  let size: number;
+  let header: Uint8Array;
+  let blob: Blob | undefined;
+  if (Platform.OS === 'web') {
+    blob = asset.file;
+    size = blob?.size ?? 0;
+    header = blob && size > 0 ? new Uint8Array(await blob.slice(0, 8).arrayBuffer()) : new Uint8Array();
+  } else {
+    const { File, FileMode } = await import('expo-file-system');
+    const file = new File(asset.uri);
+    size = file.size ?? asset.size ?? 0;
+    if (size > 0) {
+      const handle = file.open(FileMode.ReadOnly);
+      try {
+        header = await handle.readBytes(8);
+      } finally {
+        handle.close();
+      }
+    } else {
+      header = new Uint8Array();
+    }
+  }
+
+  if (size < 1 || size > MAX_ATTACHMENT_BYTES) {
     throw new Error('Pilih lampiran dengan ukuran maksimal 5 MB.');
   }
-  const bytes = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
-  const header = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
-  const mime = header.startsWith('255044462d') ? 'application/pdf'
-    : header.startsWith('ffd8ff') ? 'image/jpeg'
-    : header === '89504e470d0a1a0a' ? 'image/png' : undefined;
+  const mime = detectAttachmentMime(header);
   if (!mime || (asset.mimeType && asset.mimeType !== 'application/octet-stream' && asset.mimeType !== mime)) {
     throw new Error('Isi lampiran harus berupa PDF, JPG, atau PNG yang valid.');
   }
-  return { name: asset.name, size: blob.size, blob: blob.slice(0, blob.size, mime) };
+  return Platform.OS === 'web' && blob
+    ? { name: asset.name, size, mimeType: mime, blob: blob.slice(0, size, mime) }
+    : { name: asset.name, size, mimeType: mime, uri: asset.uri };
 }
 
+// Format ukuran lampiran
 export function formatLeaveAttachmentSize(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB`
     : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+// Ambil akses server
 async function leaveAccess() {
   const baseUrl = process.env.EXPO_PUBLIC_PAYMENT_API_URL?.trim().replace(/\/+$/, '');
   const user = firebaseAuth?.currentUser;
@@ -45,16 +83,29 @@ async function leaveAccess() {
   return { url: `${baseUrl}/api/attendance/leave-requests`, authorization: `Bearer ${await user.getIdToken()}` };
 }
 
+// Ajukan izin praktikan
 export async function submitLeaveRequest(input: Pick<LeaveRequest, 'sessionId' | 'reason' | 'category' | 'sentiment' | 'aiAnalysis'>,
   attachment?: LeaveAttachmentInput): Promise<LeaveRequest> {
   const { url, authorization } = await leaveAccess();
   const form = attachment ? new FormData() : undefined;
   if (form && attachment) {
     form.append('data', JSON.stringify({ ...input, attachmentName: attachment.name }));
-    form.append('attachment', attachment.blob, attachment.name);
+    if (attachment.blob) {
+      form.append('attachment', attachment.blob, attachment.name);
+    } else if (attachment.uri) {
+      const { File } = await import('expo-file-system');
+      const fileUri = attachment.uri;
+      form.append('attachment', {
+        name: attachment.name,
+        type: attachment.mimeType,
+        // Baca isi file
+        bytes: () => new File(fileUri).bytes(),
+      } as unknown as Blob);
+    } else {
+      throw new Error('Lampiran tidak dapat dibaca. Pilih ulang file.');
+    }
   }
-  const request = form && Platform.OS !== 'web' ? (await import('expo/fetch')).fetch : fetch;
-  const response = await request(url, {
+  const response = await fetch(url, {
     method: 'POST',
     headers: { ...(!form ? { 'Content-Type': 'application/json' } : {}), Authorization: authorization },
     body: form ?? JSON.stringify(input),
@@ -65,6 +116,7 @@ export async function submitLeaveRequest(input: Pick<LeaveRequest, 'sessionId' |
   return payload as LeaveRequest;
 }
 
+// Buka lampiran izin
 export async function openLeaveAttachment(leave: Pick<LeaveRequest, 'id' | 'attachmentPath' | 'attachmentName'>) {
   if (!leave.attachmentPath) throw new Error('File asli tidak tersedia untuk lampiran lama ini.');
   const { url, authorization } = await leaveAccess();

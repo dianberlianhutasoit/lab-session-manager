@@ -15,6 +15,7 @@ import { setupNotificationListeners } from "@/services/notification-service";
 
 SplashScreen.preventAutoHideAsync();
 
+// Tata letak utama
 export default function RootLayout() {
   const colorScheme = useColorScheme();
   useEffect(() => {
@@ -37,7 +38,6 @@ export default function RootLayout() {
               <Stack.Screen name="(main)" />
               <Stack.Screen name="(aslab)" />
             </Stack>
-            {/* Modal konfirmasi buka/tutup sesi (dipakai confirmSessionStatusChange) */}
             <SessionStatusConfirmHost />
           </SessionProvider>
         </AuthProvider>

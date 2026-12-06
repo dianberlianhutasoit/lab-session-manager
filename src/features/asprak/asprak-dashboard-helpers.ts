@@ -33,9 +33,7 @@ export interface LeaveActionEvaluation {
   fineNoticeMessage: string | null;
 }
 
-/**
- * Mengembalikan hanya sesi yang ditugaskan kepada Asprak tertentu (`asprakId` / `assistantId`).
- */
+// Saring sesi asprak
 export function filterSessionsForAsprak<
   T extends Pick<Session, "assistantId" | "asprakId">
 >(sessions: T[], asprakId?: string | null): T[] {
@@ -46,9 +44,7 @@ export function filterSessionsForAsprak<
   );
 }
 
-/**
- * Memastikan hanya Asprak yang ditugaskan pada sesi tersebut yang berhak mengelolanya.
- */
+// Cek asprak sesi
 export function isAsprakAssignedToSession(
   session?: Pick<Session, "assistantId" | "asprakId" | "substituteAsprakId"> | null,
   asprakId?: string | null
@@ -58,12 +54,7 @@ export function isAsprakAssignedToSession(
   return (session.asprakId || session.assistantId) === normalizedId || session.substituteAsprakId === normalizedId;
 }
 
-/**
- * Menormalkan status sesi menjadi kontrak Sprint 4:
- * `SCHEDULED` | `OPEN` | `CLOSED`.
- * Sesi legacy dengan `status === 'CLOSED'` yang belum pernah dibuka (`!openedAt`)
- * diperlakukan sebagai `SCHEDULED`.
- */
+// Ambil status efektif
 export function getEffectiveSessionStatus(
   session: Pick<Session, "openedAt" | "closedAt"> & { status: string }
 ): Sprint4SessionStatus {
@@ -75,10 +66,7 @@ export function getEffectiveSessionStatus(
   return "CLOSED";
 }
 
-/**
- * Menyusun daftar monitoring kehadiran praktikan pada suatu sesi secara real-time
- * dari koleksi `attendances`, `fines`, `leave_requests`, `labMembers`, dan `users`.
- */
+// Susun daftar presensi
 export function buildSessionAttendanceRoster(params: {
   session: Pick<Session, "id" | "labId" | "startAt" | "createdAt" | "openedAt" | "closedAt" | "rosterSnapshot"> & { status: string };
   attendanceDocs: AttendanceDoc[];
@@ -106,7 +94,6 @@ export function buildSessionAttendanceRoster(params: {
   const sessionFines = fines.filter((f) => f.sessionId === session.id);
   const sessionLeaves = leaveRequests.filter((l) => l.sessionId === session.id);
 
-  // Prioritaskan anggota lab dari `labMembers` jika tersedia untuk lab sesi ini
   const enrolledLabMemberIds = session.labId
     ? new Set(
         labMembers
@@ -138,7 +125,6 @@ export function buildSessionAttendanceRoster(params: {
     practitionerMap.set(user.id, user);
   }
 
-  // Pastikan mahasiswa yang sudah memiliki check-in, izin, atau denda tetap muncul
   const relevantIds = new Set<string>(session.rosterSnapshot ?? practitionerMap.keys());
   sessionAttDocs.forEach((a) => relevantIds.add(a.studentId));
   legacyRecords.forEach((r) => relevantIds.add(r.userId));
@@ -208,10 +194,7 @@ export function buildSessionAttendanceRoster(params: {
   });
 }
 
-/**
- * Mengevaluasi apakah Asprak berhak melakukan Approve/Reject pada pengajuan izin,
- * serta menyiapkan informasi status denda (`unpaid`, `pending`, `paid`, `waived`).
- */
+// Cek aksi izin
 export function evaluateLeaveActionState(params: {
   request: Pick<LeaveRequest, "status">;
   relatedFine?: FineDoc | null;
@@ -295,6 +278,7 @@ export function evaluateLeaveActionState(params: {
     fineNoticeMessage,
   };
 }
+// Alasan sesi terkunci
 export function getSessionOpenBlockReason(
   session: { status: string; startAt?: string; endAt?: string }, now: number,
 ): string | null {
@@ -313,6 +297,7 @@ export function getSessionOpenBlockReason(
   return null;
 }
 
+// Cek dalam jadwal
 export function isSessionWithinSchedule(session: { startAt?: string; endAt?: string }, now: number): boolean {
   return Date.parse(session.startAt ?? '') <= now && now < Date.parse(session.endAt ?? '');
 }

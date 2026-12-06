@@ -22,6 +22,7 @@ import {
 } from '@/features/asprak/asprak-dashboard-helpers';
 import { resolveSessionConfigSnapshotOptional } from '@/features/asprak/services/session-snapshot-helpers';
 import { findLabForRoom } from '@/utils/attendance-location';
+import { formatClassTitle } from '@/utils/class-title';
 import type { FineStatus, SessionStatusLog, User } from '@/types';
 import { confirmSessionStatusChange } from './session-card';
 import { SessionStatusBadge } from './session-status-badge';
@@ -39,6 +40,7 @@ interface SessionDetailModalProps {
   onEditSession?: (session: SessionWithDetails) => void;
 }
 
+// Format jam presensi
 function formatCheckInTime(iso?: string): string {
   if (!iso) return '-';
   const parsed = new Date(iso);
@@ -49,6 +51,7 @@ function formatCheckInTime(iso?: string): string {
   })} WIB`;
 }
 
+// Ambil gaya denda
 function getFineBadgeMeta(status: FineStatus): {
   label: string;
   bg: string;
@@ -72,6 +75,7 @@ function getFineBadgeMeta(status: FineStatus): {
   }
 }
 
+// Modal detail sesi
 export function SessionDetailModal({
   session,
   visible,
@@ -153,11 +157,13 @@ export function SessionDetailModal({
   const relatedLab =
     (session.labId ? getLabById(session.labId) : undefined) ??
     findLabForRoom(labs, schedule?.room);
+  const placeBuilding = schedule?.building || relatedLab?.building;
   const configSnapshot = resolveSessionConfigSnapshotOptional(
     relatedLab,
     session.snapshot
   );
 
+  // Ubah status terkonfirmasi
   const handleToggleWithConfirmation = () => {
     if (!isAuthorized) return;
     confirmSessionStatusChange({
@@ -177,7 +183,6 @@ export function SessionDetailModal({
       <View style={styles.overlay}>
         <Pressable style={styles.backdrop} onPress={onClose} />
         <View style={styles.modalContent}>
-          {/* Header */}
           <View style={styles.header}>
             <Pressable onPress={onClose} style={styles.backButton}>
               <Feather name="arrow-left" size={18} color={LaboraColors.primary} />
@@ -191,19 +196,22 @@ export function SessionDetailModal({
           </View>
 
           <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
-            {/* Course Title & Room Details */}
             <View style={styles.courseHeader}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <ThemedText style={[styles.courseTitle, { flex: 1 }]}>
-                  {relatedCourse?.name ?? schedule?.title ?? 'Sesi Praktikum'}
+                  {formatClassTitle(
+                    relatedCourse?.name ?? schedule?.courseName,
+                    schedule?.className,
+                    'Sesi Praktikum'
+                  )}
                 </ThemedText>
                 <SessionStatusBadge status={effectiveStatus} size="small" isUpdating={isUpdating} />
               </View>
               <View style={styles.metaRow}>
                 <Feather name="map-pin" size={13} color={LaboraColors.primary} />
                 <ThemedText style={styles.metaText}>
-                  {relatedLab?.name ?? schedule?.room ?? 'Lab belum ditentukan'}
-                  {relatedLab?.building ? ` • ${relatedLab.building}` : ''}
+                  {schedule?.roomName || 'Lab belum ditentukan'}
+                  {placeBuilding && placeBuilding !== schedule?.roomName ? ` • ${placeBuilding}` : ''}
                 </ThemedText>
               </View>
               <View style={styles.metaRow}>
@@ -227,7 +235,6 @@ export function SessionDetailModal({
               </View>
             </View>
 
-            {/* Kendali Sesi & Presensi */}
             <View style={styles.controlCard}>
               <View style={styles.controlHeaderRow}>
                 <ThemedText style={styles.controlHeading}>Kendali Sesi Real-Time</ThemedText>
@@ -292,7 +299,6 @@ export function SessionDetailModal({
               {isAuthorized && openBlockReason && <ThemedText type="small">{openBlockReason}</ThemedText>}
             </View>
 
-            {/* Ringkasan Kehadiran */}
             <View style={styles.summaryCard}>
               <View style={styles.summaryHeaderRow}>
                 <ThemedText style={styles.summaryHeading}>Monitoring Kehadiran</ThemedText>
@@ -307,12 +313,10 @@ export function SessionDetailModal({
                 </View>
               </View>
 
-              {/* Progress bar */}
               <View style={styles.progressBarTrack}>
                 <View style={[styles.progressBarFill, { width: `${Math.min(100, tingkatHadirPct)}%` }]} />
               </View>
 
-              {/* 4 Mini boxes */}
               <View style={styles.fourBoxGrid}>
                 <View style={styles.statBox}>
                   <ThemedText style={styles.statBoxNumber}>{presentCount}</ThemedText>
@@ -335,7 +339,6 @@ export function SessionDetailModal({
               </View>
             </View>
 
-            {/* Search Input */}
             <View style={styles.searchBox}>
               <Feather name="search" size={16} color={LaboraColors.textMuted} />
               <TextInput
@@ -347,7 +350,6 @@ export function SessionDetailModal({
               />
             </View>
 
-            {/* Filter Pills */}
             <View style={styles.filterPillsRow}>
               <Pressable
                 onPress={() => setSelectedFilter('ALL')}
@@ -379,7 +381,6 @@ export function SessionDetailModal({
               </Pressable>
             </View>
 
-            {/* Daftar Kehadiran Real-Time */}
             <View style={styles.studentListSection}>
               <View style={styles.listHeaderRow}>
                 <ThemedText style={styles.listSectionTitle}>DAFTAR PRAKTIKAN REAL-TIME</ThemedText>
@@ -495,7 +496,6 @@ export function SessionDetailModal({
             </View>
           </ScrollView>
 
-          {/* Action Footer */}
           <View style={styles.footer}>
             <Pressable style={styles.secondaryActionBtn} onPress={() => setShowQRModal(true)}>
               <Feather name="maximize-2" size={16} color={LaboraColors.primary} style={{ marginRight: 6 }} />
@@ -601,7 +601,6 @@ const styles = StyleSheet.create({
     gap: 14,
   },
 
-  /* Course info */
   courseHeader: {
     backgroundColor: LaboraColors.card,
     borderRadius: 18,
@@ -634,7 +633,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
 
-  /* Control Card */
   controlCard: {
     backgroundColor: LaboraColors.card,
     borderRadius: 18,
@@ -727,7 +725,6 @@ const styles = StyleSheet.create({
     color: LaboraColors.textMuted,
   },
 
-  /* Summary */
   summaryCard: {
     backgroundColor: LaboraColors.card,
     borderRadius: 18,
@@ -811,7 +808,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 
-  /* Search */
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -829,7 +825,6 @@ const styles = StyleSheet.create({
     color: LaboraColors.textPrimary,
   },
 
-  /* Filter pills */
   filterPillsRow: {
     flexDirection: 'row',
     gap: 8,
@@ -857,7 +852,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 
-  /* Student List */
   studentListSection: {
     gap: 10,
   },
@@ -1009,7 +1003,6 @@ const styles = StyleSheet.create({
     color: LaboraColors.primary,
   },
 
-  /* Footer */
   footer: {
     flexDirection: 'row',
     padding: Spacing.four,

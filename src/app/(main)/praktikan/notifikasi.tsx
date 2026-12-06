@@ -23,9 +23,9 @@ import {
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Color tokens matching existing brand system
 const COLOR_BG = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
 const COLOR_TEXT_DARK = '#1E293B';
@@ -35,6 +35,7 @@ type FilterType = 'semua' | 'unread' | 'read';
 type NotificationCategory = PraktikanNotificationCategory;
 type NotificationItem = PraktikanNotificationItem;
 
+// Format waktu relatif
 function formatTimeAgo(dateStr?: string) {
   if (!dateStr) return 'Baru saja';
   try {
@@ -56,6 +57,7 @@ function formatTimeAgo(dateStr?: string) {
   }
 }
 
+// Halaman notifikasi praktikan
 export default function PraktikanNotifikasiScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
@@ -63,8 +65,6 @@ export default function PraktikanNotifikasiScreen() {
   const [filter, setFilter] = useState<FilterType>('semua');
   const [refreshing, setRefreshing] = useState(false);
 
-  // Sumber notifikasi (K2 opsi b): koleksi `notifications` dari server untuk denda/pembayaran,
-  // ditambah notifikasi turunan sesi dibuka & status izin; status dibaca tersimpan permanen.
   const {
     notifications,
     unreadCount,
@@ -74,7 +74,6 @@ export default function PraktikanNotifikasiScreen() {
     error,
   } = usePraktikanNotifications();
 
-  // Filter notifikasi sesuai tab aktif
   const filteredNotifications = useMemo(() => {
     if (filter === 'unread') {
       return notifications.filter((n) => !n.isRead);
@@ -85,12 +84,13 @@ export default function PraktikanNotifikasiScreen() {
     return notifications;
   }, [notifications, filter]);
 
+  // Muat ulang data
   const onRefresh = () => {
     setRefreshing(true);
     void refresh().finally(() => setRefreshing(false));
   };
 
-  // Tandai satu notifikasi sebagai telah dibaca & navigasi opsional
+  // Buka notifikasi terpilih
   const handleNotificationPress = (item: NotificationItem) => {
     markAsRead(item);
 
@@ -99,7 +99,7 @@ export default function PraktikanNotifikasiScreen() {
     }
   };
 
-  // Tandai semua notifikasi telah dibaca
+  // Tandai semua dibaca
   const handleMarkAllAsRead = () => {
     if (unreadCount === 0) {
       Alert.alert('Notifikasi', 'Semua notifikasi telah dibaca');
@@ -109,7 +109,7 @@ export default function PraktikanNotifikasiScreen() {
     markAllAsRead();
   };
 
-  // Helper render ikon dan background berdasarkan kategori notifikasi
+  // Tampilkan ikon kategori
   const renderCategoryIcon = (category: NotificationCategory) => {
     switch (category) {
       case 'sesi':
@@ -150,7 +150,6 @@ export default function PraktikanNotifikasiScreen() {
       <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* ================= 1. HEADER BATIK DENGAN TOMBOL BACK & ACTION ================= */}
       <View
         style={[
           styles.headerBackground,
@@ -188,7 +187,6 @@ export default function PraktikanNotifikasiScreen() {
         </View>
       </View>
 
-      {/* ================= 2. FILTER PILLS (SEMUA, BELUM DIBACA, DIBACA) ================= */}
       <View style={styles.filterPillsRow}>
         <TouchableOpacity
           style={[
@@ -245,7 +243,6 @@ export default function PraktikanNotifikasiScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* ================= 3. KONTEN DAFTAR NOTIFIKASI ================= */}
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -287,10 +284,8 @@ export default function PraktikanNotifikasiScreen() {
                     onPress={() => handleNotificationPress(item)}
                     activeOpacity={0.7}
                   >
-                    {/* Icon Avatar */}
                     {renderCategoryIcon(item.category)}
 
-                    {/* Konten Notifikasi */}
                     <View style={styles.textContentCol}>
                       <Text style={styles.notifTitle} numberOfLines={1}>
                         {item.title}
@@ -305,13 +300,11 @@ export default function PraktikanNotifikasiScreen() {
                       </Text>
                     </View>
 
-                    {/* Unread Indicator Dot */}
                     <View style={styles.indicatorCol}>
                       {!item.isRead && <View style={styles.unreadDot} />}
                     </View>
                   </TouchableOpacity>
 
-                  {/* Garis Pemisah Antar Daftar (Tanpa Border) */}
                   {!isLast && <View style={styles.listDivider} />}
                 </React.Fragment>
               );
@@ -329,7 +322,6 @@ const styles = StyleSheet.create({
     backgroundColor: COLOR_BG,
   },
 
-  /* ================= HEADER ================= */
   headerBackground: {
     width: '100%',
     backgroundColor: COLOR_MAROON,
@@ -359,7 +351,6 @@ const styles = StyleSheet.create({
     borderRadius: s(12),
   },
 
-  /* ================= FILTER PILLS ================= */
   filterPillsRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -391,7 +382,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 
-  /* ================= SCROLL & LIST ================= */
   scrollContent: {
     paddingHorizontal: s(16),
     paddingTop: s(8),
@@ -426,7 +416,6 @@ const styles = StyleSheet.create({
     marginHorizontal: s(8),
   },
 
-  /* ================= AVATAR ICONS ================= */
   iconAvatar: {
     width: s(38),
     height: s(38),
@@ -446,7 +435,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#FEE2E2',
   },
 
-  /* ================= TEXT CONTENT ================= */
   textContentCol: {
     flex: 1,
     paddingRight: s(6),
@@ -472,7 +460,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= UNREAD INDICATOR ================= */
   indicatorCol: {
     width: s(16),
     alignItems: 'center',
@@ -493,7 +480,6 @@ const styles = StyleSheet.create({
     marginBottom: s(10),
   },
 
-  /* ================= EMPTY STATE ================= */
   emptyContainer: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(16),

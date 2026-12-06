@@ -57,12 +57,16 @@ const objects = new Map();
 let failAttachmentSave = false;
 getStorage().bucket = name => {
   assert.equal(name, 'demo-labora.example');
+  // Tiruan file storage
   return { file: path => ({
+    // Tiruan simpan file
     save: async bytes => {
       objects.set(path, Buffer.from(bytes));
       if (failAttachmentSave) throw new Error('Mock upload interrupted');
     },
+    // Tiruan unduh file
     download: async () => [objects.get(path)],
+    // Tiruan hapus file
     delete: async () => objects.delete(path),
   }) };
 };
@@ -73,6 +77,7 @@ const refs = [];
 const users = [];
 const activeToken = `ExpoPushToken[test-${suffix}]`;
 
+// Simpan dokumen uji
 async function put(collection, id, data) {
   const ref = db.collection(collection).doc(id);
   refs.push(ref);
@@ -80,6 +85,7 @@ async function put(collection, id, data) {
   return ref;
 }
 
+// Buat pengguna uji
 async function user(role) {
   const email = `${randomUUID()}@labora.test`;
   const response = await realFetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo', {
@@ -94,6 +100,7 @@ async function user(role) {
   return { uid, idToken };
 }
 
+// Kirim permintaan POST
 async function post(path, data, actor) {
   return realFetch(baseUrl + path, {
     method: 'POST',
@@ -104,6 +111,7 @@ async function post(path, data, actor) {
 
 const fsRoot = 'projects/demo-labora/databases/(default)/documents';
 const fsUrl = 'http://127.0.0.1:8080/v1/' + fsRoot;
+// Ubah field Firestore
 function field(value) {
   if (typeof value === 'string') return { stringValue: value };
   if (typeof value === 'boolean') return { booleanValue: value };
@@ -111,12 +119,14 @@ function field(value) {
   if (typeof value === 'number') return { doubleValue: value };
   return { mapValue: { fields: Object.fromEntries(Object.entries(value).map(([k, v]) => [k, field(v)])) } };
 }
+// Susun operasi tulis
 function write(collection, id, data, edit = false) {
   const ref = db.collection(collection).doc(id);
   refs.push(ref);
   return { update: { name: fsRoot + '/' + ref.path, fields: field(data).mapValue.fields },
     ...(edit ? { updateMask: { fieldPaths: Object.keys(data) } } : { currentDocument: { exists: false } }) };
 }
+// Panggil sebagai klien
 async function asClient(actor, endpoint, body) {
   return realFetch(fsUrl + endpoint, {
     method: body ? 'POST' : 'GET',
@@ -124,10 +134,12 @@ async function asClient(actor, endpoint, body) {
     body: body && JSON.stringify(body),
   });
 }
+// Kirim batch tulis
 async function commit(actor, ...writes) {
   const response = await asClient(actor, ':commit', { writes });
   assert.equal(response.status, 200, await response.text());
 }
+// Kueri data sesi
 async function querySessions(actor, key, value) {
   const response = await asClient(actor, ':runQuery', { structuredQuery: {
     from: [{ collectionId: 'sessions' }],
@@ -161,6 +173,7 @@ try {
   await commit(aslabCreator,
     write('labMembers', `${labId}_${asprak.uid}`, { labId, userId: asprak.uid, role: 'asprak', isActive: true, assignedAt: changedAt }),
     write('labMembers', `${labId}_${student.uid}`, { labId, userId: student.uid, role: 'praktikan', isActive: true, assignedAt: changedAt }));
+  // Susun data keanggotaan
   const membership = (actor, role) => ({ labId, userId: actor.uid, role, isActive: true, assignedAt: changedAt });
   await commit(aslabCreator,
     write('labMembers', `${labId}_${substitute.uid}`, membership(substitute, 'asprak')),
@@ -170,7 +183,9 @@ try {
     startAt: new Date(Date.now() + 20 * 60_000).toISOString(),
     endAt: new Date(Date.now() + 40 * 60_000).toISOString(), edit: false,
   };
+  // Simpan jadwal sesi
   const save = (input, actor = aslabCreator) => post('/api/sessions/schedule', input, actor);
+  // Ubah status sesi
   const change = (status, actor) => post('/api/sessions/transition', { sessionId, status }, actor);
   const duplicate = await Promise.all([save(schedule), save(schedule)]);
   assert.deepEqual(duplicate.map(response => response.status).sort(), [200, 409]);
@@ -179,6 +194,7 @@ try {
   assert.equal(await querySessions(student, 'labId', labId), 1);
   assert.equal((await asClient(outsider, '/sessions/' + sessionId)).status, 403);
   assert.equal((await save({ ...schedule, edit: true }, aslabOperator)).status, 200);
+  // Geser waktu
   const shift = (value, ms) => new Date(Date.parse(value) + ms).toISOString();
   const past = { ...schedule, startAt: shift(schedule.startAt, -86400000), endAt: shift(schedule.endAt, -86400000) };
   assert.equal((await save({ ...past, sessionNumber: 2 })).status, 409);
@@ -209,8 +225,10 @@ try {
   assert.deepEqual(competing.map(response => response.status).sort(), [200, 409]);
   const secondId = (await competing.find(response => response.ok).json()).id;
   assert.equal((await save({ ...schedule, edit: true, endAt: next.endAt })).status, 409);
+  // Kirim pengajuan izin
   const submitLeave = (id, actor) => post('/api/attendance/leave-requests',
     { sessionId: id, category: 'SAKIT', reason: 'Pengajuan izin fixture emulator' }, actor);
+  // Kirim lampiran izin
   const submitAttachment = (id, bytes, type, name = 'bukti.dat') => {
     const form = new FormData();
     form.append('data', JSON.stringify({ sessionId: id, category: 'SAKIT', reason: 'Bukti izin fixture emulator' }));
@@ -241,6 +259,7 @@ try {
     assert.equal(leave.attachmentMimeType, mime);
     assert.equal(leave.attachmentSize, bytes.length);
     assert.deepEqual(objects.get(leave.attachmentPath), bytes);
+    // Unduh lampiran izin
     const download = actor => realFetch(baseUrl + `/api/attendance/leave-requests/${leave.id}/attachment`, {
       headers: { Authorization: `Bearer ${actor.idToken}` },
     });
@@ -266,6 +285,7 @@ try {
   await commit(aslabCreator, write('rooms', destination, {
     name: 'Ruangan Pindah', building: 'Gedung Uji', ...geo, isActive: true, createdAt: changedAt,
   }));
+  // Pindah ruangan kelas
   const move = () => post('/api/sessions/move-lab', { labId, roomId: destination }, aslabOperator);
   const reservedId = `reserved-${suffix}`;
   const reserved = await put('sessions', reservedId, {
@@ -277,12 +297,10 @@ try {
   assert.equal((await move()).status, 200);
   assert.equal((await db.collection('sessions').doc(secondId).get()).data().roomId, destination);
 
-  // Soft delete sesi (CANCELLED): hanya Aslab, hanya SCHEDULED, dengan pemeriksaan dependensi
+  // Batalkan sesi
   const cancel = (id, actor) => post('/api/sessions/cancel', { sessionId: id }, actor);
-  // secondId memiliki izin PENDING dari praktikan, sehingga tidak boleh dibatalkan
   assert.equal((await cancel(secondId, aslabOperator)).status, 409);
   assert.equal((await db.collection('sessions').doc(secondId).get()).data().status, 'SCHEDULED');
-  // Sesi cadangan memakai nomor pertemuan yang tidak dipakai secondId
   const spareNumber = secondId.endsWith('_p2') ? 3 : 2;
   const spare = { ...next, sessionNumber: spareNumber, roomId: destination,
     startAt: new Date(Date.parse(next.endAt) + 60_000).toISOString(),
@@ -304,7 +322,6 @@ try {
   assert.equal((await cancel(spareId, aslabOperator)).status, 200);
   assert.equal((await post('/api/sessions/transition', { sessionId: spareId, status: 'OPEN' }, asprak)).status, 409);
   assert.equal((await submitLeave(spareId, student)).status, 409);
-  // Izin ditolak bila waktu kelas sudah berakhir walau status masih OPEN
   const endedSession = `session-ended-${suffix}`;
   await put('sessions', endedSession, {
     labId, roomId, asprakId: asprak.uid, status: 'OPEN',
@@ -314,7 +331,6 @@ try {
   const endedLeave = await submitLeave(endedSession, student);
   assert.equal(endedLeave.status, 409);
   assert.match((await endedLeave.json()).error, /sudah berakhir/);
-  // Izin ditolak untuk pertemuan lebih dari 7 hari ke depan
   const farSession = `session-far-${suffix}`;
   await put('sessions', farSession, {
     labId, roomId, asprakId: asprak.uid, status: 'SCHEDULED',
@@ -325,7 +341,6 @@ try {
   assert.equal(farLeave.status, 409);
   assert.match((await farLeave.json()).error, /7 hari/);
   assert.equal((await db.collection('leave_requests').where('sessionId', 'in', [endedSession, farSession]).get()).size, 0);
-  // Nomor pertemuan yang dibatalkan dapat dijadwalkan ulang; field pembatalan hilang
   const rescheduled = await save(spare);
   assert.equal(rescheduled.status, 200, await rescheduled.clone().text());
   const restored = (await db.collection('sessions').doc(spareId).get()).data();
@@ -358,6 +373,7 @@ try {
     assert.equal((await post('/api/push/event', pushEvent, substitute)).status, 204);
   }
   const jobs = db.collection('push_jobs');
+  // Ambil antrean push
   const listJobs = async (uid) => (await jobs.where('userId', '==', uid).get()).docs;
   assert.equal((await listJobs(student.uid)).length, 1);
   assert.equal((await listJobs(outsider.uid)).length, 0);
@@ -369,7 +385,9 @@ try {
   }
   assert.equal((await listJobs(student.uid)).length, 2);
 
+  // Kirim aksi QR
   const qrPost = (action, id, actor) => post(`/api/sessions/qr/${action}`, { sessionId: id }, actor);
+  // Ambil kode QR
   const qrGet = (id, actor) => realFetch(baseUrl + `/api/sessions/qr/${id}`, {
     headers: { Authorization: `Bearer ${actor.idToken}` },
   });
@@ -436,11 +454,9 @@ try {
   assert.equal((await post('/api/push/event', leaveEvent, asprak)).status, 204);
   assert.equal((await listJobs(student.uid)).length, 3);
   assert.equal((await post('/api/attendance/check-in', coords, student)).status, 201);
-  // Sudah presensi (terlambat sekalipun) tidak bisa mengajukan izin
   const lateLeaveResponse = await submitLeave(sessionId, student);
   assert.equal(lateLeaveResponse.status, 409);
   assert.match((await lateLeaveResponse.json()).error, /sudah melakukan presensi/);
-  // Izin lama (dibuat sebelum aturan ini) tetap diuji lewat fixture untuk alur persetujuan di bawah
   const lateLeave = { id: `leave-legacy-${suffix}` };
   await put('leave_requests', lateLeave.id, {
     id: lateLeave.id, sessionId, labId, userId: student.uid, reason: 'Izin lama fixture emulator',
@@ -516,6 +532,7 @@ try {
   assert.equal(racingRecord.data().status, racingAttendance.status === 201 ? 'PRESENT' : 'ABSENT');
 
   assert.equal((await post('/api/payment/charge', { fineId }, outsider)).status, 403);
+  // Buat tagihan pembayaran
   const charge = async () => {
     const response = await post('/api/payment/charge', { fineId, amount: 1 }, student);
     assert.equal(response.status, 200);
@@ -524,6 +541,7 @@ try {
     assert.equal(result.amount, 10000);
     return result;
   };
+  // Kirim notifikasi Midtrans
   const notification = async (orderId, statusCode, suppliedStatus) => {
     const gross = '10000.00';
     const signature = createHash('sha512').update(orderId + statusCode + gross + process.env.MIDTRANS_SIGNATURE_SECRET_KEY).digest('hex');
@@ -564,7 +582,6 @@ try {
   assert.equal((await db.collection('payments').doc(second.orderId).get()).data().provider, 'midtrans');
   assert.equal((await post('/api/payment/charge', { fineId }, student)).status, 409);
   assert.equal((await listJobs(student.uid)).length, 6);
-  // Process only this fixture's jobs, so other emulator work is unaffected.
   const scopedDb = Object.create(db);
   scopedDb.collection = (name) => name === 'push_jobs' ? jobs.where('userId', '==', student.uid) : db.collection(name);
   await drainPushQueue(scopedDb, Date.now() + 1000);

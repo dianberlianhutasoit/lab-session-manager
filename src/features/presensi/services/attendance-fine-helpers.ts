@@ -26,6 +26,7 @@ export interface PreparedCheckInWithFineResult {
   fineDoc: FineDoc | null;
 }
 
+// Siapkan notifikasi denda
 export function prepareFineCreatedNotification(fine: FineDoc) {
   const id = `fine_${fine.id}`;
   return {
@@ -44,11 +45,7 @@ export function prepareFineCreatedNotification(fine: FineDoc) {
   };
 }
 
-/**
- * Menyusun dokumen presensi Sprint 4 (`attendances/{sessionId}_{studentId}`)
- * sekaligus mengevaluasi keterlambatan dan membuat tagihan denda deterministik (`fines`)
- * secara idempoten (tidak menimpa jika denda sudah ada).
- */
+// Siapkan presensi denda
 export function prepareCheckInWithFine(
   input: PrepareCheckInWithFineInput
 ): PreparedCheckInWithFineResult {
@@ -104,12 +101,7 @@ export interface PreparedLeaveApprovalEffects {
   fineWaiver: FineWaiverResult | null;
 }
 
-/**
- * Menyusun efek persetujuan izin praktikan oleh Asprak:
- * 1. Mencatat status kehadiran menjadi `EXCUSED` dengan tetap mempertahankan
- *    riwayat waktu check-in & keterlambatan sebelumnya jika sudah pernah check-in.
- * 2. Membebaskan tagihan denda (`unpaid` -> `waived`) jika ada.
- */
+// Siapkan efek izin
 export function prepareLeaveApprovalEffects(
   input: PrepareLeaveApprovalInput
 ): PreparedLeaveApprovalEffects {

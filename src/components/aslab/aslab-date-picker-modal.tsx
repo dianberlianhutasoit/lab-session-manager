@@ -4,6 +4,7 @@ import { Dimensions, Modal, StyleSheet, Text, TouchableOpacity, View } from 'rea
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
 const COLOR_MAROON = '#64102A';
@@ -17,13 +18,14 @@ export const MONTH_NAMES_INDO = [
 const DAY_NAMES_INDO = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 const WEEK_HEADERS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 
-/** YYYY-MM-DD berdasarkan zona waktu lokal (bukan UTC). */
+// Ubah tanggal lokal
 export function toLocalDateStr(d: Date): string {
+  // Tambah nol depan
   const pad = (n: number) => n.toString().padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-/** "2026-12-08" -> "Sel, 8 Des 2026" (sama dengan format halaman Jadwal). */
+// Format tanggal Indonesia
 export function formatDateIndo(dateStr?: string): string {
   if (!dateStr) return '-';
   const d = new Date(`${dateStr}T00:00:00`);
@@ -31,6 +33,7 @@ export function formatDateIndo(dateStr?: string): string {
   return `${DAY_NAMES_INDO[d.getDay()]}, ${d.getDate()} ${MONTH_NAMES_INDO[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`;
 }
 
+// Susun kalender bulanan
 function getMonthCalendarDays(year: number, month: number) {
   let startDayOfWeek = new Date(year, month, 1).getDay() - 1;
   if (startDayOfWeek === -1) startDayOfWeek = 6;
@@ -54,18 +57,13 @@ function getMonthCalendarDays(year: number, month: number) {
 
 interface AslabDatePickerModalProps {
   visible: boolean;
-  /** Tanggal terpilih, format YYYY-MM-DD */
   value: string;
-  /** Opsional: tanggal yang diberi titik penanda (mis. tanggal yang memiliki sesi). */
   markedDates?: Set<string>;
   onSelect: (dateStr: string) => void;
   onClose: () => void;
 }
 
-/**
- * Kalender "Pilih Tanggal" — tampilan identik dengan filter tanggal di halaman Jadwal
- * role Asisten Praktikum (navigasi bulan, grid Sen–Min, tombol Hari Ini & Tutup).
- */
+// Modal pilih tanggal
 export function AslabDatePickerModal({
   visible,
   value,
@@ -87,18 +85,19 @@ export function AslabDatePickerModal({
   );
 }
 
+// Isi pemilih tanggal
 function DatePickerContent({
   value,
   markedDates,
   onSelect,
   onClose,
 }: Omit<AslabDatePickerModalProps, 'visible'>) {
-  // Bulan yang ditampilkan dimulai dari bulan tanggal terpilih
   const [monthRef, setMonthRef] = useState<Date>(() => {
     const d = value ? new Date(`${value}T00:00:00`) : new Date();
     return Number.isNaN(d.getTime()) ? new Date() : new Date(d.getFullYear(), d.getMonth(), 1);
   });
 
+  // Pilih tanggal
   const pick = (dateStr: string) => {
     onSelect(dateStr);
     onClose();
@@ -232,7 +231,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLOR_TEXT_DARK,
   },
-  // Style di bawah mengikuti kalender filter Jadwal role Asisten Praktikum ((main)/explore.tsx)
   modalMonthNavRow: {
     flexDirection: 'row',
     alignItems: 'center',

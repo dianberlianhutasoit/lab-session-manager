@@ -13,6 +13,7 @@ interface LaboraStatCardProps {
   compact?: boolean;
 }
 
+// Kartu statistik Labora
 export function LaboraStatCard({
   label,
   value,
@@ -23,6 +24,7 @@ export function LaboraStatCard({
   compact = false,
 }: LaboraStatCardProps) {
   const effectiveBadge = badgeText || subLabel;
+  // Ambil warna lencana
   const getBadgeColors = () => {
     switch (badgeType) {
       case 'live':
@@ -125,7 +127,6 @@ const styles = StyleSheet.create({
     color: LaboraColors.textSecondary,
     marginTop: 2,
   },
-  // Compact style for 4-box summary
   compactContainer: {
     flex: 1,
     backgroundColor: '#FFFFFF',

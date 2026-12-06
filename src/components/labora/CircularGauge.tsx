@@ -17,6 +17,7 @@ interface CircularGaugeProps {
   showCheckBadge?: boolean;
 }
 
+// Indikator lingkaran persentase
 export function CircularGauge({
   percentage = 94.2,
   size = 140,
@@ -50,7 +51,6 @@ export function CircularGauge({
 
         <View style={[styles.gaugeContainer, { width: size, height: size }]}>
           <Svg width={size} height={size}>
-            {/* Background Circle */}
             <Circle
               cx={size / 2}
               cy={size / 2}
@@ -59,7 +59,6 @@ export function CircularGauge({
               strokeWidth={strokeWidth}
               fill="none"
             />
-            {/* Progress Circle */}
             <Circle
               cx={size / 2}
               cy={size / 2}

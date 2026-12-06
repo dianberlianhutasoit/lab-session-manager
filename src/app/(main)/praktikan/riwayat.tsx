@@ -29,9 +29,9 @@ import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Color tokens matching modern brand system
 const COLOR_BG = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
 const COLOR_TEXT_DARK = '#1E293B';
@@ -65,7 +65,7 @@ const LEAVE_CATEGORY_LABEL: Record<LeaveCategory, string> = {
 
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
 
-/** Jam "HH:MM" WIB dari timestamp ISO (jam check-in). */
+// Format jam WIB
 function formatTimeWib(value?: string) {
   if (!value) return '';
   const ms = new Date(value).getTime();
@@ -80,10 +80,10 @@ const MONTH_NAMES_INDO = [
 
 const DAY_NAMES_INDO = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 
+// Format tanggal Indonesia
 function formatDateIndo(dateStr?: string) {
   if (!dateStr) return '';
   try {
-    // "YYYY-MM-DD" (schedule.date, WIB) dibaca sebagai tanggal lokal agar tidak bergeser zona waktu
     const d = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? new Date(`${dateStr}T00:00:00`) : new Date(dateStr);
     if (!isNaN(d.getTime())) {
       const day = DAY_NAMES_INDO[d.getDay()];
@@ -96,6 +96,7 @@ function formatDateIndo(dateStr?: string) {
   return dateStr;
 }
 
+// Halaman riwayat praktikan
 export default function PraktikanRiwayatScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
@@ -108,9 +109,8 @@ export default function PraktikanRiwayatScreen() {
   const { profile } = useAuth();
   const practitionerId = profile?.id;
 
-  // 1. Data Riwayat Kehadiran Pengguna dari koleksi `attendances` (sumber yang sama dengan asprak),
-  //    termasuk ABSENT (dibuat server saat sesi ditutup) dan EXCUSED tanpa check-in.
   const attendanceList = useMemo(() => {
+    // Cari data sesi
     const resolve = (sessionId: string) => {
       const session = sessions.find((item) => item.id === sessionId);
       const schedule = session ? schedules.find((item) => item.id === session.scheduleId) : undefined;
@@ -145,7 +145,6 @@ export default function PraktikanRiwayatScreen() {
         }];
       });
 
-    // Izin disetujui yang belum punya dokumen presensi tetap tampil sebagai Izin
     const recordedSessionIds = new Set(userRecords.map((item) => item.session.id));
     const approvedLeaves = leaveRequests
       .filter(
@@ -169,13 +168,12 @@ export default function PraktikanRiwayatScreen() {
         }];
       });
 
-    // Urut berdasarkan waktu sesi (terbaru di atas), bukan waktu check-in/review
+    // Ambil waktu sesi
     const sessionTime = (item: (typeof userRecords)[number]) =>
       item.session.startAt || `${item.schedule.date}T${item.schedule.startTime || '00:00'}`;
     return [...userRecords, ...approvedLeaves].sort((a, b) => sessionTime(b).localeCompare(sessionTime(a)));
   }, [attendances, sessions, schedules, leaveRequests, practitionerId]);
 
-  // Data Kehadiran yang Terfilter Berdasarkan Status
   const filteredAttendanceList = useMemo(() => {
     if (statusFilter === 'ALL') return attendanceList;
     const target = FILTER_TO_STATUS[statusFilter];
@@ -184,7 +182,6 @@ export default function PraktikanRiwayatScreen() {
 
   const statusFilterLabel = FILTER_OPTIONS.find((opt) => opt.key === statusFilter)?.label ?? 'Semua';
 
-  // 2. Data Riwayat Izin Pengguna (100% Real-time dari Database / Context)
   const leaveList = useMemo(() => {
     const userLeaves = leaveRequests
       .filter((req) => !practitionerId || req.userId === practitionerId)
@@ -219,6 +216,7 @@ export default function PraktikanRiwayatScreen() {
     });
   }, [leaveRequests, sessions, schedules, practitionerId]);
 
+  // Muat ulang data
   const onRefresh = () => {
     setRefreshing(true);
     setTimeout(() => {
@@ -226,12 +224,14 @@ export default function PraktikanRiwayatScreen() {
     }, 800);
   };
 
+  // Buka detail sesi
   const handleSessionPress = (sessionId?: string) => {
     if (sessionId) {
       router.push(`/praktikan/${sessionId}` as Href);
     }
   };
 
+  // Buka pengajuan izin
   const handleAjukanIzinPress = () => {
     router.push('/praktikan/izin' as Href);
   };
@@ -241,7 +241,6 @@ export default function PraktikanRiwayatScreen() {
       <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* ================= 1. HEADER BATIK DENGAN TOMBOL BACK ================= */}
       <View
         style={[
           styles.headerBackground,
@@ -266,7 +265,6 @@ export default function PraktikanRiwayatScreen() {
         </View>
       </View>
 
-      {/* ================= 2. SEGMENTED TAB SWITCHER ================= */}
       <View style={styles.tabSwitcherContainer}>
         <TouchableOpacity
           style={[
@@ -317,9 +315,7 @@ export default function PraktikanRiwayatScreen() {
           />
         }
       >
-        {/* ================= 3. SEKSI KONTEN RIWAYAT (KEHADIRAN & IZIN) ================= */}
         <View style={styles.sectionContainer}>
-          {/* Backdrop untuk menutup dropdown saat klik di luar */}
           {activeTab === 'kehadiran' && dropdownOpen && (
             <TouchableOpacity
               style={styles.dropdownBackdrop}
@@ -328,7 +324,6 @@ export default function PraktikanRiwayatScreen() {
             />
           )}
 
-          {/* Header Bagian - Posisi & Ketinggian Presisi Sama Antara Kehadiran & Izin */}
           <View style={styles.sectionHeaderRow}>
             <View style={styles.sectionTitleLeft}>
               <Ionicons
@@ -341,7 +336,6 @@ export default function PraktikanRiwayatScreen() {
               </Text>
             </View>
 
-            {/* Aksi Kanan - Sama-sama memiliki ketinggian s(32) yang seragam */}
             {activeTab === 'kehadiran' ? (
               <View style={styles.dropdownAnchorContainer}>
                 <TouchableOpacity
@@ -360,7 +354,6 @@ export default function PraktikanRiwayatScreen() {
                   />
                 </TouchableOpacity>
 
-                {/* Dropdown Menu Popup - Langsung di bawah tombol dropdown */}
                 {dropdownOpen && (
                   <View style={styles.dropdownMenu}>
                     {FILTER_OPTIONS.map((opt) => {
@@ -403,7 +396,6 @@ export default function PraktikanRiwayatScreen() {
             )}
           </View>
 
-          {/* ================= KONTEN TAB: RIWAYAT KEHADIRAN ================= */}
           {activeTab === 'kehadiran' &&
             (attendanceList.length === 0 ? (
               <View style={styles.emptyContainer}>
@@ -432,7 +424,6 @@ export default function PraktikanRiwayatScreen() {
               filteredAttendanceList.map((item, index) => {
                 const title = getClassTitle(item.schedule);
                 const meetingText = getMeetingLabel(item.schedule.sessionNumber ?? item.session.sessionNumber);
-                // Tanggal sesi (bukan waktu check-in/review); jam check-in sebagai keterangan
                 const dateText = formatDateIndo(item.schedule.date) || EMPTY_VALUE;
                 const checkInTime = formatTimeWib(item.checkedInAt);
                 const roomText = getPlaceLabel(findSessionRoom(item.session, rooms), item.schedule);
@@ -444,12 +435,10 @@ export default function PraktikanRiwayatScreen() {
                     onPress={() => handleSessionPress(item.session?.id)}
                     activeOpacity={0.75}
                   >
-                    {/* Lab Flask Avatar */}
                     <View style={styles.flaskAvatar}>
                       <Ionicons name={pickCourseIcon(item.schedule?.courseName)} size={22} color={COLOR_MAROON} />
                     </View>
 
-                    {/* Info Card: Status di Kanan Atas Se-line dengan Nama Praktikum */}
                     <View style={styles.cardInfoCol}>
                       <View style={styles.cardHeaderRow}>
                         <Text style={styles.courseTitle} numberOfLines={1}>
@@ -499,7 +488,6 @@ export default function PraktikanRiwayatScreen() {
               })
             ))}
 
-          {/* ================= KONTEN TAB: RIWAYAT IZIN ================= */}
           {activeTab === 'izin' &&
             (leaveList.length === 0 ? (
               <View style={styles.emptyContainer}>
@@ -540,12 +528,10 @@ export default function PraktikanRiwayatScreen() {
                     }}
                     activeOpacity={0.75}
                   >
-                    {/* Lab Flask Avatar */}
                     <View style={styles.flaskAvatar}>
                       <Ionicons name={pickCourseIcon(item.schedule?.courseName)} size={22} color={COLOR_MAROON} />
                     </View>
 
-                    {/* Info Card: Status di Kanan Atas Se-line dengan Nama Praktikum */}
                     <View style={styles.cardInfoCol}>
                       <View style={styles.cardHeaderRow}>
                         <Text style={styles.courseTitle} numberOfLines={1}>
@@ -603,7 +589,6 @@ const styles = StyleSheet.create({
     paddingBottom: s(36),
   },
 
-  /* ================= 1. HEADER ================= */
   headerBackground: {
     width: '100%',
     backgroundColor: '#64102A',
@@ -630,7 +615,6 @@ const styles = StyleSheet.create({
     width: s(36),
   },
 
-  /* ================= 2. SEGMENTED TAB SWITCHER ================= */
   tabSwitcherContainer: {
     flexDirection: 'row',
     backgroundColor: '#F8FAFC',
@@ -668,7 +652,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 
-  /* ================= 3 & 4. SECTIONS ================= */
   sectionContainer: {
     marginTop: s(12),
     paddingHorizontal: s(16),
@@ -729,7 +712,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= KARTU ITEM RIWAYAT ================= */
   historyCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(16),
@@ -784,7 +766,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= STATUS PILL (TANPA ICON DI KIRI NOTIF) ================= */
   statusPill: {
     paddingVertical: s(4),
     paddingHorizontal: s(10),
@@ -798,7 +779,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* Status Kehadiran types: Hadir, Terlambat, Izin */
   statusPillHadir: {
     backgroundColor: '#EAF8EC',
   },
@@ -824,7 +804,6 @@ const styles = StyleSheet.create({
     color: '#DC2626',
   },
 
-  /* Izin types */
   statusPillApproved: {
     backgroundColor: '#EAF8EC',
   },
@@ -844,7 +823,6 @@ const styles = StyleSheet.create({
     color: '#DC2626',
   },
 
-  /* ================= EMPTY STATE ================= */
   emptyContainer: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(16),
@@ -898,7 +876,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
 
-  /* ================= DROPDOWN MENU INLINE ================= */
   dropdownAnchorContainer: {
     position: 'relative',
     zIndex: 100,

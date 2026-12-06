@@ -1,8 +1,5 @@
 export type FineStatus = 'unpaid' | 'pending' | 'paid' | 'waived';
 
-/**
- * Kontrak Skema Firestore: fines/{sessionId_studentId}
- */
 export interface FineDoc {
   id: string;
   studentId: string;
@@ -17,9 +14,6 @@ export interface FineDoc {
 
 export type PaymentStatus = 'pending' | 'success' | 'failed';
 
-/**
- * Kontrak Skema Firestore: payments/{paymentId} (Owned by Dev C)
- */
 export interface PaymentDoc {
   provider?: 'midtrans';
   id: string;
@@ -34,9 +28,6 @@ export interface PaymentDoc {
   settledAt?: string;
 }
 
-/**
- * Subset read-only dari sessions/{sessionId} untuk menampilkan info sesi terkait
- */
 export interface PaymentSessionInfo {
   id: string;
   title?: string;

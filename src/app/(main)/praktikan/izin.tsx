@@ -24,7 +24,6 @@ import { formatLeaveAttachmentSize, pickLeaveAttachment, type LeaveAttachmentInp
 import { formatClassTitle } from '@/utils/class-title';
 import { pickCourseIcon } from '@/utils/course-icon';
 
-// Palette warna desain Labora
 const COLOR_MAROON = '#64102A';
 const COLOR_BUTTON = '#791636';
 const COLOR_BG = '#FFFFFF';
@@ -42,6 +41,7 @@ interface SessionOption {
   roomStr: string;
 }
 
+// Halaman pengajuan izin
 export default function IzinScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
@@ -51,7 +51,6 @@ export default function IzinScreen() {
     () => new Set(leaveRequests.filter(item => item.userId === currentStudentId).map(item => item.sessionId)),
     [leaveRequests, currentStudentId]
   );
-  // Waktu acuan syarat izin, diperbarui tiap menit agar sesi yang baru berakhir ikut hilang
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
@@ -61,12 +60,10 @@ export default function IzinScreen() {
     const labIds = new Set(labMembers.filter(member => member.userId === currentStudentId &&
       member.role === 'praktikan' && member.isActive === true).map(member => member.labId));
     return sessions.flatMap(sess => {
-      // Sesi kelas sendiri, belum pernah diajukan, belum presensi, belum berakhir, dan maksimal 7 hari ke depan
       if (!sess.labId || !labIds.has(sess.labId) || requestedSessionIds.has(sess.id) ||
           getLeaveBlockReason(sess, currentStudentId, attendance, now)) return [];
       const sch = schedules.find(item => item.id === sess.scheduleId);
       if (!sch) return [];
-      // "Sistem Operasi A1": nama praktikum + nama kelas (tanpa dobel bila nama kelas sudah memuatnya)
       const labName = sch.className?.trim() ?? '';
       const classTitle = formatClassTitle(sch.courseName, sch.className, sch.title);
       const place = [sch.roomName, sch.building && sch.building !== sch.roomName ? sch.building : undefined]
@@ -79,7 +76,6 @@ export default function IzinScreen() {
   const [selectedSessionId, setSelectedSessionId] = useState(sessionId ?? '');
   const selectedId = selectedSessionId;
   const selectedSession = availableSessions.find(item => item.id === selectedId);
-  // Sesi dari parameter (mis. tombol izin di detail sesi) yang tidak memenuhi syarat: tampilkan alasannya
   const selectedBlockedMessage = useMemo(() => {
     if (!selectedId || selectedSession) return null;
     const sess = sessions.find(item => item.id === selectedId);
@@ -89,13 +85,10 @@ export default function IzinScreen() {
   }, [selectedId, selectedSession, sessions, requestedSessionIds, currentStudentId, attendance, now]);
   const [isSessionModalVisible, setIsSessionModalVisible] = useState(false);
 
-  // Form state
   const [reason, setReason] = useState('');
   const [attachment, setAttachment] = useState<LeaveAttachmentInput | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Deteksi Kategori AI secara otomatis berdasarkan teks alasan.
-  // null = belum ada kata kunci yang cocok (termasuk saat alasan masih kosong).
   const detectedCategory = useMemo<{
     label: string;
     category: PermissionCategory;
@@ -137,6 +130,7 @@ export default function IzinScreen() {
     return null;
   }, [reason]);
 
+  // Pilih file lampiran
   const selectFile = async () => {
     try {
       const selected = await pickLeaveAttachment();
@@ -146,6 +140,7 @@ export default function IzinScreen() {
     }
   };
 
+  // Kelola pilihan lampiran
   const handleSelectFile = () => {
     if (attachment) {
       Alert.alert(
@@ -163,7 +158,7 @@ export default function IzinScreen() {
     void selectFile();
   };
 
-  // Submit pengajuan izin
+  // Kirim pengajuan izin
   const handleSubmit = async () => {
     if (!selectedSession) return;
     if (reason.trim().length < 5) {
@@ -180,7 +175,6 @@ export default function IzinScreen() {
       await addPermission({
           sessionId: selectedSession.id,
           reason: reason.trim(),
-          // Tidak terdeteksi dikirim sebagai LAINNYA (kategori yang diterima server)
           category: detectedCategory?.category ?? 'LAINNYA',
           sentiment: 'netral',
           aiAnalysis: `Kategori AI: ${detectedCategory?.label ?? 'Lainnya'}`,
@@ -215,7 +209,6 @@ export default function IzinScreen() {
     <View style={styles.screen}>
       <StatusBar style="light" />
 
-      {/* ================= 1. HEADER SEAMLESS BATIK ================= */}
       <View
         style={[
           styles.headerBackground,
@@ -246,7 +239,6 @@ export default function IzinScreen() {
         </View>
       </View>
 
-      {/* ================= 2. FORM BODY DENGAN BACKGROUND SEAMLESS ================= */}
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -258,9 +250,7 @@ export default function IzinScreen() {
           ]}
           showsVerticalScrollIndicator={false}
         >
-          {/* ================= 3. CARD RINGKASAN SESI PRAKTIKUM ================= */}
           {selectedSession && <View style={styles.sessionCard}>
-            {/* Soft pink wave accent */}
             <View style={styles.sessionCardAccent} />
 
             <View style={styles.sessionCardTop}>
@@ -275,7 +265,6 @@ export default function IzinScreen() {
                 </Text>
               </View>
 
-              {/* Badge kelas hanya bila nama kelas belum ada di judul */}
               {!selectedSession.courseTitle.endsWith(selectedSession.className) ? (
                 <View style={styles.classBadge}>
                   <Text style={styles.classBadgeText}>{selectedSession.className}</Text>
@@ -306,7 +295,6 @@ export default function IzinScreen() {
           </View>
 
           }
-          {/* ================= 4. FIELD: PILIH SESI ================= */}
           <View style={styles.formGroup}>
             <Text style={styles.fieldLabel}>
               Pilih Sesi <Text style={styles.requiredAsterisk}>*</Text>
@@ -326,7 +314,6 @@ export default function IzinScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* ================= 5. FIELD: ALASAN IZIN ================= */}
           <View style={styles.formGroup}>
             <Text style={styles.fieldLabel}>
               Alasan Izin <Text style={styles.requiredAsterisk}>*</Text>
@@ -359,7 +346,6 @@ export default function IzinScreen() {
             </View>
           </View>
 
-          {/* ================= 6. FIELD: LAMPIRAN BUKTI (OPSIONAL) ================= */}
           <View style={styles.formGroup}>
             <Text style={styles.fieldLabel}>Lampiran Bukti (Opsional)</Text>
 
@@ -404,7 +390,6 @@ export default function IzinScreen() {
             </View>
           </View>
 
-          {/* ================= 7. KATEGORI AI ================= */}
           <View style={styles.aiCard}>
             <View style={styles.aiCardHeaderRow}>
               <View style={styles.aiCardTitleGroup}>
@@ -418,13 +403,11 @@ export default function IzinScreen() {
                 />
               </View>
 
-              {/* Robot Mascot Icon */}
               <View style={styles.robotIllustration}>
                 <Text style={{ fontSize: 24 }}>🤖</Text>
               </View>
             </View>
 
-            {/* Pill Terdeteksi */}
             {detectedCategory ? (
               <View style={styles.detectedBadge}>
                 <Ionicons
@@ -456,7 +439,6 @@ export default function IzinScreen() {
             </Text>
           </View>
 
-          {/* ================= 8. TOMBOL AJUKAN IZIN ================= */}
           <TouchableOpacity
             style={[
               styles.submitButton,
@@ -479,7 +461,6 @@ export default function IzinScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      {/* ================= MODAL PILIH SESI ================= */}
       <Modal
         visible={isSessionModalVisible}
         transparent
@@ -540,7 +521,6 @@ const styles = StyleSheet.create({
     backgroundColor: COLOR_BG,
   },
 
-  /* HEADER SEAMLESS BATIK */
   headerBackground: {
     backgroundColor: COLOR_MAROON,
     overflow: 'hidden',
@@ -576,7 +556,6 @@ const styles = StyleSheet.create({
     paddingTop: 16,
   },
 
-  /* CARD RINGKASAN SESI */
   sessionCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
@@ -661,7 +640,6 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
 
-  /* FORM FIELDS */
   formGroup: {
     marginBottom: 16,
   },
@@ -692,7 +670,6 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
 
-  /* TEXT AREA */
   textAreaContainer: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
@@ -725,7 +702,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 
-  /* UPLOAD ATTACHMENT BOX */
   uploadBox: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
@@ -783,7 +759,6 @@ const styles = StyleSheet.create({
     color: COLOR_BUTTON,
   },
 
-  /* KATEGORI AI */
   aiCard: {
     backgroundColor: '#FFF5F5',
     borderWidth: 1,
@@ -842,7 +817,6 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
 
-  /* TOMBOL AJUKAN IZIN */
   submitButton: {
     backgroundColor: COLOR_BUTTON,
     borderRadius: 14,
@@ -862,7 +836,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
 
-  /* MODAL */
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.45)',

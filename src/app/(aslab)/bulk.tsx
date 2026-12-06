@@ -38,9 +38,9 @@ import type {
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Token warna mengikuti halaman aslab lain (gaya asprak)
 const COLOR_BG = '#FBF9F9';
 const COLOR_MAROON = '#64102A';
 const COLOR_TEXT_DARK = '#1E293B';
@@ -56,7 +56,6 @@ const IMPORT_TYPES: { key: BulkImportType; label: string }[] = [
   { key: 'asprak', label: 'Asprak' },
 ];
 
-/** Baris tabel review yang seragam untuk mode lab & anggota. */
 interface ReviewRow {
   rowId: string;
   name: string;
@@ -67,16 +66,18 @@ interface ReviewRow {
   errors: string[];
 }
 
+// Tampilkan pesan info
 function notify(title: string, message: string) {
   if (Platform.OS === 'web') window.alert(`${title}: ${message}`);
   else Alert.alert(title, message);
 }
 
-/** Tolak baris tidak valid secara default; baris valid diterima. */
+// Atur keputusan awal
 function withDefaultDecision<T extends { errors: string[]; decision: 'accepted' | 'denied' }>(rows: T[]): T[] {
   return rows.map((r) => ({ ...r, decision: r.errors.length === 0 ? 'accepted' : 'denied' }));
 }
 
+// Lencana nomor langkah
 function StepBadge({ n }: { n: number }) {
   return (
     <View style={styles.stepBadge}>
@@ -85,10 +86,10 @@ function StepBadge({ n }: { n: number }) {
   );
 }
 
+// Halaman impor massal
 export default function AslabBulkInsertScreen() {
   const { courses, labs, labMembers, users, bulkCreateLabs, bulkAssignMembers } = useAslab();
   const { rooms } = useSessionContext();
-  // Alokasi anggota hanya ke lab milik aslab (aturan Firestore labMembers)
   const activeLabs = useMemo(() => labs.filter((lab) => lab.isActive !== false), [labs]);
 
   const [importType, setImportType] = useState<BulkImportType>('labs');
@@ -97,7 +98,6 @@ export default function AslabBulkInsertScreen() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [committing, setCommitting] = useState(false);
 
-  // Data hasil parsing file
   const [fileName, setFileName] = useState('');
   const [labRows, setLabRows] = useState<BulkLabRow[]>([]);
   const [memberRows, setMemberRows] = useState<BulkMemberRow[]>([]);
@@ -132,7 +132,6 @@ export default function AslabBulkInsertScreen() {
         .map((m) => m.userId),
     [labMembers, effectiveLabId]
   );
-  // Praktikan yang sudah menempati kelas lain pada praktikum yang sama
   const courseConflictByUserId = useMemo(
     () =>
       memberRole === 'praktikan'
@@ -161,7 +160,6 @@ export default function AslabBulkInsertScreen() {
     () => courses.map((c) => ({ value: c.id, label: `${c.code} · ${c.name}` })),
     [courses]
   );
-  // Label kelas: "Nama Praktikum - A1" (tanpa ruangan)
   const labOptions = useMemo<SelectOption[]>(
     () =>
       activeLabs
@@ -218,7 +216,7 @@ export default function AslabBulkInsertScreen() {
 
   const columnHeaders = isLabMode ? ['Nama Kelas', 'Ruangan', 'Gedung'] : ['Nama', 'NIM', 'Email'];
 
-  // ================= AKSI =================
+  // Reset hasil tinjauan
   const resetReview = () => {
     setFileName('');
     setLabRows([]);
@@ -226,16 +224,17 @@ export default function AslabBulkInsertScreen() {
     setSelectedRowId(null);
   };
 
+  // Ganti jenis impor
   const switchType = (type: BulkImportType) => {
     if (type === importType) return;
     setImportType(type);
     resetReview();
   };
 
+  // Unduh template impor
   const handleDownloadTemplate = async (format: BulkTemplateFormat) => {
     setBusyAction(`dl-${format}`);
     try {
-      // Contoh baris kelas memakai ruangan aktif yang sebenarnya agar langsung valid
       const grace = targetCourse?.attendanceConfig?.gracePeriodMinutes ?? 15;
       const fine = targetCourse?.attendanceConfig?.lateFineAmount ?? 10000;
       const labSamples =
@@ -254,6 +253,7 @@ export default function AslabBulkInsertScreen() {
     }
   };
 
+  // Muat data impor
   const loadRecords = (name: string, records: Record<string, unknown>[]) => {
     if (records.length === 0) {
       notify('File Kosong', 'Tidak ada baris data yang ditemukan pada file tersebut.');
@@ -298,6 +298,7 @@ export default function AslabBulkInsertScreen() {
     }
   };
 
+  // Pilih file impor
   const handlePickFile = async () => {
     setBusyAction('pick');
     try {
@@ -313,18 +314,20 @@ export default function AslabBulkInsertScreen() {
     }
   };
 
-  /** Buka editor: satu baris (rowId) atau semua baris (null). */
+  // Buka editor baris
   const openEditor = (rowId: string | null) => {
     setEditorFocusRowId(rowId);
     setEditorOpen(true);
   };
 
+  // Hapus baris data
   const deleteRow = (rowId: string) => {
     if (isLabMode) setLabRows(labRows.filter((r) => r.rowId !== rowId));
     else setMemberRows(memberRows.filter((r) => r.rowId !== rowId));
     setSelectedRowId(null);
   };
 
+  // Konfirmasi hapus baris
   const confirmDeleteRow = (rowId: string) => {
     const message = 'Baris ini akan dibuang dari daftar import (file asli tidak berubah).';
     if (Platform.OS === 'web') {
@@ -337,8 +340,9 @@ export default function AslabBulkInsertScreen() {
     ]);
   };
 
-  /** Terima/Tolak: baris terpilih saja, atau semua baris (valid untuk Terima, tidak valid untuk Tolak). */
+  // Terapkan keputusan massal
   const applyDecision = (decision: 'accepted' | 'denied') => {
+    // Cek baris diterapkan
     const shouldApply = (rowId: string, errorsCount: number) =>
       selectedRowId
         ? rowId === selectedRowId
@@ -358,6 +362,7 @@ export default function AslabBulkInsertScreen() {
     }
   };
 
+  // Simpan hasil impor
   const handleConfirmImport = async () => {
     if (summary.acceptedInvalid > 0) {
       notify(
@@ -377,7 +382,6 @@ export default function AslabBulkInsertScreen() {
         const accepted = validatedLabRows.filter(
           (r) => r.decision === 'accepted' && r.errors.length === 0
         );
-        // Lokasi, koordinat, dan radius selalu dari master ruangan (rooms)
         const inputs = accepted.flatMap((r) => {
           const room = activeRooms.find((item) => item.id === r.roomId);
           if (!room) return [];
@@ -415,6 +419,7 @@ export default function AslabBulkInsertScreen() {
     }
   };
 
+  // Tampilkan bantuan impor
   const showHelp = () => {
     notify(
       'Bantuan Bulk Insert',
@@ -430,7 +435,6 @@ export default function AslabBulkInsertScreen() {
     );
   };
 
-  // ================= RENDER =================
   return (
     <View style={styles.screen}>
       <StatusBar style="light" />
@@ -442,7 +446,6 @@ export default function AslabBulkInsertScreen() {
       />
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* ================= PILIH JENIS IMPORT ================= */}
         <View style={styles.typeRow}>
           {IMPORT_TYPES.map((t) => {
             const active = importType === t.key;
@@ -461,7 +464,6 @@ export default function AslabBulkInsertScreen() {
           })}
         </View>
 
-        {/* ================= 1. UNDUH TEMPLATE ================= */}
         <View style={styles.card}>
           <View style={styles.stepRow}>
             <StepBadge n={1} />
@@ -470,7 +472,6 @@ export default function AslabBulkInsertScreen() {
               <Text style={styles.stepDesc}>Gunakan template sesuai jenis data yang dipilih.</Text>
             </View>
           </View>
-          {/* Tombol di kanan bawah agar keterangan tidak terpotong */}
           <View style={styles.downloadRow}>
             <TouchableOpacity
               style={styles.downloadBtn}
@@ -490,7 +491,6 @@ export default function AslabBulkInsertScreen() {
           </View>
         </View>
 
-        {/* ================= 2. PILIH FILE ================= */}
         <View style={styles.card}>
           <View style={styles.stepRow}>
             <StepBadge n={2} />
@@ -564,7 +564,6 @@ export default function AslabBulkInsertScreen() {
           ) : null}
         </View>
 
-        {/* ================= 3. REVIEW DATA ================= */}
         {hasFile ? (
           <View style={styles.card}>
             <View style={styles.reviewHeader}>
@@ -584,7 +583,6 @@ export default function AslabBulkInsertScreen() {
               </View>
             </View>
 
-            {/* Tabel review */}
             <View style={styles.table}>
               <View style={[styles.tableRow, styles.tableHeaderRow]}>
                 <Text style={[styles.th, styles.colNo]}>No</Text>
@@ -655,7 +653,6 @@ export default function AslabBulkInsertScreen() {
                     ) : (
                       <Text style={styles.selectHint}>Baris terpilih. Terima/Tolak hanya untuk baris ini.</Text>
                     )}
-                    {/* Perbaiki atau buang baris yang salah input */}
                     <View style={styles.rowToolRow}>
                       <TouchableOpacity
                         style={[styles.rowToolBtn, styles.editBtn]}
@@ -713,7 +710,6 @@ export default function AslabBulkInsertScreen() {
         ) : null}
       </ScrollView>
 
-      {/* ================= KONFIRMASI IMPORT ================= */}
       {hasFile ? (
         <View style={styles.footer}>
           <TouchableOpacity
@@ -736,7 +732,6 @@ export default function AslabBulkInsertScreen() {
         </View>
       ) : null}
 
-      {/* Editor baris lengkap (komponen yang sudah ada) */}
       <BulkImportReviewModal
         visible={editorOpen}
         type={importType}
@@ -780,8 +775,6 @@ const styles = StyleSheet.create({
     gap: s(12),
   },
 
-  /* Pilih jenis import */
-  /* Satu badge panjang berisi 3 opsi (segmented) */
   typeRow: {
     flexDirection: 'row',
     padding: s(4),
@@ -810,7 +803,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 
-  /* Kartu langkah */
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(18),
@@ -875,7 +867,6 @@ const styles = StyleSheet.create({
     color: COLOR_MAROON,
   },
 
-  /* Pilih file */
   targetField: {
     marginTop: s(12),
   },
@@ -926,7 +917,6 @@ const styles = StyleSheet.create({
     marginTop: s(1),
   },
 
-  /* Review */
   reviewHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1102,7 +1092,6 @@ const styles = StyleSheet.create({
     color: COLOR_TEXT_DARK,
   },
 
-  /* Konfirmasi */
   footer: {
     paddingHorizontal: s(16),
     paddingTop: s(6),

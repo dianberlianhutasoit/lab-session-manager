@@ -6,6 +6,7 @@ import { useAuth } from '@/context/auth-context';
 import { MemphisColors } from '@/constants/theme';
 import { isStaffRole, isValidAppRole } from '@/features/asprak/role-utils';
 
+// Navigasi role asprak
 export default function MainLayout() {
   const { status, profile, error, logout } = useAuth();
   const pathname = usePathname();

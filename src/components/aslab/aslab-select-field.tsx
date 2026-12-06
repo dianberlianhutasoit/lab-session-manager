@@ -14,6 +14,7 @@ import {
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
 const COLOR_MAROON = '#64102A';
@@ -29,10 +30,7 @@ export interface SelectOption {
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
-/**
- * Field pilihan bergaya dropdown untuk halaman aslab:
- * label (ikon + teks) di kiri, nilai + chevron di kanan, membuka daftar opsi dalam modal.
- */
+// Kolom pilihan dropdown
 export function AslabSelectField({
   icon,
   label,
@@ -64,6 +62,7 @@ export function AslabSelectField({
     return options.filter((o) => `${o.label} ${o.subLabel ?? ''}`.toLowerCase().includes(q));
   }, [options, query]);
 
+  // Tutup daftar pilihan
   const close = () => {
     setOpen(false);
     setQuery('');

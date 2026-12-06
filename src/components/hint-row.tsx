@@ -11,6 +11,7 @@ type HintRowProps = {
   hint?: ReactNode;
 };
 
+// Baris petunjuk
 export function HintRow({ title = 'Try editing', hint = 'app/index.tsx' }: HintRowProps) {
   return (
     <View style={styles.stepRow}>

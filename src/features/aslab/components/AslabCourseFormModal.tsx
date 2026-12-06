@@ -27,6 +27,7 @@ const DEFAULT_MEETINGS = 10;
 const DEFAULT_GRACE_MINUTES = 15;
 const DEFAULT_FINE = 10000;
 
+// Modal formulir praktikum
 export function AslabCourseFormModal(props: AslabCourseFormModalProps) {
   const { visible, initialData, onClose } = props;
   const formKey = `${visible ? 'open' : 'closed'}-${initialData?.id ?? 'new'}`;
@@ -41,11 +42,12 @@ export function AslabCourseFormModal(props: AslabCourseFormModalProps) {
   );
 }
 
-/** Hanya angka (tanpa titik/koma/spasi) */
+// Ambil angka saja
 function digitsOnly(text: string) {
   return text.replace(/[^0-9]/g, '');
 }
 
+// Isi formulir praktikum
 function CourseFormContent({ initialData, onClose, onSubmit }: AslabCourseFormModalProps) {
   const isEditing = Boolean(initialData);
   const [name, setName] = useState(initialData?.name ?? '');
@@ -61,6 +63,7 @@ function CourseFormContent({ initialData, onClose, onSubmit }: AslabCourseFormMo
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Simpan data praktikum
   const handleSave = async () => {
     const meetings = Number.parseInt(totalMeetings, 10);
     const grace = Number.parseInt(gracePeriodMinutes, 10);

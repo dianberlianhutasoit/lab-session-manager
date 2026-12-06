@@ -18,32 +18,33 @@ import { useAuth } from '@/context/auth-context';
 import { SessionDetailModal } from '@/components/asisten/session-detail-modal';
 import { confirmSessionStatusChange } from '@/components/asisten/session-card';
 import { BatikBackground } from '@/components/common/batik-background';
+import { formatClassTitle } from '@/utils/class-title';
+import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Color tokens matching the Labora brand system
 const COLOR_BG = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
 const COLOR_CARD_MAROON = '#64102A';
 const COLOR_TEXT_DARK = '#1E293B';
 const COLOR_TEXT_MUTED = '#64748B';
 
-// ================= LABEL SESI (tanpa data dummy) =================
-// Nama praktikum dari courses; sesi lama tanpa courseName memakai judul sesi.
+// Label nama praktikum
 function getCourseLabel(session: SessionWithDetails): string {
   return session.schedule?.courseName || session.schedule?.title || 'Sesi Praktikum';
 }
 
-// "Kelas A1"; kosong bila nama kelas tidak diketahui.
+// Label nama kelas
 function getClassLabel(session: SessionWithDetails): string {
   const name = session.schedule?.className?.trim();
   if (!name) return '';
   return name.toLowerCase().startsWith('kelas') ? name : `Kelas ${name}`;
 }
 
-// "Lab A · Gedung Laboratorium" dari rooms; kosong bila ruangan tidak diketahui.
+// Label lokasi sesi
 function getPlaceLabel(session: SessionWithDetails): string {
   const { roomName, building } = session.schedule ?? {};
   return [roomName, building && building !== roomName ? building : undefined]
@@ -51,12 +52,13 @@ function getPlaceLabel(session: SessionWithDetails): string {
     .join(' · ');
 }
 
-// "10:00 – 12:00"; kosong bila jam tidak tersedia.
+// Label waktu sesi
 function getTimeLabel(session: SessionWithDetails): string {
   const { startTime, endTime } = session.schedule ?? {};
   return startTime && endTime ? `${startTime} – ${endTime}` : '';
 }
 
+// Halaman beranda asprak
 export default function AsistenHomeScreen() {
   const safeAreaInsets = useSafeAreaInsets();
   const { profile } = useAuth();
@@ -74,6 +76,7 @@ export default function AsistenHomeScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [activeModalSession, setActiveModalSession] = useState<SessionWithDetails | null>(null);
 
+  // Muat ulang data
   const onRefresh = () => {
     setRefreshing(true);
     setTimeout(() => {
@@ -86,35 +89,28 @@ export default function AsistenHomeScreen() {
     ? displayName
     : `Kak ${displayName}`;
 
-  // Sesi dengan detail lengkap
   const allSessionsWithDetails = useMemo(() => {
     return getSessionsWithDetails();
   }, [getSessionsWithDetails]);
 
-  // Today ISO date string YYYY-MM-DD
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
-  // Sesi hari ini
   const todaySessions = useMemo(() => {
     return allSessionsWithDetails.filter((s) => {
       return s.schedule?.date === todayStr || s.status === 'OPEN';
     });
   }, [allSessionsWithDetails, todayStr]);
 
-  // Sesi yang sedang aktif / berlangsung (OPEN)
   const activeSessions = useMemo(() => {
     return allSessionsWithDetails.filter((s) => s.status === 'OPEN');
   }, [allSessionsWithDetails]);
 
-  // Sesi utama yang ditampilkan di kartu sorotan (prioritas: yang sedang OPEN, atau sesi pertama hari ini)
   const spotlightSession = useMemo(() => {
     if (activeSessions.length > 0) return activeSessions[0];
     if (todaySessions.length > 0) return todaySessions[0];
-    // Cadangan: sesi pertama yang belum ditutup (badge kartu hanya Berlangsung/Terjadwal)
     return allSessionsWithDetails.find((item) => item.status !== 'CLOSED') ?? null;
   }, [activeSessions, todaySessions, allSessionsWithDetails]);
 
-  // Sesi selanjutnya (sesi terjadwal selain sesi spotlight)
   const upcomingSessions = useMemo(() => {
     if (!spotlightSession) return allSessionsWithDetails.slice(0, 3);
     return allSessionsWithDetails
@@ -122,12 +118,10 @@ export default function AsistenHomeScreen() {
       .slice(0, 3);
   }, [allSessionsWithDetails, spotlightSession]);
 
-  // Izin menunggu review
   const pendingPermissions = useMemo(() => {
     return permissions.filter((p) => p.status === 'PENDING');
   }, [permissions]);
 
-  // Total peserta: rosterSnapshot (tercatat saat sesi dibuka); sebelum dibuka, praktikan aktif kelas
   const totalStudentsCount = useMemo(() => {
     if (!spotlightSession) return 0;
     if (Array.isArray(spotlightSession.rosterSnapshot)) return spotlightSession.rosterSnapshot.length;
@@ -136,7 +130,6 @@ export default function AsistenHomeScreen() {
     ).length;
   }, [spotlightSession, labMembers]);
 
-  // Hitung metrik kehadiran sesi aktif/spotlight
   const spotlightMetrics = useMemo(() => {
     if (!spotlightSession) {
       return {
@@ -149,7 +142,6 @@ export default function AsistenHomeScreen() {
       };
     }
 
-    // Status dan isLate dari server (sama dengan Monitoring Presensi); tidak dihitung ulang di sini
     const docs = getSessionAttendanceDocs(spotlightSession.id);
     const presentDocs = docs.filter((doc) => doc.status === 'PRESENT');
     const present = presentDocs.length;
@@ -158,12 +150,12 @@ export default function AsistenHomeScreen() {
     const excused = docs.filter((doc) => doc.status === 'EXCUSED').length;
 
     const total = totalStudentsCount;
-    // Praktikan berizin tidak dihitung sebagai belum presensi
     const absent = Math.max(total - present - excused, 0);
     const percent = total > 0 ? Math.round((present / total) * 100) : 0;
     return { total, present, ontime, late, absent, percent };
   }, [spotlightSession, getSessionAttendanceDocs, totalStudentsCount]);
 
+  // Ubah status sesi
   const handleToggleSession = (sessionId: string) => {
     const sItem = allSessionsWithDetails.find((item) => item.id === sessionId);
     if (!sItem) return;
@@ -175,6 +167,7 @@ export default function AsistenHomeScreen() {
     });
   };
 
+  // Buka halaman notifikasi
   const handleNotificationPress = () => {
     router.push('/praktikan/notifikasi' as Href);
   };
@@ -194,7 +187,6 @@ export default function AsistenHomeScreen() {
           />
         }
       >
-        {/* ================= 1. HEADER ASISTEN (BATIK SEAMLESS PERSIS PRAKTIKAN) ================= */}
         <View
           style={[
             styles.headerBackground,
@@ -223,9 +215,7 @@ export default function AsistenHomeScreen() {
           </View>
         </View>
 
-        {/* ================= 2. RINGKASAN STATISTIK (3 KARTU KOTAK) ================= */}
         <View style={styles.statCardsRow}>
-          {/* Sesi hari ini */}
           <TouchableOpacity
             style={styles.statCard}
             onPress={() => router.push('/explore' as Href)}
@@ -238,7 +228,6 @@ export default function AsistenHomeScreen() {
             <Text style={styles.statCardLabel}>Sesi hari ini</Text>
           </TouchableOpacity>
 
-          {/* Sesi aktif */}
           <TouchableOpacity
             style={styles.statCard}
             onPress={() => {
@@ -253,7 +242,6 @@ export default function AsistenHomeScreen() {
             <Text style={styles.statCardLabel}>Sesi aktif</Text>
           </TouchableOpacity>
 
-          {/* Izin menunggu */}
           <TouchableOpacity
             style={styles.statCard}
             onPress={() => router.push('/izin' as Href)}
@@ -267,10 +255,8 @@ export default function AsistenHomeScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* ================= 3. CARD SESI AKTIF / BERLANGSUNG ================= */}
         {spotlightSession && (
           <View style={styles.activeSessionCard}>
-            {/* Header Pertemuan & Status Pill */}
             <View style={styles.activeCardHeaderRow}>
               <Text style={styles.meetingNumberText}>
                 {spotlightSession.schedule?.sessionNumber
@@ -309,7 +295,6 @@ export default function AsistenHomeScreen() {
               </View>
             </View>
 
-            {/* Nama Praktikum & Kelas */}
             <Text style={styles.courseTitleText} numberOfLines={2}>
               {getCourseLabel(spotlightSession)}
             </Text>
@@ -317,7 +302,6 @@ export default function AsistenHomeScreen() {
               <Text style={styles.classNameText}>{getClassLabel(spotlightSession)}</Text>
             ) : null}
 
-            {/* Lokasi & Waktu */}
             <View style={styles.locationTimeCol}>
               {getPlaceLabel(spotlightSession) ? (
                 <View style={styles.metaRow}>
@@ -336,10 +320,8 @@ export default function AsistenHomeScreen() {
               ) : null}
             </View>
 
-            {/* Separator / Divider Tipis */}
             <View style={styles.activeCardDivider} />
 
-            {/* Kehadiran Praktikan Title & Count */}
             <View style={styles.attendanceHeaderRow}>
               <Text style={styles.attendanceTitleText}>Kehadiran Praktikan</Text>
               <Text style={styles.attendanceFractionText}>
@@ -348,7 +330,6 @@ export default function AsistenHomeScreen() {
               </Text>
             </View>
 
-            {/* Progress Bar */}
             <View style={styles.progressBarTrack}>
               {spotlightMetrics.percent > 0 && (
                 <View
@@ -360,7 +341,6 @@ export default function AsistenHomeScreen() {
               )}
             </View>
 
-            {/* 3 Kolom Breakdown: Tepat waktu | Terlambat | Belum presensi */}
             <View style={styles.breakdownRow}>
               <View style={styles.breakdownCol}>
                 <View style={styles.breakdownLabelRow}>
@@ -397,7 +377,6 @@ export default function AsistenHomeScreen() {
               </View>
             </View>
 
-            {/* Tombol Kelola Sesi */}
             <TouchableOpacity
               style={styles.kelolaSesiBtn}
               onPress={() => router.push(`/praktikan/${spotlightSession.id}` as Href)}
@@ -408,7 +387,6 @@ export default function AsistenHomeScreen() {
           </View>
         )}
 
-        {/* ================= 4. SESI SELANJUTNYA ================= */}
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>Sesi Selanjutnya</Text>
           <TouchableOpacity
@@ -423,12 +401,13 @@ export default function AsistenHomeScreen() {
         {upcomingSessions.length > 0 ? (
           <View style={styles.upcomingList}>
             {upcomingSessions.map((item) => {
+              const classTitle = formatClassTitle(
+                item.schedule?.courseName,
+                item.schedule?.className,
+                getCourseLabel(item)
+              );
               const timeDisplay = getTimeLabel(item) || '-';
-              const courseName = getCourseLabel(item);
-              // "Kelas A1 • Lab A" (bagian yang kosong tidak ditampilkan)
-              const classMeta = [getClassLabel(item), item.schedule?.roomName]
-                .filter(Boolean)
-                .join(' • ');
+              const labName = item.schedule?.roomName?.trim() || '-';
 
               return (
                 <TouchableOpacity
@@ -437,28 +416,35 @@ export default function AsistenHomeScreen() {
                   onPress={() => router.push(`/praktikan/${item.id}` as Href)}
                   activeOpacity={0.75}
                 >
-                  {/* Kotak Jam di Kiri */}
-                  <View style={styles.timeBadgeBox}>
-                    <Text style={styles.timeBadgeText}>{timeDisplay}</Text>
+                  <View style={styles.upcomingIconBox}>
+                    <Ionicons
+                      name={pickCourseIcon(item.schedule?.courseName)}
+                      size={22}
+                      color={COLOR_MAROON}
+                    />
                   </View>
 
-                  {/* Info Tengah */}
                   <View style={styles.upcomingInfoCol}>
                     <Text style={styles.upcomingCourseTitle} numberOfLines={1}>
-                      {courseName}
+                      {classTitle}
                     </Text>
-                    {classMeta ? (
+                    <View style={styles.upcomingMetaRow}>
+                      <Ionicons name="time-outline" size={13} color={COLOR_TEXT_MUTED} />
                       <Text style={styles.upcomingClassMeta} numberOfLines={1}>
-                        {classMeta}
+                        {timeDisplay}
                       </Text>
-                    ) : null}
-                    <View style={styles.terjadwalPill}>
-                      <Text style={styles.terjadwalPillText}>Terjadwal</Text>
+                    </View>
+                    <View style={styles.upcomingMetaRow}>
+                      <Ionicons name="location-outline" size={13} color={COLOR_TEXT_MUTED} />
+                      <Text style={styles.upcomingClassMeta} numberOfLines={1}>
+                        {labName}
+                      </Text>
                     </View>
                   </View>
 
-                  {/* Panah Kanan */}
-                  <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+                  <View style={styles.terjadwalPill}>
+                    <Text style={styles.terjadwalPillText}>Terjadwal</Text>
+                  </View>
                 </TouchableOpacity>
               );
             })}
@@ -471,11 +457,8 @@ export default function AsistenHomeScreen() {
           </View>
         )}
 
-        {/* ================= 5. QUICK BANNERS (IZIN) ================= */}
-        {/* Banner Pengajuan Izin Menunggu */}
         <TouchableOpacity
           style={styles.leaveBannerCard}
-          // Tab Izin asprak; /praktikan/izin milik praktikan dan dialihkan kembali ke beranda
           onPress={() => router.push('/izin' as Href)}
           accessibilityRole="button"
           accessibilityLabel="Buka daftar pengajuan izin"
@@ -498,7 +481,6 @@ export default function AsistenHomeScreen() {
         </TouchableOpacity>
       </ScrollView>
 
-      {/* ================= MODAL DETAIL KELOLA SESI ================= */}
       {activeModalSession && (
         <SessionDetailModal
           session={activeModalSession}
@@ -523,7 +505,6 @@ const styles = StyleSheet.create({
     paddingBottom: s(36),
   },
 
-  /* ================= 1. HEADER ASISTEN (BATIK SEAMLESS PERSIS PRAKTIKAN) ================= */
   headerBackground: {
     width: '100%',
     backgroundColor: '#64102A',
@@ -569,7 +550,6 @@ const styles = StyleSheet.create({
     borderColor: '#64102A',
   },
 
-  /* ================= 2. RINGKASAN STATISTIK ================= */
   statCardsRow: {
     flexDirection: 'row',
     paddingHorizontal: s(16),
@@ -610,7 +590,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
 
-  /* ================= 3. CARD SESI BERLANGSUNG ================= */
   activeSessionCard: {
     backgroundColor: COLOR_CARD_MAROON,
     borderRadius: s(18),
@@ -775,7 +754,6 @@ const styles = StyleSheet.create({
     color: COLOR_MAROON,
   },
 
-  /* ================= 4. SESI SELANJUTNYA ================= */
   sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -812,24 +790,24 @@ const styles = StyleSheet.create({
     shadowRadius: 5,
     elevation: 1.5,
   },
-  timeBadgeBox: {
+  upcomingIconBox: {
+    width: s(44),
+    height: s(44),
+    borderRadius: s(12),
     backgroundColor: '#FDF2F4',
-    borderRadius: s(10),
-    paddingVertical: s(8),
-    paddingHorizontal: s(10),
     alignItems: 'center',
     justifyContent: 'center',
-    minWidth: s(76),
     marginRight: s(12),
-  },
-  timeBadgeText: {
-    fontSize: s(11),
-    fontWeight: '700',
-    color: COLOR_MAROON,
-    textAlign: 'center',
   },
   upcomingInfoCol: {
     flex: 1,
+    marginRight: s(8),
+  },
+  upcomingMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(4),
+    marginTop: s(2),
   },
   upcomingCourseTitle: {
     fontSize: s(14),
@@ -838,12 +816,12 @@ const styles = StyleSheet.create({
     marginBottom: s(2),
   },
   upcomingClassMeta: {
+    flexShrink: 1,
     fontSize: s(12),
     color: COLOR_TEXT_MUTED,
-    marginBottom: s(4),
   },
   terjadwalPill: {
-    alignSelf: 'flex-start',
+    alignSelf: 'center',
     backgroundColor: '#F1F5F9',
     paddingHorizontal: s(7),
     paddingVertical: s(2),
@@ -865,7 +843,6 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
   },
 
-  /* ================= 5. QUICK BANNERS ================= */
   leaveBannerCard: {
     flexDirection: 'row',
     alignItems: 'center',

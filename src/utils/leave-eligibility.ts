@@ -1,18 +1,15 @@
 import type { Attendance, Session } from '@/types';
 
-/** Izin hanya untuk pertemuan yang dimulai paling lambat 7 hari dari sekarang (sama dengan server). */
 export const LEAVE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
+// Ubah waktu milidetik
 function parseTime(value: string | undefined): number | null {
   if (!value) return null;
   const time = Date.parse(value);
   return Number.isFinite(time) ? time : null;
 }
 
-/**
- * Alasan sesi tidak bisa diajukan izin oleh praktikan, atau null bila boleh.
- * Aturan sama dengan `server/src/attendance/leave-controller.ts`; server tetap penentu akhir.
- */
+// Alasan izin ditolak
 export function getLeaveBlockReason(
   session: Pick<Session, 'id' | 'status' | 'startAt' | 'endAt'>,
   userId: string,

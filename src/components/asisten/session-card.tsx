@@ -32,6 +32,7 @@ interface SessionCardProps {
   onDeleteSession?: (sessionId: string) => void;
 }
 
+// Konfirmasi ubah status
 export function confirmSessionStatusChange({
   session,
   selectedAssistantId,
@@ -53,7 +54,6 @@ export function confirmSessionStatusChange({
     selectedAssistantId !== 'ALL' &&
     selectedAssistantId !== session.assistantId;
 
-  // Modal bergaya aplikasi (SessionStatusConfirmHost di root layout)
   const handled = requestSessionStatusConfirm({
     session,
     substituteWarning: isDifferentAssistant
@@ -63,7 +63,6 @@ export function confirmSessionStatusChange({
   });
   if (handled) return;
 
-  // Cadangan bila host modal belum terpasang
   const warningMessage = isDifferentAssistant
     ? `⚠️ PERINGATAN ASISTEN PENGGANTI\n\nSesi "${courseTitle}" ditugaskan kepada ${assignedName}, sedangkan akun aktif yang dipilih adalah ${activeAssistant?.name ?? 'Asisten Lain'}.\n\nApakah Anda yakin ingin tetap ${actionText} sesi ini sebagai asisten pengganti?`
     : `Apakah Anda yakin ingin ${actionText} sesi praktikum "${courseTitle}"?`;
@@ -89,6 +88,7 @@ export function confirmSessionStatusChange({
   }
 }
 
+// Kartu sesi praktikum
 export function SessionCard({
   session,
   selectedAssistantId,
@@ -107,6 +107,7 @@ export function SessionCard({
     ? true
     : isAsprakAssignedToSession(session, selectedAssistantId);
 
+  // Ubah status terkonfirmasi
   const handleToggleWithConfirmation = () => {
     confirmSessionStatusChange({
       session,
@@ -116,6 +117,7 @@ export function SessionCard({
     });
   };
 
+  // Hapus sesi terkonfirmasi
   const handleDeleteWithConfirmation = () => {
     if (!onDeleteSession) return;
     const courseTitle = schedule?.title ?? 'sesi ini';
@@ -145,7 +147,6 @@ export function SessionCard({
 
   return (
     <ThemedView type="backgroundElement" style={styles.card}>
-      {/* Header: Course Code, Class Badge & Status Badge (SRS-07, SRS-08) */}
       <View style={styles.topRow}>
         <View style={styles.badgesGroup}>
           <View style={styles.codeBadge}>
@@ -171,7 +172,6 @@ export function SessionCard({
         <SessionStatusBadge status={effectiveStatus} size="small" isUpdating={isUpdating} />
       </View>
 
-      {/* Main Info: Title & Topic */}
       <View style={styles.titleBlock}>
         <ThemedText type="subtitle" style={styles.courseTitle}>
           {schedule?.title ?? 'Praktikum'}
@@ -183,7 +183,6 @@ export function SessionCard({
         ) : null}
       </View>
 
-      {/* Detail Meta: Ruangan, Tanggal, Jam, Waktu Buka/Tutup (SRS-08) */}
       <View style={styles.metaContainer}>
         <View style={styles.metaRow}>
           <ThemedText type="small" themeColor="textSecondary">
@@ -232,7 +231,6 @@ export function SessionCard({
           </ThemedText>
         </View>
 
-        {/* SRS-08: Timestamp Pembukaan / Penutupan Sesi */}
         {isOpen && openedAt ? (
           <View style={styles.metaRow}>
             <ThemedText type="small" themeColor="textSecondary">
@@ -254,7 +252,6 @@ export function SessionCard({
         ) : null}
       </View>
 
-      {/* Action Buttons (SRS-05 Detail, SRS-07 Edit & Delete, SRS-08 Status Control) */}
       <View style={styles.actionsRow}>
         <Pressable
           onPress={() => onOpenDetail(session)}

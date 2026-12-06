@@ -16,20 +16,17 @@ import type { LeaveCategory, LeaveStatus } from "@/types";
 import { BatikBackground } from "@/components/common/batik-background";
 import { pickCourseIcon } from "@/utils/course-icon";
 
-// Palette warna desain Labora
 const COLOR_MAROON = "#64102A";
 const COLOR_BG = "#FDFBF9";
 const COLOR_TEXT_PRIMARY = "#0F172A";
 const COLOR_TEXT_SECONDARY = "#64748B";
 const COLOR_BORDER = "#E2E8F0";
 
-// Tipe representasi data tampilan kelola izin asisten
 interface LeaveDisplayItem {
   id: string;
   studentName: string;
   studentNim: string;
   courseTitle: string;
-  /** Nama mata praktikum dari schedule, hanya untuk memilih ikon (tidak ditampilkan). */
   courseName?: string;
   className: string;
   reason: string;
@@ -41,6 +38,7 @@ interface LeaveDisplayItem {
   reviewerNote?: string;
 }
 
+// Halaman izin asprak
 export default function AsistenIzinScreen() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
@@ -54,7 +52,6 @@ export default function AsistenIzinScreen() {
 
   const [activeTab, setActiveTab] = useState<"PENDING" | "APPROVED" | "REJECTED">("PENDING");
 
-  // Data pengajuan izin murni 100% dari database context
   const leaveList = useMemo<LeaveDisplayItem[]>(() => {
     return leaveRequests.map((req) => {
       const userMatch = users.find((u) => u.id === req.userId);
@@ -90,7 +87,6 @@ export default function AsistenIzinScreen() {
     });
   }, [leaveRequests, users, getLeaveSession, schedules, classes]);
 
-  // Hitungan jumlah per kategori status
   const pendingCount = useMemo(() => {
     return leaveList.filter((l) => l.status === "PENDING").length;
   }, [leaveList]);
@@ -103,7 +99,6 @@ export default function AsistenIzinScreen() {
     return leaveList.filter((l) => l.status === "REJECTED").length;
   }, [leaveList]);
 
-  // Filter list sesuai tab yang aktif
   const filteredLeaves = useMemo(() => {
     return leaveList.filter((l) => l.status === activeTab);
   }, [leaveList, activeTab]);
@@ -113,7 +108,6 @@ export default function AsistenIzinScreen() {
       <StatusBar style="light" />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* HEADER SEAMLESS BATIK */}
       <View
         style={[
           styles.headerBackground,
@@ -144,11 +138,8 @@ export default function AsistenIzinScreen() {
         </View>
       </View>
 
-      {/* BODY KONTEN */}
       <View style={styles.bodyWrapper}>
-        {/* TAB FILTER (3 KAPSUL HORIZONTAL: PENDING, DISETUJUI, DITOLAK) */}
         <View style={styles.tabBarContainer}>
-          {/* Tab Pending */}
           <TouchableOpacity
             style={[
               styles.tabPill,
@@ -167,7 +158,6 @@ export default function AsistenIzinScreen() {
             </Text>
           </TouchableOpacity>
 
-          {/* Tab Disetujui */}
           <TouchableOpacity
             style={[
               styles.tabPill,
@@ -186,7 +176,6 @@ export default function AsistenIzinScreen() {
             </Text>
           </TouchableOpacity>
 
-          {/* Tab Ditolak */}
           <TouchableOpacity
             style={[
               styles.tabPill,
@@ -206,7 +195,6 @@ export default function AsistenIzinScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* LIST DAFTAR PENGAJUAN IZIN */}
         <FlatList
           data={filteredLeaves}
           keyExtractor={(item) => item.id}
@@ -221,7 +209,6 @@ export default function AsistenIzinScreen() {
               onPress={() => router.push(`/praktikan/detail-izin?id=${item.id}` as any)}
               activeOpacity={0.8}
             >
-              {/* Baris 1: Avatar, Nama, NIM, dan Badge Status */}
               <View style={styles.cardHeaderRow}>
                 <View style={styles.avatarCircle}>
                   <Ionicons name="person-outline" size={19} color={COLOR_MAROON} />
@@ -234,7 +221,6 @@ export default function AsistenIzinScreen() {
                   <Text style={styles.studentNim}>NIM {item.studentNim}</Text>
                 </View>
 
-                {/* Badge Status */}
                 {item.status === "PENDING" ? (
                   <View style={styles.badgePending}>
                     <Text style={styles.badgePendingText}>Pending</Text>
@@ -254,7 +240,6 @@ export default function AsistenIzinScreen() {
                 ) : null}
               </View>
 
-              {/* Baris 2: Praktikum & Kelas */}
               <View style={styles.cardMetaRow}>
                 <Ionicons name={pickCourseIcon(item.courseName || item.courseTitle)} size={17} color={COLOR_MAROON} style={styles.metaIcon} />
                 <Text style={styles.courseClassText} numberOfLines={1}>
@@ -262,7 +247,6 @@ export default function AsistenIzinScreen() {
                 </Text>
               </View>
 
-              {/* Baris 3: Alasan Izin */}
               <View style={styles.cardMetaRow}>
                 <Ionicons name="chatbubble-outline" size={16} color="#64748B" style={styles.metaIcon} />
                 <Text style={styles.reasonText} numberOfLines={2}>
@@ -270,7 +254,6 @@ export default function AsistenIzinScreen() {
                 </Text>
               </View>
 
-              {/* Baris 4: Kategori AI */}
               <View style={styles.aiCategoryRow}>
                 <Ionicons name="sparkles" size={15} color={COLOR_MAROON} style={styles.metaIcon} />
                 <Text style={styles.aiLabelText}>Kategori AI: </Text>
@@ -306,7 +289,6 @@ const styles = StyleSheet.create({
     backgroundColor: COLOR_BG,
   },
 
-  /* HEADER SEAMLESS BATIK */
   headerBackground: {
     backgroundColor: COLOR_MAROON,
     overflow: "hidden",
@@ -334,12 +316,10 @@ const styles = StyleSheet.create({
     width: 36,
   },
 
-  /* BODY */
   bodyWrapper: {
     flex: 1,
   },
 
-  /* TAB FILTER KAPSUL */
   tabBarContainer: {
     flexDirection: "row",
     gap: 8,
@@ -376,14 +356,12 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
-  /* LIST CONTENT */
   listContent: {
     paddingHorizontal: 16,
     paddingTop: 6,
     paddingBottom: 36,
   },
 
-  /* KARTU PENGAJUAN IZIN */
   leaveCard: {
     backgroundColor: "#FFFFFF",
     borderRadius: 16,
@@ -428,7 +406,6 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
 
-  /* STATUS BADGES */
   badgePending: {
     backgroundColor: "#FEF3C7",
     paddingHorizontal: 12,
@@ -471,7 +448,6 @@ const styles = StyleSheet.create({
     color: "#DC2626",
   },
 
-  /* CARD META ROWS */
   cardMetaRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -493,7 +469,6 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 
-  /* KATEGORI AI */
   aiCategoryRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -517,7 +492,6 @@ const styles = StyleSheet.create({
     color: COLOR_MAROON,
   },
 
-  /* EMPTY STATE */
   emptyContainer: {
     paddingVertical: 48,
     alignItems: "center",

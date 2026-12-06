@@ -35,6 +35,7 @@ interface LeaveReviewModalProps {
   ) => void | Promise<void>;
 }
 
+// Modal tinjau izin
 export function LeaveReviewModal(props: LeaveReviewModalProps) {
   const { visible, request, onClose } = props;
   if (!request) return null;
@@ -51,6 +52,7 @@ export function LeaveReviewModal(props: LeaveReviewModalProps) {
   );
 }
 
+// Isi tinjauan izin
 function LeaveReviewContent({
   request,
   sessionTitle,
@@ -74,12 +76,14 @@ function LeaveReviewContent({
     isSubmitting,
   });
 
+  // Simpan keputusan izin
   const handleDecision = async (decision: Exclude<LeaveStatus, 'PENDING'>) => {
     if (!actionState.canAct) return;
     await onSubmitDecision(request.id, decision, reviewerNote);
     onClose();
   };
 
+  // Lihat dokumen bukti
   const handlePreviewDocument = async () => {
     setOpeningAttachment(true);
     try {
@@ -107,7 +111,6 @@ function LeaveReviewContent({
 
   return (
     <View style={styles.modalContent}>
-      {/* Header */}
       <View style={styles.header}>
         <Pressable onPress={onClose} style={styles.backButton}>
           <Feather name="arrow-left" size={18} color={LaboraColors.primary} />
@@ -122,7 +125,6 @@ function LeaveReviewContent({
       </View>
 
       <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
-        {/* Kebijakan Verifikasi & Dampak Denda */}
         <View style={styles.policyBanner}>
           <View style={styles.policyIconCircle}>
             <Feather name="shield" size={16} color={LaboraColors.primary} />
@@ -135,7 +137,6 @@ function LeaveReviewContent({
           </View>
         </View>
 
-        {/* Action Guard Warning (jika sudah diproses / offline / tidak berwenang) */}
         {!actionState.canAct && actionState.blockReason ? (
           <View
             style={{
@@ -151,9 +152,7 @@ function LeaveReviewContent({
           </View>
         ) : null}
 
-        {/* Student Leave Request Card */}
         <View style={styles.studentCard}>
-          {/* Top row: Avatar, Name, NIM, Status Pill */}
           <View style={styles.studentTopRow}>
             <View style={styles.studentAvatar}>
               <ThemedText style={styles.studentAvatarText}>{initials}</ThemedText>
@@ -172,7 +171,6 @@ function LeaveReviewContent({
             </View>
           </View>
 
-          {/* Subject & Time info */}
           <View style={styles.metaBox}>
             <View style={styles.metaRow}>
               <Feather name="book-open" size={13} color={LaboraColors.primary} />
@@ -189,7 +187,6 @@ function LeaveReviewContent({
             </View>
           </View>
 
-          {/* Reason Section */}
           <View style={styles.reasonSection}>
             <ThemedText style={styles.reasonLabel}>ALASAN PENGAJUAN</ThemedText>
             <ThemedText style={styles.reasonText}>
@@ -197,7 +194,6 @@ function LeaveReviewContent({
             </ThemedText>
           </View>
 
-          {/* Fine Impact Notice */}
           {actionState.fineNoticeMessage ? (
             <View
               style={[
@@ -225,7 +221,6 @@ function LeaveReviewContent({
             </View>
           ) : null}
 
-          {/* AI Suggestion Box */}
           <View style={styles.aiSuggestionBox}>
             <View style={styles.aiIconCircle}>
               <Feather name="cpu" size={15} color={LaboraColors.primary} />
@@ -240,7 +235,6 @@ function LeaveReviewContent({
             </View>
           </View>
 
-          {/* Attachment Box */}
           <View style={styles.attachmentBox}>
             <View style={styles.attachmentLeft}>
               <View style={styles.attachmentIconCircle}>
@@ -264,7 +258,6 @@ function LeaveReviewContent({
             ) : null}
           </View>
 
-          {/* Reviewer Note Input */}
           <View style={styles.noteField}>
             <ThemedText style={styles.noteLabel}>Catatan Reviewer (Opsional)</ThemedText>
             <TextInput
@@ -279,7 +272,6 @@ function LeaveReviewContent({
         </View>
       </ScrollView>
 
-      {/* Decision Footer Buttons */}
       <View style={styles.footer}>
         <Pressable
           disabled={!actionState.canAct}
@@ -380,7 +372,6 @@ const styles = StyleSheet.create({
     gap: 14,
   },
 
-  /* Policy Banner */
   policyBanner: {
     flexDirection: 'row',
     backgroundColor: LaboraColors.card,
@@ -413,7 +404,6 @@ const styles = StyleSheet.create({
     lineHeight: 15,
   },
 
-  /* Student Card */
   studentCard: {
     backgroundColor: LaboraColors.card,
     borderRadius: 20,
@@ -473,7 +463,6 @@ const styles = StyleSheet.create({
     color: LaboraColors.primary,
   },
 
-  /* Meta Box */
   metaBox: {
     backgroundColor: LaboraColors.surfaceAlt,
     borderRadius: 12,
@@ -491,7 +480,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
-  /* Reason */
   reasonSection: {
     gap: 4,
   },
@@ -508,7 +496,6 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 
-  /* AI Suggestion */
   aiSuggestionBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -540,7 +527,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
-  /* Attachment */
   attachmentBox: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -590,7 +576,6 @@ const styles = StyleSheet.create({
     color: LaboraColors.textPrimary,
   },
 
-  /* Note Field */
   noteField: {
     gap: 6,
   },
@@ -608,7 +593,6 @@ const styles = StyleSheet.create({
     color: LaboraColors.textPrimary,
   },
 
-  /* Footer */
   footer: {
     flexDirection: 'row',
     padding: Spacing.four,

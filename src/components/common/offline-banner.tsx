@@ -5,10 +5,10 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 
+// Banner status offline
 export function OfflineBanner() {
   const netInfo = useNetInfo();
 
-  // Jika koneksi terhubung dan internet terjangkau, jangan tampilkan banner
   const isOffline =
     netInfo.isConnected === false ||
     (netInfo.isInternetReachable === false && Platform.OS !== 'web');

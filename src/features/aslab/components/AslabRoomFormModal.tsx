@@ -19,9 +19,7 @@ import type { RoomFormInput } from '../types';
 
 interface AslabRoomFormModalProps {
   visible: boolean;
-  /** Diisi untuk mode Edit; kosong untuk Tambah. */
   initialData?: RoomDoc | null;
-  /** Nama lab aktif lain, untuk mencegah nama ganda. */
   existingNames: string[];
   onClose: () => void;
   onSubmit: (input: RoomFormInput) => Promise<void>;
@@ -29,6 +27,7 @@ interface AslabRoomFormModalProps {
 
 const DEFAULT_RADIUS = 30;
 
+// Modal formulir laboratorium
 export function AslabRoomFormModal(props: AslabRoomFormModalProps) {
   const { visible, initialData, onClose } = props;
   const formKey = `${visible ? 'open' : 'closed'}-${initialData?.id ?? 'new'}`;
@@ -42,11 +41,12 @@ export function AslabRoomFormModal(props: AslabRoomFormModalProps) {
   );
 }
 
-/** Hanya angka (tanpa titik/koma/spasi) */
+// Ambil angka saja
 function digitsOnly(text: string) {
   return text.replace(/[^0-9]/g, '');
 }
 
+// Isi formulir laboratorium
 function RoomFormContent({ initialData, existingNames, onClose, onSubmit }: AslabRoomFormModalProps) {
   const isEditing = Boolean(initialData);
 
@@ -70,6 +70,7 @@ function RoomFormContent({ initialData, existingNames, onClose, onSubmit }: Asla
   const [busy, setBusy] = useState(false);
   const [fetchingGps, setFetchingGps] = useState(false);
 
+  // Ambil lokasi GPS
   const handleFetchGps = async () => {
     try {
       setFetchingGps(true);
@@ -89,6 +90,7 @@ function RoomFormContent({ initialData, existingNames, onClose, onSubmit }: Asla
     }
   };
 
+  // Simpan data laboratorium
   const handleSave = async () => {
     const trimmedName = name.trim();
     const lat = Number.parseFloat(latitude);
@@ -205,7 +207,6 @@ function RoomFormContent({ initialData, existingNames, onClose, onSubmit }: Asla
           </View>
         </View>
 
-        {/* Titik lokasi presensi */}
         <View style={styles.locationCard}>
           <View style={styles.locationHeader}>
             <Feather name="map-pin" size={15} color={LaboraColors.primary} />

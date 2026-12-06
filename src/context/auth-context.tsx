@@ -28,10 +28,12 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+// Cek role valid
 function isRole(value: unknown): value is Role {
   return isValidAppRole(value);
 }
 
+// Penyedia data autentikasi
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('loading');
   const [profile, setProfile] = useState<User | null>(null);
@@ -96,6 +98,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [authUser, status]);
 
+  // Daftarkan akun baru
   const register = useCallback(async (name: string, email: string, password: string, nim?: string) => {
     setError(null);
     const credential = await createUserWithEmailAndPassword(firebaseAuth, email.trim(), password);
@@ -108,18 +111,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         createdAt: new Date().toISOString(),
       });
     } catch (cause) {
-      // Auth account creation and profile creation are separate operations. Keep the user signed in
-      // so they can retry after the profile write failure; do not claim registration completed.
       setError(`Akun berhasil dibuat, tetapi profil belum tersimpan. Coba masuk kembali saat koneksi tersedia. ${toAuthMessage(cause)}`);
       throw cause;
     }
   }, []);
 
+  // Masuk ke akun
   const login = useCallback(async (email: string, password: string) => {
     setError(null);
     await signInWithEmailAndPassword(firebaseAuth, email.trim(), password);
   }, []);
 
+  // Lengkapi profil praktikan
   const completePractitionerProfile = useCallback(async (name: string, nim?: string) => {
     if (!authUser) throw new Error('Sesi login sudah berakhir. Masuk kembali untuk melanjutkan.');
     const profileRef = doc(firestore, 'users', authUser.uid);
@@ -138,6 +141,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
   }, [authUser]);
 
+  // Keluar dari akun
   const logout = useCallback(async () => {
     setError(null);
     if (authUser) {
@@ -154,12 +158,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
+// Hook data autentikasi
 export function useAuth() {
   const value = useContext(AuthContext);
   if (!value) throw new Error('useAuth must be used within AuthProvider');
   return value;
 }
 
+// Ubah pesan galat
 export function toAuthMessage(error: unknown): string {
   const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : '';
   const messages: Record<string, string> = {

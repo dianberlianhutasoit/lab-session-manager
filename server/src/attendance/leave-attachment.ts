@@ -9,6 +9,7 @@ export class LeaveAttachmentError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
+// Baca kiriman izin
 export async function parseLeaveSubmission(req: Request) {
   if (!req.is('multipart/form-data')) return { fields: req.body ?? {}, attachment: undefined };
   try {
@@ -42,18 +43,21 @@ export async function parseLeaveSubmission(req: Request) {
   }
 }
 
+// Ambil bucket lampiran
 function getAttachmentBucket() {
   const name = process.env.FIREBASE_STORAGE_BUCKET?.trim();
   if (!name) throw new LeaveAttachmentError(503, 'Penyimpanan lampiran belum dikonfigurasi.');
   return getStorage().bucket(name);
 }
 
+// Buat path lampiran
 export function createLeaveAttachment(requestId: string) {
   const path = `leave-attachments/${requestId}/${randomUUID()}`;
   const file = getAttachmentBucket().file(path);
   return { path, file };
 }
 
+// Unduh lampiran izin
 export async function downloadLeaveAttachment(req: Request, res: Response) {
   res.set('Cache-Control', 'private, no-store');
   const id = req.params.requestId;

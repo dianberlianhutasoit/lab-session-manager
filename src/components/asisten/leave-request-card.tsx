@@ -23,6 +23,7 @@ interface LeaveRequestCardProps {
   onOpenReviewModal: (request: LeaveRequest) => void;
 }
 
+// Label kategori izin
 export function getLeaveCategoryLabel(category: LeaveCategory): string {
   switch (category) {
     case 'SAKIT':
@@ -36,6 +37,7 @@ export function getLeaveCategoryLabel(category: LeaveCategory): string {
   }
 }
 
+// Kartu pengajuan izin
 export function LeaveRequestCard({
   request,
   isPresentInSession = false,
@@ -59,6 +61,7 @@ export function LeaveRequestCard({
   const isPending = status === 'PENDING';
   const isApproved = status === 'APPROVED';
 
+  // Konfirmasi keputusan cepat
   const handleConfirmQuickDecision = (decision: Exclude<LeaveStatus, 'PENDING'>) => {
     const actionLabel = decision === 'APPROVED' ? 'MENYETUJUI (APPROVED)' : 'MENOLAK (REJECTED)';
     const message = `Apakah Anda yakin ingin ${actionLabel} pengajuan izin dari "${userName}"?`;
@@ -81,7 +84,6 @@ export function LeaveRequestCard({
 
   return (
     <ThemedView type="backgroundElement" style={styles.card}>
-      {/* Top Row: Category Badge & Decision Status Badge */}
       <View style={styles.topRow}>
         <View style={styles.categoryBadge}>
           <ThemedText type="smallBold" style={styles.categoryText}>
@@ -117,7 +119,6 @@ export function LeaveRequestCard({
         </View>
       </View>
 
-      {/* Practitioner Identity */}
       <View style={styles.studentRow}>
         <View style={styles.avatar}>
           <ThemedText type="smallBold" style={styles.avatarText}>
@@ -142,7 +143,6 @@ export function LeaveRequestCard({
         </View>
       ) : null}
 
-      {/* Reason & Attachment Box */}
       <View style={styles.reasonBox}>
         <ThemedText type="smallBold" style={styles.reasonLabel}>
           Alasan Pengajuan Izin:
@@ -173,7 +173,6 @@ export function LeaveRequestCard({
         </View>
       </View>
 
-      {/* Review Result Metadata (if already reviewed) */}
       {!isPending && reviewedByName ? (
         <View style={styles.reviewInfoBox}>
           <ThemedText type="smallBold" style={styles.reviewInfoTitle}>
@@ -188,7 +187,6 @@ export function LeaveRequestCard({
         </View>
       ) : null}
 
-      {/* Action Buttons (SRS-10) */}
       <View style={styles.actionsRow}>
         <Pressable
           onPress={() => onOpenReviewModal(request)}

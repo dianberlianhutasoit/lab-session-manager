@@ -14,6 +14,7 @@ import {
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
 const COLOR_MAROON = '#64102A';
@@ -33,6 +34,7 @@ const CATEGORY_STYLE: Record<
   pembayaran: { icon: 'card-outline', color: '#16A34A', bg: '#EAF8EC' },
 };
 
+// Halaman notifikasi aslab
 export default function AslabNotifikasiScreen() {
   const { notifications, unreadCount, markAsRead, markAllAsRead } = useAslabNotifications();
   const [filter, setFilter] = useState<FilterType>('semua');
@@ -43,11 +45,13 @@ export default function AslabNotifikasiScreen() {
     return notifications;
   }, [notifications, filter]);
 
+  // Kembali ke sebelumnya
   const goBack = () => {
     if (router.canGoBack()) router.back();
     else router.replace('/(aslab)' as Href);
   };
 
+  // Buka notifikasi terpilih
   const handlePress = (item: AslabNotification) => {
     markAsRead(item.id);
     router.navigate(item.targetRoute as Href);

@@ -1,7 +1,3 @@
-/**
- * Service Analisis Sentimen & Klasifikasi AI On-Device (Pure JavaScript inference).
- * Menggunakan model lokal dari folder `ai/` tanpa panggilan internet / network request.
- */
 
 import type { LeaveCategory, SentimentLabel } from '@/types';
 
@@ -19,21 +15,17 @@ export interface AIPermissionAnalysisResult extends AISentimentResult {
   categoryLabel: string;
 }
 
-// Load model dan classifier lokal dari folder ai/
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { createSentimentClassifier } = require('../../ai/sentiment');
 const sentimentModel = require('../../ai/model-edom.json');
 
 const classifier = createSentimentClassifier(sentimentModel);
 
-/**
- * SRS-12: Deteksi kategori izin berbasis ekstraksi kata kunci alasan ketidakhadiran
- */
+// Deteksi kategori izin
 export function detectLeaveCategory(text: string): LeaveCategory {
   if (!text || typeof text !== 'string') return 'LAINNYA';
   const lower = text.toLowerCase();
 
-  // 1. Kata kunci kondisi kesehatan / medis
   if (
     /sakit|demam|flu|batuk|pusing|rawat|opname|dokter|medis|klinik|rumah sakit|rs\b|tidak enak badan|lemas|cedera|kecelakaan|tifus|maag|diare|panas|muntah/i.test(
       lower
@@ -42,7 +34,6 @@ export function detectLeaveCategory(text: string): LeaveCategory {
     return 'SAKIT';
   }
 
-  // 2. Kata kunci penugasan institusi / lomba / organisasi resmi / dispensasi
   if (
     /dispensasi|lomba|kompetisi|delegasi|mewakili|turnamen|dinas|organisasi|kepanitiaan|kepengurusan|konferensi|seminar nasional/i.test(
       lower
@@ -51,7 +42,6 @@ export function detectLeaveCategory(text: string): LeaveCategory {
     return 'DISPENSASI';
   }
 
-  // 3. Kata kunci kegiatan akademik wajib / bentrok perkuliahan
   if (
     /kuliah|ujian|uts|uas|kuis|responsi|sidang|sempro|skripsi|kelas pengganti|bimbingan|akademik/i.test(
       lower
@@ -63,9 +53,7 @@ export function detectLeaveCategory(text: string): LeaveCategory {
   return 'LAINNYA';
 }
 
-/**
- * Menghasilkan label teks ramah pengguna untuk kategori izin
- */
+// Nama tampilan kategori
 export function getCategoryDisplayName(category: LeaveCategory): string {
   switch (category) {
     case 'SAKIT':
@@ -79,9 +67,7 @@ export function getCategoryDisplayName(category: LeaveCategory): string {
   }
 }
 
-/**
- * Analisis komprehensif alasan izin: menggabungkan deteksi kategori dan model sentimen lokal
- */
+// Analisis alasan izin
 export function analyzePermissionReason(text: string): AIPermissionAnalysisResult {
   const sentimentResult = analyzeSentiment(text);
   const category = detectLeaveCategory(text);
@@ -101,10 +87,7 @@ export function analyzePermissionReason(text: string): AIPermissionAnalysisResul
   };
 }
 
-/**
- * Menganalisis sentimen dari teks komentar atau alasan izin.
- * Menghasilkan label 'positif', 'netral', 'negatif', atau null jika tidak dapat dianalisis.
- */
+// Analisis sentimen teks
 export function analyzeSentiment(text: string): AISentimentResult {
   if (!text || typeof text !== 'string' || !text.trim()) {
     return {

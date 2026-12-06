@@ -2,10 +2,7 @@ import type { LabDoc, RoomDoc } from '@/types';
 
 import type { RoomOption } from './components/AslabSessionFormModal';
 
-/**
- * Gedung & nama lab sebuah kelas. Sumber utama: koleksi `rooms` (roomId).
- * `labs` dari AslabContext sudah dilengkapi roomMirror, jadi fallback ke field kelas tetap aman.
- */
+// Ambil lokasi kelas
 export function getLabPlace(
   lab: LabDoc,
   roomsById?: Map<string, RoomDoc>
@@ -17,7 +14,7 @@ export function getLabPlace(
   return { building, labName };
 }
 
-/** "Gedung A · Lab A" (nilai yang sama tidak diulang). */
+// Format lokasi kelas
 export function formatLabPlace(lab: LabDoc, roomsById?: Map<string, RoomDoc>): string {
   const { building, labName } = getLabPlace(lab, roomsById);
   const parts =
@@ -25,7 +22,7 @@ export function formatLabPlace(lab: LabDoc, roomsById?: Map<string, RoomDoc>): s
   return parts.filter(Boolean).join(' · ') || '-';
 }
 
-/** Ruangan dalam bentuk pilihan Lab pada form (key = id ruangan). */
+// Ubah ke opsi
 export function roomToOption(room: RoomDoc): RoomOption {
   return {
     key: room.id,
@@ -38,7 +35,7 @@ export function roomToOption(room: RoomDoc): RoomOption {
   };
 }
 
-/** Laboratorium aktif untuk rekomendasi kolom Lab (diurutkan berdasarkan nama). */
+// Susun opsi laboratorium
 export function buildRoomOptions(rooms: RoomDoc[]): RoomOption[] {
   return rooms
     .filter((room) => room.isActive !== false)
@@ -46,7 +43,7 @@ export function buildRoomOptions(rooms: RoomDoc[]): RoomOption[] {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Lab dari satu kelas sebagai RoomOption (mode Tambah Sesi & Edit Kelas). */
+// Opsi lokasi kelas
 export function toRoomOption(lab: LabDoc, roomsById?: Map<string, RoomDoc>): RoomOption | null {
   const room = lab.roomId ? roomsById?.get(lab.roomId) : undefined;
   return room ? roomToOption(room) : null;

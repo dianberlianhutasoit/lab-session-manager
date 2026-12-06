@@ -6,6 +6,7 @@ export interface VerifiedCheckInResult {
   fineDoc: FineDoc | null;
 }
 
+// Kirim presensi terverifikasi
 export async function submitVerifiedCheckIn(input: {
   sessionId: string;
   qrToken: string;

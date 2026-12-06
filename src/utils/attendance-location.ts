@@ -1,5 +1,6 @@
 import type { Coordinates, Lab, RadiusValidationResult, RoomDoc } from "@/types";
 
+// Normalkan data ruangan
 export function normalizeRoomDoc(id: string, raw: Record<string, unknown>): RoomDoc | null {
   const { name, building, latitude, longitude, radiusMeters, isActive, createdAt } = raw;
   if (typeof name !== 'string' || !name.trim() || typeof building !== 'string' ||
@@ -17,10 +18,12 @@ export function normalizeRoomDoc(id: string, raw: Record<string, unknown>): Room
     isActive };
 }
 
+// Ambil ruangan aktif
 export function resolveActiveRoom(rooms: RoomDoc[], id?: string): RoomDoc | undefined {
   return rooms.find(room => room.id === id && room.isActive !== false);
 }
 
+// Ambil ruangan impor
 export function resolveImportedRoom(rooms: RoomDoc[], roomId?: string, name?: string, building?: string) {
   if (roomId?.trim()) return resolveActiveRoom(rooms, roomId.trim());
   if (!name?.trim()) return undefined;
@@ -30,6 +33,7 @@ export function resolveImportedRoom(rooms: RoomDoc[], roomId?: string, name?: st
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+// Salin field ruangan
 export function roomMirror(room: RoomDoc) {
   const { id, building, latitude, longitude, radiusMeters, name } = room;
   return { roomId: id, building, latitude, longitude, radiusMeters, radius: radiusMeters,
@@ -38,15 +42,16 @@ export function roomMirror(room: RoomDoc) {
 
 export const EARTH_RADIUS_METERS = 6_371_000;
 
+// Normalkan nama ruangan
 export function normalizeRoom(value: string): string {
   return value.trim().toLocaleLowerCase("id-ID");
 }
 
+// Cari kelas ruangan
 export function findLabForRoom(labs: Lab[], room?: string | null): Lab | undefined {
   if (!room || !room.trim()) return undefined;
   const normalizedRoom = normalizeRoom(room);
 
-  // 1. Direct match: ID, name, code, building
   const exact = labs.find(
     (lab) =>
       lab.id === room.trim() ||
@@ -56,7 +61,6 @@ export function findLabForRoom(labs: Lab[], room?: string | null): Lab | undefin
   );
   if (exact) return exact;
 
-  // 2. Fuzzy substring match (e.g. "Lab Komputer 1" matches "Laboratorium Komputer 1 (Lt. 2)")
   return labs.find((lab) => {
     const normName = normalizeRoom(lab.name);
     const normCode = lab.code ? normalizeRoom(lab.code) : "";
@@ -68,6 +72,7 @@ export function findLabForRoom(labs: Lab[], room?: string | null): Lab | undefin
   });
 }
 
+// Hitung jarak meter
 export function distanceInMeters(
   latitude: number,
   longitude: number,
@@ -75,6 +80,7 @@ export function distanceInMeters(
   targetLongitude: number,
   roundForDisplay = true,
 ): number {
+  // Ubah ke radian
   const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
   const latitudeDelta = toRadians(targetLatitude - latitude);
   const longitudeDelta = toRadians(targetLongitude - longitude);
@@ -90,6 +96,7 @@ export function distanceInMeters(
   return roundForDisplay ? Math.round(distance * 10) / 10 : distance;
 }
 
+// Validasi radius presensi
 export function validateAttendanceGeofence(
   userCoords: Coordinates,
   lab: Lab

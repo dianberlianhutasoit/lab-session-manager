@@ -20,6 +20,7 @@ interface PaymentBadgeConfig {
   iconColor: string;
 }
 
+// Ambil gaya status
 function getStatusConfig(status: PaymentStatus): PaymentBadgeConfig {
   switch (status) {
     case 'success':
@@ -52,6 +53,7 @@ function getStatusConfig(status: PaymentStatus): PaymentBadgeConfig {
   }
 }
 
+// Format tanggal transaksi
 function formatTransactionDate(isoString: string): string {
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return isoString;
@@ -64,6 +66,7 @@ function formatTransactionDate(isoString: string): string {
   });
 }
 
+// Kartu riwayat pembayaran
 export function PaymentHistoryCard({ payment, onPress }: PaymentHistoryCardProps) {
   const badge = getStatusConfig(payment.status);
   const displayDate = payment.settledAt || payment.createdAt;

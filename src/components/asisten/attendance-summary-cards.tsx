@@ -13,6 +13,7 @@ interface AttendanceSummaryCardsProps {
   sessionStatus: 'OPEN' | 'CLOSED';
 }
 
+// Ringkasan jumlah presensi
 export function AttendanceSummaryCards({
   presentCount,
   approvedLeaveCount,

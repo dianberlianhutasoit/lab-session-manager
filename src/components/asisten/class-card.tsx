@@ -23,6 +23,7 @@ interface ClassCardProps {
   onDelete: (classId: string) => { success: boolean; message?: string } | Promise<{ success: boolean; message?: string }>;
 }
 
+// Kartu data kelas
 export function ClassCard({
   labClass,
   onAddSession,
@@ -40,6 +41,7 @@ export function ClassCard({
     sessionCount,
   } = labClass;
 
+  // Tampilkan pesan peringatan
   const showAlertMessage = (alertTitle: string, message: string) => {
     if (Platform.OS === 'web') {
       window.alert(`${alertTitle}\n\n${message}`);
@@ -48,6 +50,7 @@ export function ClassCard({
     }
   };
 
+  // Hapus data kelas
   const handleDeletePress = async () => {
     if (sessionCount > 0) {
       showAlertMessage(

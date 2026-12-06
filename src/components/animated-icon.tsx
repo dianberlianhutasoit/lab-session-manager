@@ -14,10 +14,10 @@ import Animated, {
 } from 'react-native-reanimated';
 import { LaboraColors } from '@/constants/theme';
 
+// Animasi layar pembuka
 export function AnimatedSplashOverlay() {
   const [visible, setVisible] = useState(true);
 
-  // Shared values for fluid, organic animations ("tidak kaku")
   const logoScale = useSharedValue(0.65);
   const logoOpacity = useSharedValue(0);
   const textOpacity = useSharedValue(0);
@@ -25,8 +25,8 @@ export function AnimatedSplashOverlay() {
   const overlayOpacity = useSharedValue(1);
   const overlayScale = useSharedValue(1);
 
+  // Mulai animasi pembuka
   const startAnimation = () => {
-    // 1. Logo emergence: bouncy and smooth elastic spring
     logoScale.value = withSpring(1, {
       damping: 10,
       stiffness: 90,
@@ -37,7 +37,6 @@ export function AnimatedSplashOverlay() {
       easing: Easing.out(Easing.cubic),
     });
 
-    // 2. Text emergence: staggered slide up & fade-in
     textTranslateY.value = withDelay(
       180,
       withSpring(0, {
@@ -53,8 +52,6 @@ export function AnimatedSplashOverlay() {
       })
     );
 
-    // 3. Smooth exit transition ("keluar sehingga tidak kaku")
-    // Subtle scale expansion + fade-out to reveal the main/login screen
     overlayScale.value = withDelay(
       1600,
       withTiming(1.06, {
@@ -81,7 +78,6 @@ export function AnimatedSplashOverlay() {
   };
 
   useEffect(() => {
-    // Safety fallback so user is never stuck on splash
     const timer = setTimeout(() => {
       setVisible(false);
     }, 2800);
@@ -116,7 +112,6 @@ export function AnimatedSplashOverlay() {
       style={[styles.splashOverlay, overlayAnimatedStyle]}
     >
       <View style={styles.centerContainer}>
-        {/* Logo Icon */}
         <Animated.View style={[styles.logoWrapper, logoAnimatedStyle]}>
           <Image
             source={require('@/assets/images/logo_labora.png')}
@@ -130,7 +125,6 @@ export function AnimatedSplashOverlay() {
   );
 }
 
-// Kept for backward compatibility if referenced
 const INITIAL_SCALE_FACTOR = 10;
 const DURATION = 600;
 
@@ -144,6 +138,7 @@ const logoKeyframe = new Keyframe({
   100: { opacity: 1, transform: [{ scale: 1 }], easing: Easing.elastic(0.7) },
 });
 
+// Ikon logo animasi
 export function AnimatedIcon() {
   return (
     <View style={styles.iconContainer}>

@@ -37,6 +37,7 @@ const FILTER_OPTIONS: { key: NotificationFilter; label: string }[] = [
   { key: "PAYMENT", label: "Pembayaran" },
 ];
 
+// Halaman daftar notifikasi
 export default function NotificationScreen({
   onSelectNotification,
 }: NotificationScreenProps) {
@@ -70,6 +71,7 @@ export default function NotificationScreen({
     }
   }, [notifications, activeFilter]);
 
+  // Buka notifikasi terpilih
   const handlePressItem = (item: NotificationDoc) => {
     if (!item.isRead) {
       void markAsRead(item.id);
@@ -83,7 +85,6 @@ export default function NotificationScreen({
       <Stack.Screen options={{ headerShown: false }} />
 
       <View style={styles.wrapper}>
-        {/* Top Bar Header */}
         <View style={styles.topBar}>
           <TouchableOpacity
             style={styles.backButton}
@@ -116,7 +117,6 @@ export default function NotificationScreen({
           )}
         </View>
 
-        {/* Summary & Filter Section */}
         <View style={styles.headerSection}>
           <View style={styles.summaryBanner}>
             <View style={styles.summaryIconBox}>
@@ -176,7 +176,6 @@ export default function NotificationScreen({
           )}
         </View>
 
-        {/* List */}
         {loading ? (
           <View style={styles.loadingState}>
             <ActivityIndicator size="large" color={LaboraColors.primary} />

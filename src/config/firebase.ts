@@ -14,9 +14,6 @@ if (emulatorMode && firebaseConfig.projectId !== 'demo-labora') {
   throw new Error('Mode emulator hanya menerima project demo-labora.');
 }
 
-/**
- * Mengecek apakah kredensial Firebase Firestore sudah dikonfigurasi di environment (.env)
- */
 export const isFirebaseConfigured = Boolean(
   firebaseConfig.apiKey &&
     firebaseConfig.projectId &&

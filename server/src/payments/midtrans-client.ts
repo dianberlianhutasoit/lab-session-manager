@@ -5,6 +5,7 @@ const MIDTRANS_SANDBOX_SNAP_URL =
   'https://app.sandbox.midtrans.com/snap/v1/transactions';
 const MIDTRANS_SANDBOX_STATUS_URL = 'https://api.sandbox.midtrans.com/v2';
 
+// Cek status transaksi
 export async function getMidtransTransactionStatus(orderId: string, serverKey: string) {
   const authorization = Buffer.from(`${serverKey}:`).toString('base64');
   const response = await fetch(`${MIDTRANS_SANDBOX_STATUS_URL}/${encodeURIComponent(orderId)}/status`, {
@@ -45,6 +46,7 @@ export interface SnapTransactionResponse {
   redirect_url: string;
 }
 
+// Buat transaksi Snap
 export async function createSnapTransaction(
   input: CreateSnapTransactionInput,
   serverKey: string,
@@ -96,9 +98,7 @@ export async function createSnapTransaction(
   };
 }
 
-/**
- * Verifikasi signature Midtrans: SHA512(order_id + status_code + gross_amount + SignatureSecretKey)
- */
+// Verifikasi tanda tangan
 export function verifyMidtransSignature(params: {
   orderId: string;
   statusCode: string;

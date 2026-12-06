@@ -21,9 +21,9 @@ import type { RoomDoc } from '@/types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Token warna mengikuti halaman aslab lain (gaya asprak)
 const COLOR_BG = '#FBF9F9';
 const COLOR_MAROON = '#64102A';
 const COLOR_MAROON_SOFT = '#FDF2F4';
@@ -46,12 +46,13 @@ interface RoomRow {
   classCount: number;
 }
 
+// Halaman daftar laboratorium
 export default function AslabLaboratoriumScreen() {
   const { tab } = useLocalSearchParams<{ tab?: string }>();
   const { rooms, labs, createRoom } = useAslab();
 
-  // Tab aktif disimpan di parameter URL (?tab=jadwal) agar bisa dibuka langsung dari halaman lain
   const activeTab: TabKey = tab === 'jadwal' ? 'jadwal' : 'daftar';
+  // Ganti tab aktif
   const setActiveTab = (next: TabKey) => router.setParams({ tab: next });
 
   const [query, setQuery] = useState('');
@@ -73,11 +74,13 @@ export default function AslabLaboratoriumScreen() {
       }));
   }, [activeRooms, labs, query]);
 
+  // Kembali ke sebelumnya
   const goBack = () => {
     if (router.canGoBack()) router.back();
     else router.replace('/(aslab)' as Href);
   };
 
+  // Tambah laboratorium baru
   const handleCreate = async (input: RoomFormInput) => {
     await createRoom(input);
   };
@@ -118,7 +121,6 @@ export default function AslabLaboratoriumScreen() {
       <StatusBar style="light" />
       <AslabHeader variant="page" title="Laboratorium" onBack={goBack} />
 
-      {/* Pilihan tab: Daftar Lab / Jadwal Lab */}
       <View style={styles.tabRow}>
         {TABS.map((item) => {
           const active = item.key === activeTab;
@@ -159,7 +161,6 @@ export default function AslabLaboratoriumScreen() {
           renderItem={({ item }) => <RoomCard row={item} />}
         />
       ) : (
-        // Jadwal pemakaian lab: kalender + sesi per laboratorium (baca saja)
         <AslabLabSchedule />
       )}
 
@@ -174,6 +175,7 @@ export default function AslabLaboratoriumScreen() {
   );
 }
 
+// Kartu data laboratorium
 function RoomCard({ row }: { row: RoomRow }) {
   const { room } = row;
   const place = [room.building, room.address].filter(Boolean).join(' · ');
@@ -210,7 +212,6 @@ function RoomCard({ row }: { row: RoomRow }) {
         <Ionicons name="chevron-forward" size={18} color={COLOR_TEXT_DARK} />
       </View>
 
-      {/* Informasi tambahan: list sejajar dengan garis tipis */}
       <View style={styles.statsRow}>
         {stats.map((stat, index) => (
           <View key={stat.label} style={[styles.statItem, index > 0 && styles.statItemDivider]}>
@@ -229,7 +230,6 @@ function RoomCard({ row }: { row: RoomRow }) {
 }
 
 const styles = StyleSheet.create({
-  // Latar polos tanpa sekat agar header batik menyambung mulus ke konten
   screen: {
     flex: 1,
     backgroundColor: COLOR_BG,

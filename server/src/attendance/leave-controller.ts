@@ -7,15 +7,16 @@ class LeaveError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-/** Izin hanya untuk pertemuan yang dimulai paling lambat 7 hari dari sekarang. */
 export const LEAVE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
+// Ubah waktu milidetik
 function parseTime(value: unknown): number | null {
   if (typeof value !== 'string') return null;
   const time = Date.parse(value);
   return Number.isFinite(time) ? time : null;
 }
 
+// Simpan pengajuan izin
 export async function submitLeaveRequest(req: Request, res: Response) {
   const uid = res.locals.authenticatedUserId as string;
   const submission = await parseLeaveSubmission(req).catch((error: LeaveAttachmentError) => {
@@ -74,7 +75,6 @@ export async function submitLeaveRequest(req: Request, res: Response) {
           member.userId !== uid || member.labId !== labId) {
         throw new LeaveError(403, 'Anda bukan anggota aktif kelas sesi ini.');
       }
-      // Sudah presensi (PRESENT atau EXCUSED) tidak bisa izin; ABSENT hanya ada setelah sesi ditutup
       const attendanceStatus = attendanceDoc.data()?.status;
       if (attendanceDoc.exists && attendanceStatus !== 'ABSENT') {
         throw new LeaveError(409, 'Anda sudah melakukan presensi pada sesi ini, sehingga tidak dapat mengajukan izin.');
@@ -87,7 +87,6 @@ export async function submitLeaveRequest(req: Request, res: Response) {
       }
       if (attachment) {
         object ??= createLeaveAttachment(id);
-        // Reuse this upload if Firestore retries the transaction.
         upload ??= object.file.save(attachment.bytes, {
           resumable: false,
           metadata: { contentType: attachment.mime, cacheControl: 'private, no-store' },

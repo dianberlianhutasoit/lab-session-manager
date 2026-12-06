@@ -5,12 +5,8 @@ import { AndroidImportance } from "expo-notifications";
 import { router } from "expo-router";
 import { Platform } from "react-native";
 
-
-/**
- * Konfigurasi handler notifikasi saat aplikasi berada di latar depan (foreground).
- * Memastikan suara, getaran, dan alert pop-up tetap aktif.
- */
 Notifications.setNotificationHandler({
+  // Atur tampilan notifikasi
   handleNotification: async () => ({
     shouldPlaySound: true,
     shouldSetBadge: false,
@@ -19,9 +15,7 @@ Notifications.setNotificationHandler({
   }),
 });
 
-/**
- * Mengecek apakah izin notifikasi saat ini telah diberikan (granted) oleh pengguna.
- */
+// Cek izin notifikasi
 export async function checkNotificationPermissionAsync(): Promise<boolean> {
   if (!Device.isDevice) {
     return true;
@@ -38,17 +32,13 @@ export async function checkNotificationPermissionAsync(): Promise<boolean> {
   }
 }
 
-/**
- * Meminta izin pengguna dan mendaftarkan perangkat untuk menerima push notification.
- * Mengembalikan ExpoPushToken (string) jika berhasil, atau null jika gagal/ditolak.
- */
+// Daftarkan notifikasi push
 export async function registerForPushNotificationsAsync(): Promise<
   string | null
 > {
   if (process.env.EXPO_PUBLIC_LABORA_EMULATOR === '1') return null;
   let token: string | null = null;
 
-  // 1. Khusus Android: Atur notification channel wajib (Android 8.0+)
   if (Platform.OS === "android") {
     await Notifications.setNotificationChannelAsync("default", {
       name: "Default Notifications",
@@ -58,7 +48,6 @@ export async function registerForPushNotificationsAsync(): Promise<
     });
   }
 
-  // 2. Verifikasi apakah berjalan di perangkat fisik
   if (!Device.isDevice) {
     console.warn(
       "[NotificationService] Push notification hanya dapat dijalankan pada perangkat fisik.",
@@ -66,7 +55,6 @@ export async function registerForPushNotificationsAsync(): Promise<
     return null;
   }
 
-  // 3. Periksa dan minta izin pengguna
   try {
     const { status: existingStatus } =
       await Notifications.getPermissionsAsync();
@@ -84,7 +72,6 @@ export async function registerForPushNotificationsAsync(): Promise<
       return null;
     }
 
-    // 4. Ambil Project ID dari EAS Config / App Config
     const projectId =
       Constants?.expoConfig?.extra?.eas?.projectId ??
       Constants?.easConfig?.projectId;
@@ -104,10 +91,7 @@ export async function registerForPushNotificationsAsync(): Promise<
   return token;
 }
 
-/**
- * Menyiapkan listener notifikasi untuk menangani pesan saat diterima dan saat ditekan (tap).
- * Mengembalikan fungsi cleanup untuk membatalkan subscription saat unmount.
- */
+// Pasang pendengar notifikasi
 export function setupNotificationListeners(
   onNotificationReceived?: (notification: Notifications.Notification) => void,
   onNotificationResponse?: (

@@ -1,5 +1,6 @@
 export type PaymentStatus = 'pending' | 'success' | 'failed';
 
+// Petakan status Midtrans
 export function mapMidtransStatus(
   transactionStatus: string,
   fraudStatus?: string,
@@ -26,6 +27,7 @@ export function mapMidtransStatus(
   return 'pending';
 }
 
+// Tentukan status pembayaran
 export function resolvePaymentStatus(
   currentStatus: PaymentStatus,
   incomingStatus: PaymentStatus,
@@ -36,6 +38,7 @@ export function resolvePaymentStatus(
   return incomingStatus;
 }
 
+// Cocokkan nominal pembayaran
 export function matchesPaymentAmount(grossAmount: string, expectedAmount: number): boolean {
   return /^\d+(?:\.0+)?$/.test(grossAmount) &&
     Number.isSafeInteger(expectedAmount) &&
@@ -43,6 +46,7 @@ export function matchesPaymentAmount(grossAmount: string, expectedAmount: number
     Number(grossAmount) === expectedAmount;
 }
 
+// Buat ID notifikasi
 export function paymentNotificationId(orderId: string, status: 'success' | 'failed'): string {
   return `payment-${orderId}-${status}`;
 }

@@ -4,14 +4,8 @@ import type {
   RadiusValidationResult,
 } from "@/types";
 
-/**
- * Radius Bumi rata-rata dalam meter (WGS84 spherical approximation)
- */
 export const EARTH_RADIUS_METERS = 6371000;
 
-/**
- * Konfigurasi default lokasi laboratorium dan radius toleransi (30 meter)
- */
 export const DEFAULT_LAB_LOCATION: LabLocationConfig = {
   room: "Lab. Basis Data",
   name: "Laboratorium Basis Data",
@@ -20,9 +14,6 @@ export const DEFAULT_LAB_LOCATION: LabLocationConfig = {
   radiusMeters: 30,
 };
 
-/**
- * Pemetaan koordinat laboratorium berdasarkan nama ruangan
- */
 export const LAB_ROOM_LOCATIONS: Record<string, LabLocationConfig> = {
   "Lab. Basis Data": {
     room: "Lab. Basis Data",
@@ -82,9 +73,7 @@ export const LAB_ROOM_LOCATIONS: Record<string, LabLocationConfig> = {
   },
 };
 
-/**
- * Mencari konfigurasi koordinat lab berdasarkan nama ruangan
- */
+// Ambil lokasi ruangan
 export function getLabLocationForRoom(room?: string): LabLocationConfig {
   if (!room) return DEFAULT_LAB_LOCATION;
   const directMatch = LAB_ROOM_LOCATIONS[room.trim()];
@@ -102,16 +91,14 @@ export function getLabLocationForRoom(room?: string): LabLocationConfig {
   };
 }
 
-/**
- * SRS-03: Menghitung jarak lingkaran besar antara dua koordinat menggunakan Formula Haversine
- * @returns Jarak dalam meter
- */
+// Hitung jarak koordinat
 export function calculateHaversineDistance(
   lat1: number,
   lon1: number,
   lat2: number,
   lon2: number,
 ): number {
+  // Ubah ke radian
   const toRad = (deg: number) => (deg * Math.PI) / 180;
 
   const dLat = toRad(lat2 - lat1);
@@ -129,9 +116,7 @@ export function calculateHaversineDistance(
   return Math.round(distance * 10) / 10;
 }
 
-/**
- * SRS-03: Validasi apakah posisi praktikan berada di dalam radius laboratorium yang ditentukan
- */
+// Validasi radius lab
 export function validateLabRadius(
   userCoords: Coordinates,
   room?: string,
@@ -155,9 +140,7 @@ export function validateLabRadius(
   };
 }
 
-/**
- * Format representasi jarak untuk tampilan antarmuka
- */
+// Format jarak
 export function formatDistance(meters: number): string {
   if (meters < 1000) {
     return `${Math.round(meters)} m`;
