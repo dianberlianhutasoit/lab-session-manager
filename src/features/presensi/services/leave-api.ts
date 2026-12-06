@@ -93,11 +93,14 @@ export async function submitLeaveRequest(input: Pick<LeaveRequest, 'sessionId' |
     if (attachment.blob) {
       form.append('attachment', attachment.blob, attachment.name);
     } else if (attachment.uri) {
-      // Pola unggah file React Native: fetch membaca file dari URI dan mengirim Content-Type part ini
+      // fetch global SDK 58 (expo/fetch) tidak mendukung part { uri }; part harus punya bytes().
+      // Byte file dibaca langsung dari expo-file-system tanpa membuat Blob dari ArrayBuffer.
+      const { File } = await import('expo-file-system');
+      const fileUri = attachment.uri;
       form.append('attachment', {
-        uri: attachment.uri,
         name: attachment.name,
         type: attachment.mimeType,
+        bytes: () => new File(fileUri).bytes(),
       } as unknown as Blob);
     } else {
       throw new Error('Lampiran tidak dapat dibaca. Pilih ulang file.');
