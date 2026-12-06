@@ -25,9 +25,9 @@ import type { LabMemberDoc } from '@/types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Token warna mengikuti halaman aslab lain (gaya asprak)
 const COLOR_BG = '#FBF9F9';
 const COLOR_MAROON = '#64102A';
 const COLOR_TEXT_DARK = '#1E293B';
@@ -48,15 +48,15 @@ interface MemberRow {
   labName: string;
 }
 
+// Tampilkan pesan info
 function notify(title: string, message: string) {
   if (Platform.OS === 'web') window.alert(`${title}\n\n${message}`);
   else Alert.alert(title, message);
 }
 
+// Halaman anggota lab
 export default function AslabMembersScreen() {
-  // Tampilan: sumber data yang sama dengan halaman Lab & Detail Lab (session-context)
   const { labs, labMembers, users } = useSessionContext();
-  // Aksi pemindahan, penempatan, dan ubah role (semua aslab boleh mengelola semua lab)
   const {
     labs: aslabLabs,
     courses,
@@ -72,13 +72,11 @@ export default function AslabMembersScreen() {
   const [labFilter, setLabFilter] = useState<string>('all');
   const [labFilterOpen, setLabFilterOpen] = useState(false);
 
-  // Form pemindahan
   const [moveUserId, setMoveUserId] = useState('');
   const [moveFromLabId, setMoveFromLabId] = useState('');
   const [moveToLabId, setMoveToLabId] = useState('');
   const [moving, setMoving] = useState(false);
 
-  // Form penempatan anggota ke lab & ubah role Praktikan/Asprak
   const [manageMode, setManageMode] = useState<'assign' | 'role'>('assign');
   const [manageUserId, setManageUserId] = useState('');
   const [assignLabId, setAssignLabId] = useState('');
@@ -88,7 +86,6 @@ export default function AslabMembersScreen() {
   const labMap = useMemo(() => new Map(labs.map((l) => [l.id, l])), [labs]);
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
 
-  // Identitas kelas: "Nama Praktikum - A1" + "Gedung · Ruangan" (nama kelas saja ambigu antarpraktikum)
   const classInfo = useMemo(() => {
     const courseMap = new Map(courses.map((c) => [c.id, c]));
     const roomsById = new Map(rooms.map((r) => [r.id, r]));
@@ -103,11 +100,13 @@ export default function AslabMembersScreen() {
     );
   }, [aslabLabs, courses, rooms]);
 
+  // Label nama kelas
   const classLabel = useCallback(
     (labId: string) => classInfo.get(labId)?.label ?? labMap.get(labId)?.name ?? labId,
     [classInfo, labMap]
   );
 
+  // Opsi pilihan kelas
   const classOption = useCallback(
     (labId: string): SelectOption => ({
       value: labId,
@@ -117,7 +116,6 @@ export default function AslabMembersScreen() {
     [classInfo, classLabel]
   );
 
-  // Semua keanggotaan aktif (satu baris per anggota per lab)
   const allRows = useMemo<MemberRow[]>(
     () =>
       labMembers
@@ -157,7 +155,6 @@ export default function AslabMembersScreen() {
     });
   }, [allRows, roleTab, labFilter, query]);
 
-  // ================= OPSI FORM PEMINDAHAN =================
   const memberOptions = useMemo<SelectOption[]>(() => {
     const seen = new Map<string, SelectOption>();
     for (const r of allRows) {
@@ -181,7 +178,6 @@ export default function AslabMembersScreen() {
     [memberLabIds, classOption]
   );
 
-  // Kelas tujuan: semua kelas aktif, selain kelas yang sudah diikuti anggota
   const toLabOptions = useMemo<SelectOption[]>(
     () =>
       aslabLabs
@@ -241,6 +237,7 @@ export default function AslabMembersScreen() {
       !managing
   );
 
+  // Pilih pengguna dikelola
   const handleSelectManageUser = (userId: string) => {
     setManageUserId(userId);
     setAssignLabId('');
@@ -252,6 +249,7 @@ export default function AslabMembersScreen() {
     }
   };
 
+  // Tambahkan ke kelas
   const handleAssignToLab = async () => {
     if (!canAssign || !selectedManageUser) return;
     const memberRole = selectedManageUser.role === 'asprak' ? 'asprak' : 'praktikan';
@@ -271,6 +269,7 @@ export default function AslabMembersScreen() {
     }
   };
 
+  // Ubah role pengguna
   const handleUpdateRole = async () => {
     if (!canChangeRole || !selectedManageUser) return;
     setManaging(true);
@@ -288,14 +287,15 @@ export default function AslabMembersScreen() {
     }
   };
 
+  // Pilih anggota dipindah
   const selectMemberForMove = (row: MemberRow) => {
     setMoveUserId(row.userId);
     setMoveFromLabId(row.labId);
     setMoveToLabId('');
-    // Gulir ke form pemindahan di atas daftar
     requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: 0, animated: true }));
   };
 
+  // Ganti anggota terpilih
   const handleChangeMember = (userId: string) => {
     setMoveUserId(userId);
     const firstLab = allRows.find((r) => r.userId === userId)?.labId ?? '';
@@ -303,6 +303,7 @@ export default function AslabMembersScreen() {
     setMoveToLabId('');
   };
 
+  // Pindahkan anggota kelas
   const handleMove = async () => {
     if (!canMove) return;
     const userName = userMap.get(moveUserId)?.name ?? moveUserId;
@@ -329,6 +330,7 @@ export default function AslabMembersScreen() {
     }
   };
 
+  // Ganti tab role
   const switchRole = (role: RoleTab) => {
     setRoleTab(role);
     setMoveUserId('');
@@ -347,7 +349,6 @@ export default function AslabMembersScreen() {
     [labs, classLabel]
   );
 
-  // ================= RENDER =================
   const transferCard = (
     <View style={styles.transferCard}>
       <View style={styles.transferHeader}>
@@ -542,7 +543,6 @@ export default function AslabMembersScreen() {
         })}
       </View>
 
-      {/* Kartu pemindahan berada di atas daftar anggota */}
       {transferCard}
       {manageCard}
 
@@ -657,7 +657,6 @@ export default function AslabMembersScreen() {
         }}
       />
 
-      {/* ================= MODAL FILTER LAB ================= */}
       <Modal
         visible={labFilterOpen}
         transparent
@@ -717,7 +716,6 @@ const styles = StyleSheet.create({
     gap: s(12),
   },
 
-  /* Segment Praktikan / Asprak */
   segment: {
     flexDirection: 'row',
     backgroundColor: '#FFFFFF',
@@ -745,7 +743,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 
-  /* Pencarian & filter */
   searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -800,7 +797,6 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
 
-  /* Baris anggota (satu kartu bergaris pemisah) */
   memberRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -875,7 +871,6 @@ const styles = StyleSheet.create({
     color: COLOR_MAROON,
   },
 
-  /* Kartu pemindahan anggota */
   transferCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: s(18),
@@ -941,7 +936,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
 
-  /* Empty state */
   emptyBox: {
     alignItems: 'center',
     paddingVertical: s(32),
@@ -963,7 +957,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 
-  /* Modal pilihan */
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.45)',

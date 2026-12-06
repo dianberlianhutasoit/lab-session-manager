@@ -28,9 +28,9 @@ import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Token warna mengikuti halaman aslab lain (gaya asprak)
 const COLOR_BG = '#FBF9F9';
 const COLOR_MAROON = '#64102A';
 const COLOR_MAROON_SOFT = '#FDF2F4';
@@ -57,17 +57,20 @@ interface ClassRow {
   status: ClassStatus;
 }
 
+// Format mata uang
 function formatRupiah(value: number): string {
   return `Rp${Math.round(value)
     .toString()
     .replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
 }
 
+// Tampilkan pesan info
 function notify(title: string, message: string) {
   if (Platform.OS === 'web') window.alert(`${title}\n\n${message}`);
   else Alert.alert(title, message);
 }
 
+// Halaman detail praktikum
 export default function AslabPraktikumDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const {
@@ -91,7 +94,6 @@ export default function AslabPraktikumDetailScreen() {
   const classRows = useMemo<ClassRow[]>(() => {
     const activeMembers = labMembers.filter((m) => m.isActive !== false);
     return labs
-      // Kelas yang dihapus ditandai isActive: false (riwayat sesi & presensi tetap tersimpan)
       .filter((lab) => lab.courseId === id && lab.isActive !== false)
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((lab) => {
@@ -126,10 +128,8 @@ export default function AslabPraktikumDetailScreen() {
     };
   }, [classRows, labMembers]);
 
-  // Laboratorium aktif (halaman Laboratorium) untuk rekomendasi kolom Lab.
   const roomOptions = useMemo(() => buildRoomOptions(rooms), [rooms]);
 
-  // Kelas yang sudah ada pada praktikum ini (untuk mencegah nama kelas ganda).
   const classOptions = useMemo<ClassOption[]>(() => {
     const prefix = course ? `${course.name} - ` : '';
     return classRows.map((row) => {
@@ -139,6 +139,7 @@ export default function AslabPraktikumDetailScreen() {
     });
   }, [classRows, course, roomsById]);
 
+  // Kembali ke sebelumnya
   const goBack = () => {
     if (router.canGoBack()) router.back();
     else router.replace('/(aslab)/labs' as Href);
@@ -159,7 +160,6 @@ export default function AslabPraktikumDetailScreen() {
   }
 
   const labNames = Array.from(new Set(classRows.map((r) => r.labName).filter(Boolean)));
-  // Ruangan berasal dari kelas; baris ini disembunyikan selama belum ada kelas berruangan.
   const roomLabel =
     labNames.length === 0
       ? null
@@ -170,8 +170,6 @@ export default function AslabPraktikumDetailScreen() {
   const grace = course.attendanceConfig?.gracePeriodMinutes;
   const fine = course.attendanceConfig?.lateFineAmount;
 
-  // Aturan praktikum: list per baris tanpa ikon, dipisah garis tipis.
-  // Ringkasan kelas (total kelas/praktikan/asprak) ditampilkan di judul bagian Kelas Praktikum.
   const infoRows: { label: string; value: string }[] = [
     {
       label: 'Jumlah Pertemuan',
@@ -189,16 +187,11 @@ export default function AslabPraktikumDetailScreen() {
     { icon: 'create-outline', label: 'Edit Praktikum', onPress: () => setEditOpen(true) },
   ];
 
-  /**
-   * Tambah Kelas = membuat dokumen `labs` untuk kelas baru yang ditempatkan di satu
-   * laboratorium (roomId). Gedung, nama lab, dan titik geofence disalin dari laboratorium
-   * tersebut, ditambah aturan keterlambatan praktikum. Jadwal dibuat lewat Tambah Sesi.
-   */
+  // Tambah kelas baru
   const handleAddClass = async (values: ClassFormValues) => {
     await createLab({
       courseId: course.id,
       roomId: values.room.key,
-      // Kontrak V2: labs.name hanya nama kelas (mis. "A1"); label lengkap dibentuk di UI
       name: values.className.trim(),
       building: values.room.building,
       address: values.room.name,
@@ -210,9 +203,8 @@ export default function AslabPraktikumDetailScreen() {
     });
   };
 
-  /** Hapus kelas setelah konfirmasi (soft delete: kelas disembunyikan, data riwayat tetap ada). */
+  // Konfirmasi hapus kelas
   const confirmDeleteClass = (labId: string, name: string) => {
-    // Kelas dengan sesi terjadwal/berlangsung ditolak (aturan yang sama dijaga di aslab-context)
     const pending = sessions.filter(
       (sess) => sess.labId === labId && (sess.status === 'SCHEDULED' || sess.status === 'OPEN')
     );
@@ -227,6 +219,7 @@ export default function AslabPraktikumDetailScreen() {
       return;
     }
     const message = `Kelas "${name}" akan dihapus dari praktikum ini. Riwayat sesi dan presensi tetap tersimpan.`;
+    // Jalankan hapus kelas
     const run = async () => {
       try {
         await deleteLab(labId);
@@ -244,11 +237,12 @@ export default function AslabPraktikumDetailScreen() {
     ]);
   };
 
+  // Simpan perubahan praktikum
   const handleEditCourse = async (input: CourseFormInput) => {
     await updateCourse(course.id, input);
   };
 
-  /** Hapus praktikum (soft delete). Hanya bila tidak ada kelas aktif. */
+  // Konfirmasi hapus praktikum
   const confirmDeleteCourse = () => {
     if (classRows.length > 0) {
       notify(
@@ -258,6 +252,7 @@ export default function AslabPraktikumDetailScreen() {
       return;
     }
     const message = `Praktikum "${course.name}" akan dihapus dan tidak bisa dipilih lagi. Riwayat sesi, presensi, dan denda tetap tersimpan.`;
+    // Jalankan hapus praktikum
     const run = async () => {
       try {
         await deleteCourse(course.id);
@@ -286,7 +281,6 @@ export default function AslabPraktikumDetailScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* ================= IDENTITAS PRAKTIKUM ================= */}
         <View style={styles.card}>
           <View style={styles.heroRow}>
             <View style={styles.heroIcon}>
@@ -324,7 +318,6 @@ export default function AslabPraktikumDetailScreen() {
           </View>
         </View>
 
-        {/* ================= AKSI ================= */}
         <View style={styles.actionRow}>
           {actions.map((action) => (
             <TouchableOpacity
@@ -350,7 +343,6 @@ export default function AslabPraktikumDetailScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* ================= KELAS PRAKTIKUM ================= */}
         <View style={styles.sectionHeader}>
           <View style={styles.sectionTitleRow}>
             <Ionicons name="layers-outline" size={18} color={COLOR_MAROON} />
@@ -473,7 +465,6 @@ export default function AslabPraktikumDetailScreen() {
 }
 
 const styles = StyleSheet.create({
-  // Latar polos tanpa sekat agar header batik menyambung mulus ke konten
   screen: {
     flex: 1,
     backgroundColor: COLOR_BG,
@@ -500,7 +491,6 @@ const styles = StyleSheet.create({
     elevation: 1,
   },
 
-  /* Identitas praktikum */
   heroRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -546,7 +536,6 @@ const styles = StyleSheet.create({
     color: COLOR_TEXT_MUTED,
   },
 
-  /* List informasi: label kiri, nilai kanan, dipisah garis tipis */
   infoList: {
     marginTop: s(14),
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -575,12 +564,10 @@ const styles = StyleSheet.create({
     textAlign: 'right',
   },
 
-  /* Tombol aksi */
   actionRow: {
     flexDirection: 'row',
     gap: s(10),
   },
-  // Tombol ringkas satu baris (ikon + teks berdampingan)
   actionBtn: {
     flex: 1,
     flexDirection: 'row',
@@ -597,7 +584,6 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 3,
   },
-  // Tombol hapus praktikum: ringkas (ikon saja) agar dua tombol utama tetap lega
   deleteActionBtn: {
     flex: 0,
     paddingHorizontal: s(14),
@@ -614,7 +600,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
 
-  /* Kelas praktikum */
   sectionHeader: {
     marginTop: s(6),
     gap: s(2),
@@ -624,7 +609,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: s(8),
   },
-  // Ringkasan kelas, sejajar dengan teks judul (setelah ikon)
   sectionSummary: {
     marginLeft: s(26),
     fontSize: s(12),
@@ -652,7 +636,6 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: s(2),
   },
-  // Status di atas, tombol hapus di bawahnya
   classTopRight: {
     alignItems: 'flex-end',
     alignSelf: 'stretch',
@@ -729,7 +712,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 
-  /* Praktikum tidak ditemukan */
   notFound: {
     flex: 1,
     alignItems: 'center',

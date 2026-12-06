@@ -17,6 +17,7 @@ import {
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
 const COLOR_MAROON = '#64102A';
@@ -31,6 +32,7 @@ const STATUS_STYLE: Record<NormalizedFineStatus, { color: string; bg: string }> 
   waived: { color: '#475569', bg: '#F1F5F9' },
 };
 
+// Halaman keuangan aslab
 export default function AslabKeuanganScreen() {
   const { fines, users, labs } = useAslab();
 
@@ -39,7 +41,6 @@ export default function AslabKeuanganScreen() {
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
   const labMap = useMemo(() => new Map(labs.map((l) => [l.id, l])), [labs]);
 
-  // Keseluruhan denda (tanpa filter rentang waktu), terbaru di atas
   const sortedFines = useMemo(
     () =>
       [...fines].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
@@ -56,6 +57,7 @@ export default function AslabKeuanganScreen() {
     [sortedFines, statusFilter]
   );
 
+  // Kembali ke sebelumnya
   const goBack = () => {
     if (router.canGoBack()) router.back();
     else router.replace('/(aslab)' as Href);

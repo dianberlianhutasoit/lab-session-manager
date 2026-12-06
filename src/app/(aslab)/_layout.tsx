@@ -8,6 +8,7 @@ import { useAuth } from '@/context/auth-context';
 import { AslabProvider } from '@/features/aslab/aslab-context';
 import { AslabNotificationsProvider } from '@/features/aslab/aslab-notifications';
 
+// Navigasi role aslab
 export default function AslabLayout() {
   const { status, profile, error, logout } = useAuth();
 
@@ -41,21 +42,12 @@ export default function AslabLayout() {
     if (profile.role === 'praktikan') {
       return <Redirect href={'/praktikan' as Href} />;
     }
-    // Gunakan rute grup eksplisit: '/' ambigu karena (aslab)/index dan (main)/index
-    // sama-sama memetakan ke '/', sehingga redirect ke '/' bisa kembali ke layout ini (loop).
     return <Redirect href={'/(main)' as Href} />;
   }
 
   return (
     <AslabProvider>
       <AslabNotificationsProvider>
-        {/*
-          Navbar kustom (AslabTabBar) hanya merender 5 tab di TAB_ITEMS, jadi rute lain
-          (notifikasi, keuangan, detail praktikum/kelas/laboratorium) otomatis tidak tampil di navbar.
-          Jangan pakai `href: null`: di Expo Router SDK 58 opsi itu menjadi `hidden: true`
-          dan navigasi ke rute tersebut dialihkan (halaman tidak terbuka).
-          backBehavior="history" agar tombol kembali pulang ke halaman asal.
-        */}
         <Tabs
           backBehavior="history"
           screenOptions={{ headerShown: false }}

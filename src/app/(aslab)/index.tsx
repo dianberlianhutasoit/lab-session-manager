@@ -35,9 +35,9 @@ import { pickCourseIcon } from '@/utils/course-icon';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
-// Token warna mengikuti beranda Asisten Praktikum
 const COLOR_BG = '#FFFFFF';
 const COLOR_MAROON = '#64102A';
 const COLOR_TEXT_DARK = '#1E293B';
@@ -47,12 +47,15 @@ const CARD_GAP = s(12);
 const CARD_WIDTH = SCREEN_WIDTH - s(32);
 const MAX_UPCOMING_ITEMS = 3;
 
+// Ubah tanggal lokal
 function toLocalDateStr(ms: number): string {
   const d = new Date(ms);
+  // Tambah nol depan
   const pad = (n: number) => n.toString().padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+// Halaman beranda aslab
 export default function AslabHomeScreen() {
   const { profile } = useAuth();
   const { users, labs, rooms, attendance, getSessionsWithDetails, getSessionStatusLogs } =
@@ -69,7 +72,6 @@ export default function AslabHomeScreen() {
   const [activeIndex, setActiveIndex] = useState(0);
   const [detailSession, setDetailSession] = useState<SessionWithDetails | null>(null);
 
-  // Data sesi memakai sumber yang sama dengan beranda asprak (session-context)
   const allSessions = useMemo(() => getSessionsWithDetails(), [getSessionsWithDetails]);
 
   const activeSessions = useMemo(
@@ -93,7 +95,6 @@ export default function AslabHomeScreen() {
     return map;
   }, [activeSessions, attendance, totalStudents]);
 
-  // Sesi berikutnya: belum dibuka, belum selesai, mulai hari ini atau setelahnya
   const upcomingSessions = useMemo(() => {
     const todayStr = toLocalDateStr(now);
     return allSessions
@@ -111,20 +112,20 @@ export default function AslabHomeScreen() {
       });
   }, [allSessions, now]);
 
-  // Ringkasan keuangan keseluruhan (tanpa filter rentang waktu)
   const finance = useMemo(() => summarizeFines(fines), [fines]);
 
+  // Muat ulang data
   const onRefresh = () => {
-    // Data tersinkron real-time; refresh hanya memberi umpan balik visual.
     setRefreshing(true);
     setTimeout(() => setRefreshing(false), 600);
   };
 
-  // Lihat Detail → Detail Kelas dari sesi tersebut (atau Jadwal Lab bila kelas tidak dikenal).
+  // Buka kelas sesi
   const openSessionLab = (sess: SessionWithDetails) => {
     router.push(getSessionLabHref(sess, labs, activeClassIds) as Href);
   };
 
+  // Perbarui indikator geser
   const onActiveScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const index = Math.round(e.nativeEvent.contentOffset.x / (CARD_WIDTH + CARD_GAP));
     if (index !== activeIndex) setActiveIndex(index);
@@ -141,7 +142,6 @@ export default function AslabHomeScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLOR_MAROON} />
         }
       >
-        {/* ================= 1. HEADER (GAYA ASPRAK) ================= */}
         <AslabHeader
           variant="greeting"
           title={`Halo, ${profile?.name ?? 'Aslab'}!`}
@@ -150,7 +150,6 @@ export default function AslabHomeScreen() {
           onNotificationPress={() => router.push('/(aslab)/notifikasi' as Href)}
         />
 
-        {/* ================= 2. SESI AKTIF (DESAIN SAMA DENGAN ASPRAK) ================= */}
         {activeSessions.length === 0 ? (
           <View style={styles.emptyActiveCard}>
             <View style={styles.emptyActiveIcon}>
@@ -254,7 +253,6 @@ export default function AslabHomeScreen() {
                       </View>
                     </View>
 
-                    {/* Aslab hanya memantau: buka Detail Laboratorium sesi ini */}
                     <TouchableOpacity
                       style={styles.detailBtn}
                       onPress={() => openSessionLab(sess)}
@@ -277,7 +275,6 @@ export default function AslabHomeScreen() {
           </>
         )}
 
-        {/* ================= 3. RINGKASAN KEUANGAN (KESELURUHAN) ================= */}
         <TouchableOpacity
           style={styles.financeCard}
           onPress={() => router.push('/(aslab)/keuangan' as Href)}
@@ -321,7 +318,6 @@ export default function AslabHomeScreen() {
           </View>
         </TouchableOpacity>
 
-        {/* ================= 4. JADWAL LABORATORIUM ================= */}
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>Jadwal Laboratorium</Text>
           <TouchableOpacity
@@ -346,7 +342,6 @@ export default function AslabHomeScreen() {
                 onPress={() => setDetailSession(sess)}
                 activeOpacity={0.75}
               >
-                {/* Ikon mata praktikum di kiri (sama dengan kartu praktikum lain) */}
                 <View style={styles.upcomingIconBox}>
                   <Ionicons
                     name={pickCourseIcon(sess.schedule?.courseName)}
@@ -354,7 +349,6 @@ export default function AslabHomeScreen() {
                     color={COLOR_MAROON}
                   />
                 </View>
-                {/* Info Tengah: "Nama Praktikum Kelas", jam, lab */}
                 <View style={styles.upcomingInfoCol}>
                   <Text style={styles.upcomingCourseTitle} numberOfLines={1}>
                     {formatClassTitle(sess.schedule?.courseName, sess.schedule?.className, 'Praktikum')}
@@ -373,7 +367,6 @@ export default function AslabHomeScreen() {
                     </Text>
                   </View>
                 </View>
-                {/* Status di kanan */}
                 <View style={styles.terjadwalPill}>
                   <Text style={styles.terjadwalPillText}>Terjadwal</Text>
                 </View>
@@ -383,14 +376,12 @@ export default function AslabHomeScreen() {
         )}
       </ScrollView>
 
-      {/* ================= MODAL DETAIL SESI (READ-ONLY UNTUK ASLAB) ================= */}
       {detailSession ? (
         <SessionDetailModal
           session={detailSession}
           visible={Boolean(detailSession)}
           onClose={() => setDetailSession(null)}
           onToggleStatus={() => {
-            /* Aslab tidak dapat membuka/menutup sesi (aturan Firestore). */
           }}
           statusLogs={getSessionStatusLogs(detailSession.id)}
         />
@@ -409,7 +400,6 @@ const styles = StyleSheet.create({
     paddingBottom: s(36),
   },
 
-  /* ================= SESI AKTIF (identik activeSessionCard asprak) ================= */
   activeTrack: {
     paddingHorizontal: s(16),
     paddingTop: s(14),
@@ -610,7 +600,6 @@ const styles = StyleSheet.create({
     lineHeight: s(17),
   },
 
-  /* ================= RINGKASAN KEUANGAN ================= */
   financeCard: {
     marginHorizontal: s(16),
     marginTop: s(20),
@@ -687,7 +676,6 @@ const styles = StyleSheet.create({
     marginTop: s(2),
   },
 
-  /* ================= JADWAL (gaya upcomingItemCard asprak) ================= */
   sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -724,7 +712,6 @@ const styles = StyleSheet.create({
     shadowRadius: 5,
     elevation: 1.5,
   },
-  // Kotak ikon mata praktikum (sama dengan beranda asprak)
   upcomingIconBox: {
     width: s(44),
     height: s(44),

@@ -1,7 +1,7 @@
 import { formatDateIndo, toLocalDateStr } from '@/components/aslab/aslab-date-picker-modal';
 import type { LabDoc, SprintSessionDoc } from '@/types';
 
-/** Rentang [start, end) bertumpuk; sesi yang berakhir tepat saat sesi lain mulai tidak bentrok. */
+// Cek rentang bertumpuk
 export function rangesOverlap(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {
   return aStart < bEnd && bStart < aEnd;
 }
@@ -9,29 +9,20 @@ export function rangesOverlap(aStart: number, aEnd: number, bStart: number, bEnd
 export interface SessionClash {
   session: SprintSessionDoc;
   lab: LabDoc;
-  /** true bila bentrok karena kelas yang sama (bukan karena lab yang sama). */
   sameClass: boolean;
 }
 
 interface FindClashParams {
-  /** Kelas (dokumen labs) pemilik sesi yang akan dibuat/dipindah. */
   labId: string;
-  /** Laboratorium (rooms) tujuan; kosong untuk kelas lama yang belum ditempatkan. */
   roomId?: string;
   start: number;
   end: number;
   labs: LabDoc[];
   sessions: SprintSessionDoc[];
-  /** Sesi yang diabaikan (mis. sesi itu sendiri). */
   excludeSessionIds?: Set<string>;
 }
 
-/**
- * Cari sesi lain yang jamnya bertabrakan dengan rentang [start, end):
- * - di laboratorium yang sama (kelas lain dengan roomId sama), atau
- * - di kelas yang sama (satu kelas tidak bisa dua pertemuan sekaligus).
- * Kelas yang sudah dihapus (isActive: false) diabaikan.
- */
+// Cari sesi bentrok
 export function findSessionClash({
   labId,
   roomId,
@@ -67,11 +58,12 @@ export function findSessionClash({
   return best;
 }
 
+// Format jam
 function formatClock(date: Date): string {
   return `${String(date.getHours()).padStart(2, '0')}.${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
-/** Pesan penolakan yang menjelaskan sesi mana yang bentrok. */
+// Jelaskan sesi bentrok
 export function describeSessionClash(clash: SessionClash, roomName?: string): string {
   const start = new Date(clash.session.startAt);
   const end = new Date(clash.session.endAt);

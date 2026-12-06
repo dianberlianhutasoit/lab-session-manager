@@ -11,10 +11,6 @@ import type {
   BulkTemplateFormat,
 } from './types';
 
-// ============================================================
-// TEMPLATE DEFINITIONS (CSV & XLSX) FOR ALL 3 BULK MODES
-// ============================================================
-
 const TEMPLATE_SPECS: Record<
   BulkImportType,
   {
@@ -27,7 +23,6 @@ const TEMPLATE_SPECS: Record<
   labs: {
     baseFileName: 'template_bulk_kelas_praktikum',
     sheetName: 'Bulk_Kelas',
-    // Lokasi & radius diambil dari master ruangan (rooms), bukan diisi manual
     headers: ['name', 'roomId', 'roomName', 'building', 'gracePeriodMinutes', 'lateFineAmount'],
     sampleRows: [
       ['A1', '', 'Nama ruangan sesuai master', 'Nama gedung sesuai master', 15, 10000],
@@ -48,14 +43,12 @@ const TEMPLATE_SPECS: Record<
   },
 };
 
+// Ambil spesifikasi template
 export function getTemplateSpec(type: BulkImportType) {
   return TEMPLATE_SPECS[type];
 }
 
-/**
- * Label kelas "Nama Praktikum - A1" (tanpa ruangan).
- * Tidak ditulis dobel bila nama kelas sudah diawali nama praktikum.
- */
+// Format label kelas
 export function formatLabOptionLabel(courseName: string | undefined, labName: string | undefined): string {
   const course = courseName?.trim() ?? '';
   const name = labName?.trim() ?? '';
@@ -65,10 +58,7 @@ export function formatLabOptionLabel(courseName: string | undefined, labName: st
   return `${course} - ${name}`;
 }
 
-/**
- * Unduh template. `sampleRows` opsional menimpa contoh bawaan
- * (mis. contoh kelas memakai ruangan aktif yang sebenarnya).
- */
+// Unduh template impor
 export async function downloadBulkTemplate(
   type: BulkImportType,
   format: BulkTemplateFormat,
@@ -128,10 +118,7 @@ export async function downloadBulkTemplate(
   return { fileName, uri: targetFile.uri };
 }
 
-// ============================================================
-// ROW VALIDATION & DUPLICATE DETECTION (LIVE EDITABLE REVIEW)
-// ============================================================
-
+// Ubah bilangan bulat
 function parseStrictInteger(raw: string): number | null {
   const trimmed = raw.trim();
   if (!/^-?\d+$/.test(trimmed)) return null;
@@ -139,7 +126,7 @@ function parseStrictInteger(raw: string): number | null {
   return Number.isSafeInteger(num) ? num : null;
 }
 
-/** Buang awalan "Nama Praktikum - " agar "Basis Data - A1" dan "A1" dianggap kelas yang sama. */
+// Buang awalan praktikum
 function stripCoursePrefix(name: string, courseName?: string): string {
   const label = name.trim();
   const course = courseName?.trim();
@@ -148,17 +135,17 @@ function stripCoursePrefix(name: string, courseName?: string): string {
   return label.toLowerCase().startsWith(prefix) ? label.slice(prefix.length).trim() : label;
 }
 
+// Normalkan nama kelas
 function normalizeLabNameKey(name: string, courseName?: string): string {
   return stripCoursePrefix(name, courseName).toLowerCase().replace(/\s+/g, ' ');
 }
 
-/** Konteks validasi kelas: master ruangan & nama praktikum target. */
 export interface BulkLabValidationContext {
-  /** Bila diisi, setiap baris wajib cocok dengan satu ruangan aktif */
   rooms?: readonly RoomDoc[];
   courseName?: string;
 }
 
+// Validasi baris kelas
 export function validateBulkLabRow(
   row: Omit<BulkLabRow, 'errors'>,
   context: BulkLabValidationContext = {}
@@ -196,10 +183,7 @@ export function validateBulkLabRow(
   return { ...next, errors };
 }
 
-/**
- * Validasi batch baris kelas termasuk deteksi duplikat dalam satu file
- * serta bentrok dengan kelas aktif yang sudah ada pada praktikum target.
- */
+// Validasi semua kelas
 export function validateBulkLabRows(
   rows: readonly Omit<BulkLabRow, 'errors'>[],
   existingLabs: readonly Pick<LabDoc, 'id' | 'name' | 'courseId' | 'isActive'>[] = [],
@@ -236,6 +220,7 @@ export function validateBulkLabRows(
   });
 }
 
+// Validasi baris anggota
 export function validateBulkMemberRow(
   row: Omit<BulkMemberRow, 'errors' | 'matchedUserId' | 'matchedUserName' | 'matchedUserRole'>,
   expectedRole: 'praktikan' | 'asprak',
@@ -276,11 +261,7 @@ export function validateBulkMemberRow(
   };
 }
 
-/**
- * Praktikan yang sudah aktif di kelas lain pada praktikum yang sama dengan kelas target.
- * Hasil: userId → label kelas lain ("Nama Praktikum - A2").
- * Aturan: satu praktikan hanya menempati satu kelas per praktikum.
- */
+// Cari bentrok praktikan
 export function findPraktikanCourseConflicts(
   targetLabId: string,
   labs: readonly Pick<LabDoc, 'id' | 'name' | 'courseId' | 'isActive'>[],
@@ -306,11 +287,7 @@ export function findPraktikanCourseConflicts(
   return conflicts;
 }
 
-/**
- * Validasi batch baris Bulk Anggota (Praktikan/Asprak) termasuk deteksi duplikat
- * pengguna dalam satu file, anggota yang sudah aktif di kelas target, dan
- * (praktikan) yang sudah aktif di kelas lain pada praktikum yang sama.
- */
+// Validasi semua anggota
 export function validateBulkMemberRows(
   rows: readonly Omit<
     BulkMemberRow,
@@ -351,10 +328,7 @@ export function validateBulkMemberRows(
   });
 }
 
-// ============================================================
-// FLEXIBLE HEADER NORMALIZATION & PARSER (CSV & XLSX)
-// ============================================================
-
+// Ambil isi sel
 function pickCell(record: Record<string, unknown>, aliases: string[]): string {
   const normalizedEntries = Object.entries(record).map(([k, v]) => [
     k.trim().toLowerCase().replace(/[\s_-]+/g, ''),
@@ -371,6 +345,7 @@ function pickCell(record: Record<string, unknown>, aliases: string[]): string {
   return '';
 }
 
+// Baca isi workbook
 function parseRawRecordsFromWorkbook(workbook: XLSX.WorkBook): Record<string, unknown>[] {
   const firstSheetName = workbook.SheetNames[0];
   if (!firstSheetName) return [];
@@ -381,6 +356,7 @@ function parseRawRecordsFromWorkbook(workbook: XLSX.WorkBook): Record<string, un
   });
 }
 
+// Ubah baris kelas
 export function parseLabRowsFromRecords(
   records: Record<string, unknown>[],
   existingLabs: readonly Pick<LabDoc, 'id' | 'name' | 'courseId' | 'isActive'>[] = [],
@@ -409,6 +385,7 @@ export function parseLabRowsFromRecords(
   return validateBulkLabRows(rawRows, existingLabs, targetCourseId, context);
 }
 
+// Ubah baris anggota
 export function parseMemberRowsFromRecords(
   records: Record<string, unknown>[],
   expectedRole: 'praktikan' | 'asprak',
@@ -437,6 +414,7 @@ export function parseMemberRowsFromRecords(
   );
 }
 
+// Baca file spreadsheet
 export async function pickAndParseSpreadsheetFile(): Promise<{
   fileName: string;
   records: Record<string, unknown>[];

@@ -6,6 +6,7 @@ import { BatikBackground } from '@/components/common/batik-background';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(SCREEN_WIDTH / 402, 0.85), 1.25);
+// Skala ukuran layar
 const s = (val: number) => Math.round(val * SCALE);
 
 const COLOR_MAROON = '#64102A';
@@ -28,10 +29,7 @@ type PageHeaderProps = {
 
 export type AslabHeaderProps = GreetingHeaderProps | PageHeaderProps;
 
-/**
- * Header batik Aslab — gaya identik dengan header beranda Asisten Praktikum.
- * `greeting`: sapaan + lonceng notifikasi. `page`: tombol kembali + judul halaman.
- */
+// Header halaman aslab
 export function AslabHeader(props: AslabHeaderProps) {
   const insets = useSafeAreaInsets();
 

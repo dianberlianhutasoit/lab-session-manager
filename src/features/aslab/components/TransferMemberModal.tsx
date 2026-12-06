@@ -24,6 +24,7 @@ interface TransferMemberModalProps {
   onConfirmTransfer: (toLabId: string) => Promise<void>;
 }
 
+// Modal pindah anggota
 export function TransferMemberModal(props: TransferMemberModalProps) {
   const { visible, member, onClose } = props;
   const key = `${visible ? 'open' : 'closed'}-${member?.id ?? 'none'}`;
@@ -38,6 +39,7 @@ export function TransferMemberModal(props: TransferMemberModalProps) {
   );
 }
 
+// Isi pindah anggota
 function TransferModalContent({
   member,
   user,
@@ -50,6 +52,7 @@ function TransferModalContent({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Simpan pemindahan anggota
   const handleConfirm = async () => {
     if (!selectedLabId) {
       setError('Pilih laboratorium tujuan terlebih dahulu.');

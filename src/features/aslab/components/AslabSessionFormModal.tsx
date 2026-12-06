@@ -20,36 +20,27 @@ import { AslabTimePickerModal } from '@/components/aslab/aslab-time-picker-modal
 import { LaboraColors } from '@/constants/theme';
 import { getDashboardDateRangeBounds } from '@/features/aslab/aslab-dashboard-helpers';
 
-/** Lab (ruangan) yang sudah terdaftar: nama lab, gedungnya, dan titik geofence. */
 export interface RoomOption {
-  /** ID ruangan (koleksi rooms) */
   key: string;
-  /** Nama lab, mis. "Lab A" */
   name: string;
-  /** Gedung tempat lab berada, mis. "Gedung A" */
   building: string;
-  /** Lantai / ruang (opsional) */
   address?: string;
   latitude: number;
   longitude: number;
   radiusMeters: number;
 }
 
-/** Kelas yang sudah ada pada praktikum ini (dokumen labs). */
 export interface ClassOption {
   labId: string;
   label: string;
   room: RoomOption | null;
 }
 
-/** Hasil form "Tambah Kelas": hanya data kelas (jadwal dibuat lewat Tambah Sesi). */
 export interface ClassFormValues {
   className: string;
-  /** Laboratorium tempat kelas dilaksanakan; gedung mengikuti laboratorium ini. */
   room: RoomOption;
 }
 
-/** Hasil form "Tambah Sesi": satu pertemuan untuk kelas yang dikunci. */
 export interface SessionFormValues {
   sessionNumber: number;
   date: string; // YYYY-MM-DD
@@ -60,33 +51,19 @@ export interface SessionFormValues {
 interface AslabSessionFormModalProps {
   visible: boolean;
   totalMeetings?: number;
-  /** Kelas yang sudah ada, untuk mencegah nama kelas ganda. */
   classes: ClassOption[];
-  /** Daftar lab terdaftar untuk rekomendasi kolom Lab. */
   rooms: RoomOption[];
-  /** Pertemuan yang sudah dijadwalkan, untuk menentukan nomor pertemuan berikutnya. */
   takenSessions: { labId: string; sessionNumber: number }[];
-  /**
-   * Bila diisi, form berada dalam mode "Tambah Sesi" (dari Detail Kelas):
-   * hanya tanggal & jam yang diisi. Bila kosong, form berada dalam mode "Tambah Kelas".
-   */
   lockedClass?: ClassOption;
   editingSession?: SessionFormValues;
-  /**
-   * Bila diisi (tanpa lockedClass), form berada dalam mode "Edit Kelas":
-   * nama kelas & lab terisi dari kelas ini.
-   */
   editingClass?: ClassOption;
-  /**
-   * Alasan lab tidak boleh diganti (mode Edit Kelas), mis. kelas sudah punya sesi
-   * yang dibuka/ditutup. Bila diisi, kolom Lab dikunci ke lab saat ini.
-   */
   roomLockedReason?: string;
   onSubmitClass?: (values: ClassFormValues) => Promise<void>;
   onSubmitSession?: (values: SessionFormValues) => Promise<void>;
   onClose: () => void;
 }
 
+// Modal formulir sesi
 export function AslabSessionFormModal(props: AslabSessionFormModalProps) {
   const { visible, onClose } = props;
   return (
@@ -99,21 +76,23 @@ export function AslabSessionFormModal(props: AslabSessionFormModalProps) {
   );
 }
 
+// Cek jam valid
 function isValidTime(value: string): boolean {
   const match = /^(\d{2}):(\d{2})$/.exec(value);
   if (!match) return false;
   return Number(match[1]) <= 23 && Number(match[2]) <= 59;
 }
 
+// Cek tanggal valid
 function isValidDate(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return false;
   const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
   const d = new Date(year, month - 1, day);
-  // Tolak tanggal yang "meluap", mis. 2026-02-31
   return d.getFullYear() === year && d.getMonth() === month - 1 && d.getDate() === day;
 }
 
+// Isi formulir sesi
 function SessionFormContent({
   totalMeetings,
   classes,
@@ -132,18 +111,15 @@ function SessionFormContent({
   const roomLocked = isEditMode && Boolean(roomLockedReason);
   const maxMeetings = totalMeetings && totalMeetings > 0 ? totalMeetings : 50;
 
-  // Mode Tambah / Edit Kelas
   const [className, setClassName] = useState(() => (isEditMode ? editingClass?.label ?? '' : ''));
   const [labQuery, setLabQuery] = useState(() =>
     isEditMode ? editingClass?.room?.name ?? '' : ''
   );
-  // ID ruangan terpilih: nama lab boleh sama di gedung berbeda (unik = nama + gedung)
   const [selectedRoomKey, setSelectedRoomKey] = useState(() =>
     isEditMode ? editingClass?.room?.key ?? '' : ''
   );
   const [labFocused, setLabFocused] = useState(false);
 
-  // Mode Tambah Sesi
   const [date, setDate] = useState(() =>
     editingSession?.date ?? getDashboardDateRangeBounds('today').startIsoWib.slice(0, 10));
   const [datePickerOpen, setDatePickerOpen] = useState(false);
@@ -161,7 +137,6 @@ function SessionFormContent({
   );
 
   const normalizedLab = labQuery.trim().toLowerCase();
-  // Lab dianggap "ditemukan" bila namanya sama persis (tanpa beda huruf besar/kecil)
   const exactRooms = rooms.filter(room => room.name.trim().toLowerCase() === normalizedLab);
   const matchedRoom = exactRooms.find(room => room.key === selectedRoomKey) ??
     (exactRooms.length === 1 ? exactRooms[0] : null);
@@ -183,7 +158,7 @@ function SessionFormContent({
       : [];
   const labNotFound = Boolean(normalizedLab) && !matchedRoom && labSuggestions.length === 0;
 
-  /** Nomor pertemuan berikutnya yang belum terjadwal untuk kelas ini (null bila sudah penuh). */
+  // Nomor pertemuan berikutnya
   const nextNumberFor = (labId: string): number | null => {
     const used = new Set(
       takenSessions.filter((t) => t.labId === labId).map((t) => t.sessionNumber)
@@ -193,12 +168,14 @@ function SessionFormContent({
   };
   const nextSessionNumber = editingSession?.sessionNumber ?? (lockedClass ? nextNumberFor(lockedClass.labId) : null);
 
+  // Pilih laboratorium sesi
   const handleSelectRoom = (room: RoomOption) => {
     setLabQuery(room.name);
     setSelectedRoomKey(room.key);
     setError(null);
   };
 
+  // Jalankan simpan formulir
   const submit = async (action: () => Promise<void>, fallbackError: string) => {
     setError(null);
     setBusy(true);
@@ -212,6 +189,7 @@ function SessionFormContent({
     }
   };
 
+  // Simpan data kelas
   const handleSaveClass = async () => {
     if (!className.trim()) {
       setError('Nama kelas wajib diisi.');
@@ -221,9 +199,7 @@ function SessionFormContent({
       setError(`Kelas ${existingClass.label} sudah ada pada praktikum ini.`);
       return;
     }
-    // Lab terkunci (Edit Kelas dengan sesi berjalan/selesai): tetap di lab saat ini
     const lockedRoom = roomLocked ? editingClass?.room ?? null : null;
-    // Lab hanya dipilih dari daftar yang sudah ada (lab baru ditambahkan di halaman Laboratorium)
     const room = lockedRoom ?? matchedRoom;
     if (!room) {
       setError(
@@ -240,6 +216,7 @@ function SessionFormContent({
     );
   };
 
+  // Simpan data sesi
   const handleSaveSession = async () => {
     if (nextSessionNumber === null) {
       setError(`Semua ${maxMeetings} pertemuan untuk kelas ini sudah dijadwalkan.`);
@@ -319,7 +296,6 @@ function SessionFormContent({
               <Text style={styles.hint}>Nomor pertemuan ditentukan otomatis.</Text>
             </View>
 
-            {/* Tanggal: dipilih lewat kalender */}
             <View style={styles.fieldGroup}>
               <Text style={styles.label}>Tanggal *</Text>
               <TouchableOpacity
@@ -333,7 +309,6 @@ function SessionFormContent({
               </TouchableOpacity>
             </View>
 
-            {/* Jam: dipilih lewat jam digital */}
             <View style={styles.row}>
               {(['start', 'end'] as const).map((target) => {
                 const time = target === 'start' ? startTime : endTime;
@@ -359,7 +334,6 @@ function SessionFormContent({
           </>
         ) : (
           <>
-            {/* Kelas */}
             <View style={styles.fieldGroup}>
               <Text style={styles.label}>Kelas *</Text>
               <TextInput
@@ -373,7 +347,6 @@ function SessionFormContent({
               {existingClass ? <Text style={styles.hint}>Kelas ini sudah ada.</Text> : null}
             </View>
 
-            {/* Lab: teks dengan rekomendasi dari halaman Laboratorium; gedung mengikuti lab */}
             <View style={styles.fieldGroup}>
               <Text style={styles.label}>Lab *</Text>
               {roomLocked ? (

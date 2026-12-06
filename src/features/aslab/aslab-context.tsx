@@ -48,6 +48,7 @@ import type {
   TransferMemberPayload,
 } from './types';
 
+// Baca konfigurasi presensi
 function parseCourseAttendanceConfig(value: unknown): CourseDoc['attendanceConfig'] {
   if (!value || typeof value !== 'object') return undefined;
   const cfg = value as Record<string, unknown>;
@@ -59,7 +60,6 @@ function parseCourseAttendanceConfig(value: unknown): CourseDoc['attendanceConfi
 
 interface AslabContextValue {
   courses: CourseDoc[];
-  /** Laboratorium (ruangan), termasuk yang sudah dihapus (isActive: false) */
   rooms: RoomDoc[];
   labs: LabDoc[];
   labMembers: LabMemberDoc[];
@@ -75,14 +75,11 @@ interface AslabContextValue {
   deleteCourse: (courseId: string) => Promise<void>;
   createLab: (input: AslabLabFormInput) => Promise<LabDoc>;
   createSession: (input: AslabSessionInput) => Promise<SprintSessionDoc>;
-  /** Soft delete sesi (status CANCELLED) lewat backend; hanya sesi Terjadwal tanpa dependensi. */
   cancelSession: (sessionId: string) => Promise<void>;
   updateLab: (labId: string, input: AslabLabFormInput) => Promise<LabDoc>;
   deleteLab: (labId: string) => Promise<void>;
   createRoom: (input: RoomFormInput) => Promise<RoomDoc>;
-  /** Mengubah ruangan; kelas tidak ikut ditulis karena lokasinya dibaca dari rooms. */
   updateRoom: (roomId: string, input: RoomFormInput) => Promise<RoomDoc>;
-  /** Soft delete; ditolak bila masih ada kelas aktif di ruangan ini. */
   deleteRoom: (roomId: string) => Promise<void>;
   bulkCreateLabs: (
     courseId: string,
@@ -101,12 +98,12 @@ interface AslabContextValue {
 
 const AslabContext = createContext<AslabContextValue | undefined>(undefined);
 
+// Penyedia data aslab
 export function AslabProvider({ children }: { children: React.ReactNode }) {
   const { profile } = useAuth();
   const { rooms } = useSessionContext();
   const [courses, setCourses] = useState<CourseDoc[]>([]);
   const [labRecords, setLabs] = useState<LabDoc[]>([]);
-  // Lokasi kelas selalu diambil dari rooms (single source of truth)
   const labs = useMemo(() => labRecords.map(lab => {
     const room = resolveActiveRoom(rooms, lab.roomId);
     return room ? { ...lab, ...roomMirror(room) } : lab;
@@ -123,10 +120,12 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const unsubs: (() => void)[] = [];
+    // Tandai koneksi tersambung
     const onConnected = () => {
       setIsLiveConnected(true);
       setLoading(false);
     };
+    // Tangani galat koneksi
     const onErr = (err: Error) => {
       setError(err.message);
       setLoading(false);
@@ -182,7 +181,6 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
         ASLAB_COLLECTIONS.USERS,
         normalizeUserDoc,
         (items) => {
-          // Akun dengan role tidak baku diabaikan
           setUsers(items.filter((u): u is User => u !== null));
           onConnected();
         },
@@ -279,6 +277,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
 
   const aslabId = profile?.id ?? '';
 
+  // Tambah praktikum baru
   const createCourse = useCallback(async (input: CourseFormInput) => {
     const code = (input.code?.trim() || generateCourseCode(input.name)).toUpperCase();
     if (courses.some(course => course.code.toUpperCase() === code)) {
@@ -291,6 +290,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     return created;
   }, [courses]);
 
+  // Ubah data praktikum
   const updateCourse = useCallback(async (courseId: string, input: CourseFormInput) => {
     const code = input.code?.trim().toUpperCase();
     if (code && courses.some(course => course.id !== courseId && course.code.toUpperCase() === code)) {
@@ -322,10 +322,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     }
   }, [courses, labs, sessions]);
 
-  /**
-   * Soft delete praktikum (isActive: false). Ditolak bila masih ada kelas aktif, karena Rules
-   * mewajibkan praktikum aktif untuk membuat/mengedit kelas, atau bila ada sesi yang sedang berlangsung.
-   */
+  // Hapus data praktikum
   const deleteCourse = useCallback(async (courseId: string) => {
     const activeClasses = labs.filter((lab) => lab.courseId === courseId && lab.isActive !== false);
     if (activeClasses.length > 0) {
@@ -342,6 +339,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     }
   }, [labs, sessions]);
 
+  // Tambah kelas baru
   const createLab = useCallback(
     async (input: AslabLabFormInput) => {
       const created = await createLabInFirestore(aslabId, input);
@@ -353,6 +351,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     [aslabId]
   );
 
+  // Tambah sesi baru
   const createSession = useCallback(async (input: AslabSessionInput) => {
     const created = await createSessionInFirestore(input);
     if (Platform.OS === 'web') {
@@ -361,6 +360,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     return created;
   }, []);
 
+  // Batalkan sesi
   const cancelSession = useCallback(async (sessionId: string) => {
     const target = sessions.find((item) => item.id === sessionId);
     if (!target) throw new Error('Sesi tidak ditemukan.');
@@ -368,16 +368,15 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
       throw new Error('Hanya sesi yang belum dibuka (Terjadwal) yang dapat dihapus.');
     }
     await cancelCanonicalSession(sessionId);
-    // Native: listener realtime membuang sesi CANCELLED; web: perbarui state lokal
     if (Platform.OS === 'web') {
       setSessions((prev) => prev.filter((item) => item.id !== sessionId));
     }
   }, [sessions]);
 
+  // Ubah data kelas
   const updateLab = useCallback(
     async (labId: string, input: AslabLabFormInput) => {
       const existing = labs.find((l) => l.id === labId);
-      // Pertahankan aslab pembuat lab (aslabId tidak berubah saat lab diedit aslab lain)
       const updated = await updateLabInFirestore(
         labId,
         existing ? existing.aslabId : aslabId,
@@ -392,10 +391,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     [aslabId, labs]
   );
 
-  /**
-   * Soft delete kelas (isActive: false). Ditolak bila masih ada sesi SCHEDULED atau OPEN,
-   * agar tidak ada jadwal yatim di akun asprak dan praktikan. Sesi CANCELLED/CLOSED tidak menghalangi.
-   */
+  // Hapus data kelas
   const deleteLab = useCallback(async (labId: string) => {
     const pending = sessions.filter(
       (sess) => sess.labId === labId && (sess.status === 'SCHEDULED' || sess.status === 'OPEN')
@@ -418,21 +414,20 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     }
   }, [sessions]);
 
-  // ============ LABORATORIUM (ruangan) ============
-
-  // Daftar rooms didengarkan oleh session-context (satu listener untuk semua role).
+  // Tambah laboratorium baru
   const createRoom = useCallback((input: RoomFormInput) => createRoomInFirestore(input), []);
 
+  // Ubah data laboratorium
   const updateRoom = useCallback(
     async (roomId: string, input: RoomFormInput) => {
       const existing = rooms.find((r) => r.id === roomId);
       if (!existing) throw new Error('Laboratorium tidak ditemukan.');
-      // Kelas tidak perlu ikut diubah: lokasinya dibaca dari rooms (roomMirror)
       return updateRoomInFirestore(existing, input);
     },
     [rooms]
   );
 
+  // Hapus data laboratorium
   const deleteRoom = useCallback(
     async (roomId: string) => {
       const usedBy = labs.filter((lab) => lab.roomId === roomId && lab.isActive !== false);
@@ -447,6 +442,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     [labs, rooms]
   );
 
+  // Tambah kelas massal
   const bulkCreateLabs = useCallback(
     async (courseId: string, inputs: Omit<AslabLabFormInput, 'courseId'>[]) => {
       const created = await bulkCreateLabsInFirestore(aslabId, courseId, inputs);
@@ -458,7 +454,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     [aslabId]
   );
 
-  /** Satu praktikan hanya boleh di satu kelas per praktikum (pindah kelas lewat transfer). */
+  // Cek aturan praktikan
   const assertPraktikanCourseRule = useCallback(
     (labId: string, role: LabMemberDoc['role'], userIds: string[]) => {
       if (role !== 'praktikan') return;
@@ -482,6 +478,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     [labs, courses, labMembers, users]
   );
 
+  // Tambahkan anggota kelas
   const assignMember = useCallback(
     async (labId: string, userId: string, role: LabMemberDoc['role']) => {
       assertPraktikanCourseRule(labId, role, [userId]);
@@ -497,6 +494,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     [assertPraktikanCourseRule]
   );
 
+  // Tambah anggota massal
   const bulkAssignMembers = useCallback(
     async (labId: string, role: LabMemberDoc['role'], userIds: string[]) => {
       assertPraktikanCourseRule(labId, role, userIds);
@@ -512,11 +510,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     [assertPraktikanCourseRule]
   );
 
-  /**
-   * Keluarkan anggota (soft delete: isActive false + removedAt). Ditolak selama ada sesi OPEN
-   * yang melibatkannya: backend mewajibkan keanggotaan aktif untuk presensi (praktikan) dan
-   * untuk mengubah status sesi atau QR (asprak).
-   */
+  // Keluarkan anggota kelas
   const removeMember = useCallback(async (labId: string, userId: string) => {
     const member = labMembers.find(
       (m) => m.labId === labId && m.userId === userId && m.isActive !== false
@@ -547,6 +541,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     }
   }, [labMembers, sessions]);
 
+  // Pindahkan anggota kelas
   const transferMember = useCallback(async (payload: TransferMemberPayload) => {
     const moved = await transferLabMemberInFirestore(payload);
     if (Platform.OS === 'web') {
@@ -565,6 +560,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     return moved;
   }, []);
 
+  // Ubah role pengguna
   const updateUserRole = useCallback(async (userId: string, nextRole: LabMemberDoc['role']) => {
     await updateUserRoleInFirestore(userId, nextRole);
     if (Platform.OS === 'web') {
@@ -582,7 +578,6 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Setiap aslab berhak mengelola SEMUA lab, jadi data tidak difilter per aslabId.
   const value = useMemo<AslabContextValue>(
     () => ({
       courses,
@@ -649,6 +644,7 @@ export function AslabProvider({ children }: { children: React.ReactNode }) {
   return <AslabContext.Provider value={value}>{children}</AslabContext.Provider>;
 }
 
+// Hook data aslab
 export function useAslab() {
   const ctx = useContext(AslabContext);
   if (!ctx) {
